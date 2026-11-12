@@ -14,6 +14,7 @@ keep honest.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -63,20 +64,20 @@ MARKER_SCAN_LINES = 3
 
 
 def tracked_text_files() -> list[Path]:
-    """Files git would commit, so untracked scratch never fails the gate."""
-    import subprocess
+    """Files git would commit: tracked plus untracked-but-not-ignored.
 
-    out = subprocess.run(
-        ["git", "ls-files", "-z"],
-        cwd=REPO,
-        capture_output=True,
-        check=True,
-    ).stdout.decode()
-    files = []
-    for rel in out.split("\x00"):
-        if not rel:
-            continue
-        path = REPO / rel
+    `git ls-files` alone sees only committed files, so a gate built on it
+    reports "ok (3 files)" while every new module goes unscanned — green on
+    code it never read.
+    """
+    files: list[Path] = []
+    for rel in _git_paths(["ls-files", "-z"]):
+        files.append(REPO / rel)
+    for rel in _git_paths(["ls-files", "--others", "--exclude-standard", "-z"]):
+        files.append(REPO / rel)
+
+    selected = []
+    for path in files:
         if path.suffix not in TEXT_SUFFIXES:
             continue
         if path.name in SKIP_FILES:
@@ -85,8 +86,18 @@ def tracked_text_files() -> list[Path]:
             continue
         if not path.is_file():
             continue
-        files.append(path)
-    return files
+        selected.append(path)
+    return sorted(set(selected))
+
+
+def _git_paths(arguments: list[str]) -> list[str]:
+    out = subprocess.run(
+        ["git", *arguments],
+        cwd=REPO,
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    return [rel for rel in out.split("\x00") if rel]
 
 
 def has_marker(text: str, marker: str) -> bool:

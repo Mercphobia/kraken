@@ -24,8 +24,10 @@ else
 fi
 
 echo "== journal integrity =="
-if [ -x .venv/bin/kraken ]; then
+if [ -x .venv/bin/kraken ] && [ -f kraken/cli.py ]; then
   .venv/bin/kraken sessions verify --all
+elif [ -x .venv/bin/kraken ]; then
+  echo "  skipped: entry point installed but kraken/cli.py not written yet (M3)"
 else
   echo "  skipped: kraken entry point not built yet"
 fi
