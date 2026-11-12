@@ -7,3 +7,5 @@ docs/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+tools-rs/target/
+tools-rs/target/

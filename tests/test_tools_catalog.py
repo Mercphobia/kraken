@@ -1,0 +1,144 @@
+"""Tool catalogue contract tests (P10).
+
+Two things are checked here that a unit test of the dataclass alone would miss:
+that every declared `rust` tool has a Rust module with the same name, and that
+the schema the model is shown actually matches what the binary accepts. A name
+mismatch is a tool that can never be called, and it stays invisible until
+runtime.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kraken import toolproc
+from kraken.tools import CATALOG, ToolSpec, by_name, highest_risk, wire_specs
+
+REPO = Path(__file__).resolve().parent.parent
+RUST_TOOLS = REPO / "tools-rs" / "crates" / "cli" / "src" / "tool"
+BINARY = REPO / "tools-rs" / "target" / "release" / "kraken-tools"
+
+BASE_SCHEMA: dict[str, object] = {"type": "object", "properties": {}}
+
+
+def spec(**overrides: object) -> ToolSpec:
+    fields: dict[str, object] = {
+        "name": "probe",
+        "description": "probe tool",
+        "effects": frozenset({"read"}),
+        "risk": "read",
+        "reversible": True,
+        "schema": BASE_SCHEMA,
+        "impl": "rust",
+    }
+    fields.update(overrides)
+    return ToolSpec(**fields)  # type: ignore[arg-type]
+
+
+def test_empty_effects_is_refused() -> None:
+    with pytest.raises(ValueError) as error:
+        spec(effects=frozenset())
+    assert "effects must not be empty" in str(error.value)
+
+
+def test_unknown_effect_is_refused() -> None:
+    with pytest.raises(ValueError) as error:
+        spec(effects=frozenset({"telepathy"}))
+    assert "unknown effects" in str(error.value)
+
+
+def test_risk_below_its_effects_is_refused() -> None:
+    # Understating risk makes the harness skip a confirmation it owed.
+    with pytest.raises(ValueError) as error:
+        spec(effects=frozenset({"proc"}), risk="read")
+    assert "lower than its effects require" in str(error.value)
+
+
+def test_schema_must_be_an_object_schema() -> None:
+    with pytest.raises(ValueError):
+        spec(schema={"type": "array"})
+
+
+def test_impl_must_be_declared_honestly() -> None:
+    with pytest.raises(ValueError):
+        spec(impl="magic")
+
+
+def test_highest_risk_orders_effects() -> None:
+    assert highest_risk({"read"}) == "read"
+    assert highest_risk({"read", "write"}) == "write"
+    assert highest_risk({"net"}) == "net"
+    assert highest_risk({"read", "proc"}) == "exec"
+
+
+def test_wire_shape_is_the_openai_tool_shape() -> None:
+    wire = by_name("read").wire()
+    assert wire["type"] == "function"
+    function = wire["function"]
+    assert isinstance(function, dict)
+    assert function["name"] == "read"
+    assert function["parameters"] == by_name("read").schema
+
+
+def test_catalog_names_are_unique() -> None:
+    names = [tool.name for tool in CATALOG]
+    assert len(names) == len(set(names))
+
+
+def test_every_rust_tool_has_a_matching_module() -> None:
+    # mod.rs is the module list, not a tool.
+    modules = {path.stem for path in RUST_TOOLS.glob("*.rs")} - {"mod"}
+    declared = {tool.name for tool in CATALOG if tool.impl == "rust"}
+    assert declared <= modules, declared - modules
+    # And no module exists without a declaration, which would be a tool nobody
+    # can call and nobody maintains.
+    assert modules <= declared, modules - declared
+
+
+def test_no_rust_tool_has_a_hidden_python_implementation() -> None:
+    for tool in CATALOG:
+        if tool.impl != "rust":
+            continue
+        assert not (REPO / "kraken" / "tools" / f"{tool.name}.py").exists(), tool.name
+
+
+def test_wire_specs_order_is_stable() -> None:
+    assert [spec_["function"]["name"] for spec_ in wire_specs()] == [  # type: ignore[index]
+        tool.name for tool in CATALOG
+    ]
+
+
+def test_binary_rejects_unknown_arguments_the_schema_forbids(tmp_path: Path) -> None:
+    # additionalProperties: false is in the schema, so the model is told these
+    # keys do not exist. The binary ignoring them would make the schema a lie.
+    result = toolproc.call("read", {"path": str(tmp_path / "a"), "nonsense": 1}, binary=BINARY)
+    assert result.ok is False
+    assert result.error is not None
+
+
+def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("content", encoding="utf-8")
+    calls: dict[str, dict[str, object]] = {
+        "read": {"path": str(target)},
+        "write": {"path": str(tmp_path / "b.txt"), "content": "x"},
+        "list": {"path": str(tmp_path)},
+    }
+    for tool in CATALOG:
+        result = toolproc.call(tool.name, calls[tool.name], binary=BINARY)
+        assert result.ok is True, (tool.name, result.error)
+        assert result.text
+
+
+def test_required_arguments_are_enforced_by_the_binary(tmp_path: Path) -> None:
+    for tool in CATALOG:
+        schema = tool.schema
+        required = schema.get("required", [])
+        if not required:
+            continue
+        payload = json.dumps({})
+        with pytest.raises(toolproc.ToolProcessError):
+            toolproc.call(tool.name, json.loads(payload), binary=BINARY)

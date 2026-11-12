@@ -16,6 +16,15 @@ else
   echo "  skipped: no .venv (run: python3 -m venv .venv && .venv/bin/pip install -e . pytest)"
 fi
 
+echo "== rust tools =="
+TOOLS_BIN="tools-rs/target/release/kraken-tools"
+if [ -x "$TOOLS_BIN" ]; then
+  "$TOOLS_BIN" --version
+else
+  echo "  missing: $TOOLS_BIN (run: scripts/build-tools.sh)"
+  echo "  python tests will fail on the tool contract, which is intended"
+fi
+
 echo "== tui tests =="
 if [ -d tui/tests ]; then
   ( cd tui && node --test tests/*.test.ts )
