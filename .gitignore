@@ -1,0 +1,5 @@
+docs/
+*plan*.md
+*-plan.md
+/tmp/
+*.local.md

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Refuse to push if any commit touches a plan file.
+#
+# .gitignore stops the plan from being added by accident. This hook stops it
+# from leaving by intent: a force-add, a stray `git add -A` after editing the
+# ignore file, or a rebase that reintroduces an old commit all bypass the
+# ignore file and none of them bypass this.
+#
+# Git passes the remote name and URL as argv[1] and argv[2], and the refs to
+# be pushed on stdin as "<local-ref> <local-sha> <remote-ref> <remote-sha>".
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+# Patterns are matched against every path in every commit being pushed, so a
+# plan file added and then deleted inside the same range still fails: the
+# content would still travel over the wire and land in the remote's history.
+FORBIDDEN_PATHS=(
+  '^docs/'
+  '(^|/)plan[^/]*\.md$'
+  '(^|/)[^/]*-plan\.md$'
+)
+
+ZERO_SHA='0000000000000000000000000000000000000000'
+failed=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_sha:-}" ] && continue
+
+  # Deleting a branch pushes the zero sha; nothing to inspect.
+  if [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+
+  if [ "$remote_sha" = "$ZERO_SHA" ] || ! git cat-file -e "$remote_sha" 2>/dev/null; then
+    # New remote branch: every commit reachable from the local sha is new.
+    range="$local_sha"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+
+  mapfile -t paths < <(git log --format= --name-only "$range" 2>/dev/null | sort -u)
+
+  for path in "${paths[@]}"; do
+    [ -z "$path" ] && continue
+    for pattern in "${FORBIDDEN_PATHS[@]}"; do
+      if [[ "$path" =~ $pattern ]]; then
+        printf '  BLOCKED %s matches %s in %s\n' "$path" "$pattern" "$range"
+        failed=1
+        break
+      fi
+    done
+  done
+done
+
+if [ "$failed" -ne 0 ]; then
+  cat <<'EOF'
+
+Push refused: the plan is local-only.
+
+The plan describes capability boundaries and provider expectations, so it does
+not travel. It is removed from the index and listed in .gitignore; see
+docs/17-commit-and-language.md.
+
+If a plan file genuinely must leave the machine, that is a decision to make
+deliberately and outside this hook, not a side effect of a push.
+EOF
+  exit 1
+fi
+
+echo "  ok: no plan files in the pushed range"

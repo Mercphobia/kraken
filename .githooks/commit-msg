@@ -1,0 +1,3 @@
+#!/bin/sh
+# Reject messages that break the format in docs/17-commit-and-language.md.
+exec python3 "$(git rev-parse --show-toplevel)/scripts/check_commit_msg.py" "$1"

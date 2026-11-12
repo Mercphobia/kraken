@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Gate for every commit. One command, because a gate that needs seven
+# remembered commands gets three run. Target: under 30 seconds on the
+# development machine, see docs/12-risiko.md R13.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+echo "== language =="
+python3 scripts/check_language.py
+
+echo "== python tests =="
+if [ -x .venv/bin/pytest ]; then
+  .venv/bin/pytest -q -p no:randomly
+else
+  echo "  skipped: no .venv (run: python3 -m venv .venv && .venv/bin/pip install -e . pytest)"
+fi
+
+echo "== tui tests =="
+if [ -d tui/tests ]; then
+  ( cd tui && node --test tests/*.test.ts )
+else
+  echo "  skipped: tui/tests not present yet"
+fi
+
+echo "== journal integrity =="
+if [ -x .venv/bin/kraken ]; then
+  .venv/bin/kraken sessions verify --all
+else
+  echo "  skipped: kraken entry point not built yet"
+fi
+
+echo "== signatures =="
+bash scripts/verify_commits.sh
+
+cat <<'EOF'
+
+Reminder, not automated: read the diff again with fresh context before
+pushing (docs/16-aturan-koding.md K4). Nothing in this script can do that.
+EOF

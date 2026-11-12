@@ -1,0 +1,9 @@
+# Normalize line endings so the plan files diff cleanly across platforms.
+* text=auto eol=lf
+
+# The plan is prose; git should not try to merge it line by line.
+docs/*.md -merge
+
+# Test fixtures that deliberately contain non-ASCII are declared in-line with
+# an `allow-non-ascii` marker on an early line, not in this file. See
+# docs/17-commit-and-language.md.
