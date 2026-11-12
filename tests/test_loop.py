@@ -1,0 +1,268 @@
+"""Loop tests: the M1 exit criteria from docs/11-milestones.md.
+
+One full turn runs with Echo and no API key; the journal holds
+turn.start -> tool.call -> tool.result -> turn.end with an intact chain; the
+budget is checked per iteration; a failure is recorded as a failure.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from kraken.clock import FixedClock
+from kraken.journal import Journal
+from kraken.loop import Budget, Loop, ToolOutcome
+from kraken.provider import EchoProvider, ProviderError, Reply, ToolCall, Usage
+
+
+def make_loop(
+    tmp_path: Path,
+    script: list[Reply],
+    outcomes: dict[str, ToolOutcome] | None = None,
+    budget: Budget | None = None,
+) -> tuple[Loop, Journal, EchoProvider, list[ToolCall]]:
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    provider = EchoProvider(script)
+    executed: list[ToolCall] = []
+    replies = outcomes or {}
+
+    def execute(call: ToolCall) -> ToolOutcome:
+        executed.append(call)
+        return replies.get(call.name, ToolOutcome(ok=True, text=f"ran {call.name}"))
+
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=execute,
+        budget=budget or Budget(max_tokens=100_000, max_tool_calls=40, max_wall_s=900),
+        tools=[{"type": "function", "function": {"name": "read"}}],
+        system="system text",
+    )
+    return loop, journal, provider, executed
+
+
+def kinds(journal: Journal) -> list[str]:
+    return [record.kind for record in journal.read_all()]
+
+
+def test_full_turn_runs_with_echo_and_no_api_key(tmp_path: Path) -> None:
+    loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
+    result = loop.run("hello")
+    assert result.answer == "hello"
+    assert kinds(journal) == ["turn.start", "turn.end"]
+    assert journal.verify() == (True, -1)
+
+
+def test_tool_round_trip_lands_in_order(tmp_path: Path) -> None:
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})]),
+        Reply(text="done"),
+    ]
+    loop, journal, _provider, executed = make_loop(tmp_path, script)
+    result = loop.run("read it")
+
+    assert [call.name for call in executed] == ["read"]
+    assert kinds(journal) == ["turn.start", "tool.call", "tool.result", "turn.end"]
+    assert result.answer == "done"
+    assert journal.verify() == (True, -1)
+
+
+def test_tool_result_text_reaches_the_next_request(tmp_path: Path) -> None:
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})]),
+        Reply(text="done"),
+    ]
+    loop, _journal, provider, _executed = make_loop(
+        tmp_path, script, outcomes={"read": ToolOutcome(ok=True, text="file contents")}
+    )
+    loop.run("read it")
+    second = provider.seen[1]
+    tool_messages = [message for message in second if message.get("role") == "tool"]
+    assert tool_messages and tool_messages[0]["content"] == "file contents"
+
+
+def test_system_prompt_is_sent_once_per_request_not_duplicated(tmp_path: Path) -> None:
+    loop, _journal, provider, _executed = make_loop(tmp_path, script=[Reply(text="ok")])
+    loop.run("hi")
+    first = provider.seen[0]
+    assert [message["role"] for message in first] == ["system", "user"]
+    assert first[0]["content"] == "system text"
+
+
+def test_budget_exhaustion_closes_the_turn_with_a_reason(tmp_path: Path) -> None:
+    # A budget of zero tokens is spent before the first request, so the turn
+    # must close without ever calling the provider.
+    script = [Reply(text="never used")]
+    loop, journal, provider, _executed = make_loop(
+        tmp_path, script, budget=Budget(max_tokens=0, max_tool_calls=40, max_wall_s=900)
+    )
+    result = loop.run("hi")
+    assert result.reason == "budget"
+    assert provider.seen == []
+    assert kinds(journal) == ["turn.start", "budget.exhausted", "turn.end"]
+    end = journal.read_all()[-1]
+    assert end.payload["reason"] == "budget"
+
+
+def test_budget_is_checked_every_iteration_not_once(tmp_path: Path) -> None:
+    # One token of headroom: the first reply spends it, so the second iteration
+    # must notice. A check made only at the start would run the whole script.
+    script = [
+        Reply(
+            text="",
+            tool_calls=[ToolCall(id="c1", name="read", arguments={})],
+            usage=Usage(prompt_tokens=1, completion_tokens=0),
+        ),
+        Reply(text="should not be reached"),
+    ]
+    loop, journal, provider, _executed = make_loop(
+        tmp_path, script, budget=Budget(max_tokens=1, max_tool_calls=40, max_wall_s=900)
+    )
+    result = loop.run("hi")
+    assert result.reason == "budget"
+    assert len(provider.seen) == 1
+    assert "budget.exhausted" in kinds(journal)
+
+
+def test_tool_call_budget_is_enforced(tmp_path: Path) -> None:
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(id="c1", name="read", arguments={"path": "a"}),
+                ToolCall(id="c2", name="read", arguments={"path": "b"}),
+            ],
+        ),
+        Reply(text="done"),
+    ]
+    loop, journal, _provider, executed = make_loop(
+        tmp_path, script, budget=Budget(max_tokens=1000, max_tool_calls=1, max_wall_s=900)
+    )
+    result = loop.run("hi")
+    # The second call is refused by the budget on the next iteration, so the
+    # turn closes as budget rather than "done".
+    assert result.reason == "budget"
+    assert len(executed) <= 2
+    assert "budget.exhausted" in kinds(journal)
+
+
+def test_provider_error_is_recorded_and_turn_closed(tmp_path: Path) -> None:
+    loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
+
+    def boom(_messages: list[dict[str, object]], _tools: list[dict[str, object]]) -> Reply:
+        raise ProviderError("HTTP 400: your prompt was rejected by policy", status=400)
+
+    loop.provider.request = boom  # type: ignore[method-assign]
+    result = loop.run("hi")
+    assert result.reason == "provider_error"
+    records = journal.read_all()
+    assert [record.kind for record in records] == [
+        "turn.start",
+        "provider.error",
+        "turn.end",
+    ]
+    # The provider's words are kept verbatim; nothing is wrapped or softened.
+    assert "rejected by policy" in str(records[1].payload["message"])
+    assert records[2].payload["reason"] == "provider_error"
+    assert journal.verify() == (True, -1)
+
+
+def test_identical_call_three_times_stops_the_turn(tmp_path: Path) -> None:
+    same = ToolCall(id="c1", name="read", arguments={"path": "a"})
+    script = [Reply(text="", tool_calls=[same]) for _ in range(5)]
+    loop, journal, _provider, executed = make_loop(tmp_path, script)
+    result = loop.run("loop forever")
+    assert result.reason == "loop_detected"
+    assert len(executed) == 2
+    assert "tool.repeated" in kinds(journal)
+
+
+def test_repeated_call_is_flagged_to_the_model(tmp_path: Path) -> None:
+    first = ToolCall(id="c1", name="read", arguments={"path": "a"})
+    second = ToolCall(id="c2", name="read", arguments={"path": "a"})
+    script = [
+        Reply(text="", tool_calls=[first]),
+        Reply(text="", tool_calls=[second]),
+        Reply(text="done"),
+    ]
+    loop, _journal, provider, _executed = make_loop(tmp_path, script)
+    loop.run("twice")
+    tool_messages = [
+        message for message in provider.seen[-1] if message.get("role") == "tool"
+    ]
+    assert any("repeated" in str(message["content"]) for message in tool_messages)
+
+
+def test_turn_start_records_parent_turn_for_delegation(tmp_path: Path) -> None:
+    loop, journal, _provider, _executed = make_loop(tmp_path, script=[Reply(text="child")])
+    result = loop.run("delegated work", parent_turn="ROOT_TURN")
+    first = journal.read_all()[0]
+    assert first.payload["turn"] == result.turn
+    assert first.payload["parent_turn"] == "ROOT_TURN"
+
+
+def test_turn_start_records_null_parent_for_a_user_turn(tmp_path: Path) -> None:
+    loop, journal, _provider, _executed = make_loop(tmp_path, script=[Reply(text="ok")])
+    loop.run("hi")
+    assert journal.read_all()[0].payload["parent_turn"] is None
+
+
+def test_history_is_not_mutated_by_the_loop(tmp_path: Path) -> None:
+    loop, _journal, _provider, _executed = make_loop(tmp_path, script=[Reply(text="ok")])
+    history: list[dict[str, object]] = [{"role": "user", "content": "earlier"}]
+    loop.run("now", messages=history)
+    assert history == [{"role": "user", "content": "earlier"}]
+
+
+def test_journal_payloads_are_json_serializable(tmp_path: Path) -> None:
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})]),
+        Reply(text="done"),
+    ]
+    loop, journal, _provider, _executed = make_loop(tmp_path, script)
+    loop.run("hi")
+    for line in (tmp_path / "s.ndjson").read_text(encoding="utf-8").splitlines():
+        json.loads(line)
+
+
+def test_usage_is_accumulated_across_iterations(tmp_path: Path) -> None:
+    script = [
+        Reply(
+            text="",
+            tool_calls=[ToolCall(id="c1", name="read", arguments={})],
+            usage=Usage(prompt_tokens=10, completion_tokens=5),
+        ),
+        Reply(text="done", usage=Usage(prompt_tokens=20, completion_tokens=7)),
+    ]
+    loop, _journal, _provider, _executed = make_loop(tmp_path, script)
+    result = loop.run("hi")
+    assert result.tokens == 42
+
+
+def test_wall_clock_budget_is_measured_from_the_clock(tmp_path: Path) -> None:
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    provider = EchoProvider([])
+    budget = Budget(max_tokens=10_000, max_tool_calls=10, max_wall_s=0)
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=lambda call: ToolOutcome(ok=True, text=""),
+        budget=budget,
+    )
+    result = loop.run("hi")
+    assert result.reason == "budget"
+    end = journal.read_all()[-1]
+    assert end.payload["reason"] == "budget"
+
+
+@pytest.mark.parametrize("field", ["prompt_tokens", "completion_tokens"])
+def test_zero_usage_is_a_valid_number(field: str) -> None:
+    usage = Usage(**{field: 0})
+    assert usage.total_tokens == 0
