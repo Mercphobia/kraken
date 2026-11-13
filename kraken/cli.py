@@ -1,0 +1,226 @@
+"""CLI entry point, and the one rule that shapes it: `replay` is read-only.
+
+"Always read-only" is a claim that has to be enforced structurally, not by a
+comment. If `replay` shared an import path with the engine, a future refactor
+would let a journal replay execute the shell commands it contains -- the exact
+inverse of what a forensic tool is for. So `replay` is a separate module that
+imports the journal and nothing that can execute.
+
+`--stdio` is the wire server: one session, requests on stdin, events on stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Sequence
+
+from kraken import __version__, wire
+from kraken.clock import SystemClock
+from kraken.config import ConfigError, config_home, load_config
+from kraken.journal import Journal
+from kraken.session import SESSION_ID, SessionStore
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_BAD_CALL = 2
+
+
+def sessions_root(home: Path) -> Path:
+    return Path(home) / "sessions"
+
+
+def run_sessions(args: argparse.Namespace) -> int:
+    root = sessions_root(config_home() if args.home is None else Path(args.home))
+    store = SessionStore(root, SystemClock())
+    rows = [
+        {
+            "id": session.id,
+            "label": session.label,
+            "cwd": session.cwd,
+            "created": session.created,
+            "turns": len(session.turns),
+            "deleted": session.deleted,
+        }
+        for session in store.all()
+    ]
+    if not args.json:
+        if not rows:
+            print("no sessions")
+            return EXIT_OK
+        for row in rows:
+            print(f"{row['id']}  {row['label']}  turns={row['turns']}")
+        return EXIT_OK
+    print(json.dumps(rows, ensure_ascii=False))
+    return EXIT_OK
+
+
+def run_verify(args: argparse.Namespace) -> int:
+    root = sessions_root(config_home() if args.home is None else Path(args.home))
+    target = args.session
+    if target is None:
+        journals = sorted(root.glob("*.ndjson")) if root.exists() else []
+    else:
+        journals = [root / f"{target}.ndjson"]
+
+    results: list[dict[str, object]] = []
+    for path in journals:
+        if not path.exists():
+            results.append({"session": path.stem, "intact": False, "broken": -1})
+            continue
+        journal = Journal(path, SystemClock(), session=path.stem)
+        intact, broken = journal.verify()
+        results.append({"session": path.stem, "intact": intact, "broken": broken})
+
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False))
+    else:
+        if not results:
+            print("no journals")
+        for row in results:
+            if row["intact"]:
+                print(f"ok    {row['session']}")
+            else:
+                # The broken index is the point. "corrupt" with no number sends
+                # the reader hunting through the file by hand.
+                print(f"BROKEN {row['session']} at record {row['broken']}")
+
+    return EXIT_OK if all(row["intact"] for row in results) else EXIT_FAILED
+
+
+def run_identity(args: argparse.Namespace) -> int:
+    from kraken.identity import IdentityError
+    from kraken.prompt import identity_for
+
+    try:
+        config = load_config()
+        identity = identity_for(config)
+    except (ConfigError, IdentityError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"identity unavailable: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    if args.json:
+        print(
+            json.dumps(
+                {"ok": True, "path": str(identity.path), "pin": identity.pin},
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(f"{identity.path} pin={identity.pin}")
+    return EXIT_OK
+
+
+def run_doctor(args: argparse.Namespace) -> int:
+    from kraken.doctor import run as doctor_run
+
+    root = Path.cwd()
+    report = doctor_run(root)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "checks": [
+                        {"name": c.name, "status": c.status, "detail": c.detail}
+                        for c in report.checks
+                    ],
+                    "fatal": report.fatal,
+                },
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(report.render())
+    return EXIT_FAILED if report.fatal else EXIT_OK
+
+
+def run_config(args: argparse.Namespace) -> int:
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    values = {key: value for key, value in config.values.items() if key != "provider.api_key"}
+    if args.json:
+        print(json.dumps(values, ensure_ascii=False, sort_keys=True))
+    else:
+        for key in sorted(values):
+            print(f"{key}: {values[key]}")
+    return EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="kraken", description="Kraken agent engine")
+    parser.add_argument("--version", action="version", version=f"kraken {__version__}")
+    parser.add_argument("--home", default=None, help="override the Kraken home directory")
+    # Not a subcommand: --stdio replaces the command line entirely with a wire
+    # session, so a client can spawn `kraken --stdio` and speak NDJSON at it.
+    parser.add_argument(
+        "--stdio",
+        nargs="?",
+        const="stdio",
+        default=None,
+        metavar="SESSION",
+        help="serve one wire session on stdin/stdout",
+    )
+
+    sub = parser.add_subparsers(dest="command", required=False)
+
+    sessions = sub.add_parser("sessions", help="list sessions")
+    sessions.add_argument("--json", action="store_true")
+    sessions.set_defaults(func=run_sessions)
+
+    verify = sub.add_parser("verify", help="check journal hash chains")
+    verify.add_argument("session", nargs="?", default=None)
+    verify.add_argument("--json", action="store_true")
+    verify.set_defaults(func=run_verify)
+
+    identity = sub.add_parser("identity", help="show the pinned identity")
+    identity.add_argument("--json", action="store_true")
+    identity.set_defaults(func=run_identity)
+
+    doctor = sub.add_parser("doctor", help="report platform and wiring state")
+    doctor.add_argument("--json", action="store_true")
+    doctor.set_defaults(func=run_doctor)
+
+    config = sub.add_parser("config", help="print resolved config")
+    config.add_argument("--json", action="store_true")
+    config.set_defaults(func=run_config)
+
+    replay = sub.add_parser("replay", help="read a journal back (never executes)")
+    replay.add_argument("session")
+    replay.add_argument("--summary", action="store_true")
+    replay.add_argument("--json", action="store_true")
+    replay.set_defaults(func=None)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.stdio is not None:
+        from kraken.server import main as serve
+
+        session = str(args.stdio)
+        return serve(["--session", session])
+
+    if args.command == "replay":
+        from kraken.replay import run_replay
+
+        return run_replay(args)
+
+    if args.command is None:
+        parser.error("a command is required")
+    result: int = args.func(args)
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
