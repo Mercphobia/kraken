@@ -110,6 +110,43 @@ class Audit:
         )
         return text
 
+    def tool_call_record_note(
+        self,
+        call_id: str,
+        name: str,
+        arguments: dict[str, object],
+        risk: str,
+    ) -> None:
+        """`tool.call`, with arguments redacted on the way in.
+
+        `tool_call` wraps a body and times it; this one records the call a
+        caller is about to make itself. Both write the same record so a replay
+        reads one shapes whichever path produced it.
+        """
+        self.journal.append(
+            "tool.call",
+            {
+                "call_id": call_id,
+                "name": name,
+                "arguments": redact(arguments),
+                "risk": risk,
+            },
+        )
+
+    def tool_result_note(self, call_id: str, name: str, ok: bool, text: str) -> None:
+        """`tool.result` as a summary: the journal is evidence, not a transcript."""
+        self.journal.append(
+            "tool.result",
+            {
+                "call_id": call_id,
+                "name": name,
+                "ok": ok,
+                "bytes": len(text.encode("utf-8")),
+                "summary": text[:SUMMARY_LIMIT],
+                "truncated_summary": len(text) > SUMMARY_LIMIT,
+            },
+        )
+
     def approval_request(self, call_id: str, summary: str, reason: str) -> None:
         self.journal.append(
             "approval.request",

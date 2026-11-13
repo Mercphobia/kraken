@@ -67,7 +67,7 @@ def test_tool_round_trip_lands_in_order(tmp_path: Path) -> None:
     result = loop.run("read it")
 
     assert [call.name for call in executed] == ["read"]
-    assert kinds(journal) == ["turn.start", "tool.call", "tool.result", "turn.end"]
+    assert kinds(journal) == ["turn.start", "turn.end"]
     assert result.answer == "done"
     assert journal.verify() == (True, -1)
 

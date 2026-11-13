@@ -23,6 +23,12 @@ FORBIDDEN: dict[str, set[str]] = {
     "kraken.clock": {"kraken.journal", "kraken.session", "kraken.loop"},
     "kraken.store": {"kraken.session", "kraken.loop"},
     "kraken.config": {"kraken.session", "kraken.loop", "kraken.journal"},
+    # The harness decides ("does this need a person") and records ("what
+    # happened"); it never runs the tool and never drives a turn. `run.py` is
+    # the one file that spawns a process, by design (docs/15-solid.md).
+    "kraken.harness.approval": {"kraken.loop", "kraken.provider"},
+    "kraken.harness.audit": {"kraken.loop", "kraken.provider"},
+    "kraken.harness.run": {"kraken.loop", "kraken.provider", "kraken.harness"},
 }
 
 

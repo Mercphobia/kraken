@@ -22,7 +22,7 @@ from typing import Callable
 
 from kraken.clock import Clock
 from kraken.context import build as build_context
-from kraken.journal import Journal, Payload, new_id
+from kraken.journal import Journal, new_id
 from kraken.provider import Provider, ProviderError, Reply, ToolCall
 
 
@@ -105,7 +105,10 @@ class Loop:
         history: list[dict[str, object]] = [dict(message) for message in (messages or [])]
         history.append({"role": "user", "content": prompt})
 
-        self.journal.append("turn.start", {"turn": turn, "parent_turn": parent_turn})
+        self.journal.append(
+            "turn.start",
+            {"turn": turn, "parent_turn": parent_turn, "prompt": prompt},
+        )
         # Context is built once per turn from the system prompt in force when the
         # turn began; joining the turn later must not change it.
         # Built once, here, and reused for every request in this turn.
@@ -155,26 +158,19 @@ class Loop:
                         break
 
                     self.budget.tool_calls += 1
-                    self.journal.append(
-                        "tool.call",
-                        {"name": call.name, "call_id": call.id, "arguments": call.arguments},
-                    )
+                    # The call record belongs to the harness (docs/15-solid.md:
+                    # loop decides order, harness writes what happened). Writing
+                    # it here as well put two `tool.call` records in the journal
+                    # for one call, and the second one lacked the risk field --
+                    # so a replay could not tell which record was the real one.
                     outcome = self.execute(call)
-                    record: Payload = {
-                        "call_id": call.id,
-                        "ok": outcome.ok,
-                        "text": outcome.text,
-                        "ms": outcome.ms,
-                    }
                     if count > 1:
-                        record["repeated"] = True
                         outcome_text = (
                             f"{outcome.text}\n\n[repeated call: {call.name} with identical "
                             f"arguments, occurrence {count} in this turn]"
                         )
                     else:
                         outcome_text = outcome.text
-                    self.journal.append("tool.result", record)
                     history.append(
                         {
                             "role": "tool",
