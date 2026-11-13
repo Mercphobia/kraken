@@ -43,6 +43,11 @@ KINDS: dict[str, str] = {
     "budget.max_tokens_per_turn": "posint",
     "budget.max_tool_calls_per_turn": "posint",
     "budget.max_wall_s_per_turn": "posint",
+    "agent.identity_file": "str",
+    "agent.authority": "str",
+    "agent.style": "str",
+    "agent.max_steps": "posint",
+    "agent.on_blocked": "str",
     "harness.approval": "str",
     "harness.sandbox": "bool",
     "harness.journal_fsync": "bool",
@@ -50,6 +55,7 @@ KINDS: dict[str, str] = {
 }
 
 APPROVAL_MODES = ("ask", "auto", "never")
+ON_BLOCKED = ("ask_user", "stop")
 
 # Two spaces is the only indentation this format has. A third level at three or
 # four spaces means the author expected more structure than exists.
@@ -105,7 +111,14 @@ def _parse(text: str) -> dict[str, ConfigValue]:
     section: str | None = None
     list_key: str | None = None
 
-    for number, raw in enumerate(text.splitlines(), 1):
+    # Manual iteration rather than `for ... enumerate`, because a `|` block
+    # consumes the lines after it and the loop has to be able to skip them.
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        raw = lines[index]
+        number = index + 1
+        index += 1
         line = raw.rstrip()
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -160,7 +173,32 @@ def _parse(text: str) -> dict[str, ConfigValue]:
             continue
 
         if raw_value.startswith("|"):
-            raise ConfigError(f"config line {number}: multi-line blocks are not supported")
+            # A literal block: every following line indented deeper than the key
+            # belongs to it. This is the only way to write a multi-line
+            # authority or style without escaping.
+            block: list[str] = []
+            while index < len(lines):
+                candidate = lines[index]
+                if not candidate.strip():
+                    # Blank lines inside a block are kept, but a blank line at
+                    # the end of the file must not loop forever.
+                    block.append("")
+                    index += 1
+                    continue
+                if not candidate.startswith(SECTION_INDENT + " "):
+                    break
+                block.append(candidate)
+                index += 1
+            # Strip the common indentation the author used, not a fixed width,
+            # so a block written with three spaces still comes out flush.
+            widths = [len(item) - len(item.lstrip()) for item in block if item.strip()]
+            cut = min(widths) if widths else 0
+            body = [item[cut:] if item.strip() else "" for item in block]
+            while body and not body[-1].strip():
+                body.pop()
+            values[section][key] = "\n".join(body)
+            list_key = None
+            continue
 
         values[section][key] = _inline(raw_value, number)
         list_key = None
@@ -214,6 +252,12 @@ def _validate(values: dict[str, ConfigValue]) -> None:
     if mode not in APPROVAL_MODES:
         raise ConfigError(
             f"config: harness.approval must be one of {', '.join(APPROVAL_MODES)}, got {mode!r}"
+        )
+
+    blocked = values.get("agent.on_blocked")
+    if blocked is not None and blocked not in ON_BLOCKED:
+        raise ConfigError(
+            f"config: agent.on_blocked must be one of {', '.join(ON_BLOCKED)}, got {blocked!r}"
         )
 
 
