@@ -44,7 +44,9 @@ def test_rename_keeps_history_instead_of_overwriting(tmp_path: Path) -> None:
     sessions.rename(session.id, "second")
     kinds = [record.kind for record in sessions.journal_for(session.id).read_all()]
     assert kinds == ["session.created", "session.renamed", "session.renamed"]
-    assert session.name == "second"
+    # `create()` returns the session as it was then; the name lives in the
+    # journal, so it is read back rather than expected to update in place.
+    assert sessions.get(session.id).name == "second"
 
 
 def test_empty_rename_falls_back_to_title_not_a_blank_row(tmp_path: Path) -> None:
@@ -53,8 +55,9 @@ def test_empty_rename_falls_back_to_title_not_a_blank_row(tmp_path: Path) -> Non
     sessions.set_title(session.id, "fix the parser")
     sessions.rename(session.id, "named")
     sessions.rename(session.id, "")
-    assert session.name == ""
-    assert session.label == "fix the parser"
+    reloaded = sessions.get(session.id)
+    assert reloaded.name == ""
+    assert reloaded.label == "fix the parser"
 
 
 def test_label_falls_back_to_the_id_as_a_last_resort(tmp_path: Path) -> None:
@@ -68,20 +71,21 @@ def test_first_prompt_sets_the_title_and_later_ones_do_not(tmp_path: Path) -> No
     session = sessions.create(cwd="/work")
     sessions.set_title(session.id, "first")
     sessions.set_title(session.id, "second")
-    assert session.title == "first"
+    assert sessions.get(session.id).title == "first"
 
 
 def test_delete_is_a_tombstone_and_the_file_stays(tmp_path: Path) -> None:
     sessions, _clock = store_at(tmp_path)
     session = sessions.create(cwd="/work")
     sessions.delete(session.id)
+    session = sessions.get(session.id)
     assert session.deleted is True
     assert (tmp_path / f"{session.id}.ndjson").exists()
     assert "session.deleted" in [
         record.kind for record in sessions.journal_for(session.id).read_all()
     ]
     # Deleted sessions stay in `all()` behind the flag so `--all` is not a lie.
-    assert session in sessions.all()
+    assert [row.id for row in sessions.all()] == [session.id]
 
 
 def test_unknown_session_is_a_clear_error(tmp_path: Path) -> None:

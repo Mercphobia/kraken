@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kraken.clock import Clock
-from kraken.journal import Journal, new_id
+from kraken.journal import Journal, Payload, new_id
 
 # Session ids become file names, so anything that could escape the directory is
 # refused at construction rather than sanitized into something else.
@@ -44,12 +44,18 @@ class Session:
 
 
 class SessionStore:
-    """Filesystem-backed session registry: one journal per session id."""
+    """Filesystem-backed session registry: one journal per session id.
+
+    The journal is the source of truth. Nothing here keeps a second copy of a
+    session that could disagree with it: loading replays the records in order,
+    and every mutation writes a record first. A cache filled only by `create()`
+    looked right in every test that made its own data, and lost every session
+    written by another process -- which is what `kraken sessions` saw.
+    """
 
     def __init__(self, root: Path, clock: Clock) -> None:
         self.root = Path(root)
         self.clock = clock
-        self._sessions: dict[str, Session] = {}
         self._journals: dict[str, Journal] = {}
 
     def journal_for(self, session_id: str) -> Journal:
@@ -61,50 +67,95 @@ class SessionStore:
             )
         return self._journals[session_id]
 
+    def session_ids(self) -> list[str]:
+        """Journal files that carry a valid session id, oldest first.
+
+        The id starts with a millisecond timestamp, so name order is creation
+        order. A file that is not a journal is ignored rather than parsed: the
+        directory is also where a person puts notes.
+        """
+        if not self.root.exists():
+            return []
+        names = [
+            path.stem
+            for path in self.root.glob("*.ndjson")
+            if SESSION_ID.match(path.stem)
+        ]
+        return sorted(names)
+
+    def load(self, session_id: str) -> Session:
+        """Rebuild one session by replaying its records. Read-only."""
+        session = Session(id=session_id, cwd="")
+        for record in self.journal_for(session_id).read_all():
+            self._apply(session, record.kind, record.payload)
+        return session
+
+    def _apply(self, session: Session, kind: str, payload: Payload) -> None:
+        """One record, applied to the state it describes.
+
+        Unknown kinds are ignored on purpose: a journal written by a later
+        version must still be listable, and guessing at a record's meaning is
+        worse than leaving the state as it was.
+        """
+        if kind == "session.created":
+            cwd = payload.get("cwd")
+            name = payload.get("name")
+            session.cwd = cwd if isinstance(cwd, str) else ""
+            session.name = name if isinstance(name, str) else ""
+        elif kind == "session.renamed":
+            name = payload.get("name")
+            session.name = name if isinstance(name, str) else ""
+        elif kind == "session.titled":
+            title = payload.get("title")
+            session.title = title if isinstance(title, str) else ""
+        elif kind == "session.deleted":
+            session.deleted = True
+        elif kind == "turn.start":
+            turn = payload.get("turn")
+            if isinstance(turn, str):
+                session.turns.append(turn)
+
     def create(self, cwd: str, name: str = "") -> Session:
         session = Session(id=new_id(self.clock.now_ms()), cwd=cwd, name=name)
         session.created = self.clock.now_ms()
         if not SESSION_ID.match(session.id):
             raise ValueError(f"generated session id is not a valid name {session.id!r}")
-        self._sessions[session.id] = session
         self.journal_for(session.id).append(
             "session.created", {"cwd": cwd, "name": name}
         )
         return session
 
     def get(self, session_id: str) -> Session:
-        try:
-            return self._sessions[session_id]
-        except KeyError as error:
-            raise KeyError(f"unknown session {session_id!r}") from error
+        if not (self.root / f"{session_id}.ndjson").exists():
+            raise KeyError(f"unknown session {session_id!r}")
+        return self.load(session_id)
 
     def all(self) -> list[Session]:
         # Deleted sessions stay listed behind the flag; the caller decides
         # whether to render them. Filtering here would make `--all` a lie.
-        return list(self._sessions.values())
+        return [self.load(session_id) for session_id in self.session_ids()]
 
     def rename(self, session_id: str, name: str) -> Session:
-        session = self.get(session_id)
-        session.name = name
+        # The record is the state: the returned session is replayed from the
+        # journal, so a later `load()` cannot disagree with this return value.
         # An empty rename is legal and means "no name", which falls back to the
-        # title. Storing a blank title instead would render an empty row.
+        # title; storing a blank title instead would render an empty row.
+        self.get(session_id)
         self.journal_for(session_id).append("session.renamed", {"name": name})
-        return session
+        return self.get(session_id)
 
     def delete(self, session_id: str) -> Session:
-        session = self.get(session_id)
-        session.deleted = True
+        self.get(session_id)
         self.journal_for(session_id).append("session.deleted", {})
-        return session
+        return self.get(session_id)
 
     def set_title(self, session_id: str, title: str) -> Session:
         session = self.get(session_id)
         if session.title:
             # The first prompt wins; a later turn must not retitle the session.
             return session
-        session.title = title
         self.journal_for(session_id).append("session.titled", {"title": title})
-        return session
+        return self.get(session_id)
 
 
 @dataclass(frozen=True)
