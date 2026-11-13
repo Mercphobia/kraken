@@ -126,7 +126,15 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
         "read": {"path": str(target)},
         "write": {"path": str(tmp_path / "b.txt"), "content": "x"},
         "list": {"path": str(tmp_path)},
+        "edit": {"path": str(target), "old": "content", "new": "changed"},
+        # A command that prints: `true` answers with empty text, which is a
+        # correct result and a useless assertion.
+        "shell": {"cmd": "printf shell-ok"},
+        "search": {"pattern": "changed", "path": str(tmp_path), "literal": True},
     }
+    # Every declared tool needs a call here, or a declaration could ship with no
+    # implementation behind it and this test would still pass.
+    assert set(calls) == {tool.name for tool in CATALOG}, "a tool has no call case"
     for tool in CATALOG:
         result = toolproc.call(tool.name, calls[tool.name], binary=BINARY)
         assert result.ok is True, (tool.name, result.error)

@@ -113,7 +113,67 @@ LIST_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+SHELL_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "cmd": {"type": "string", "description": "Command line, run by the shell"},
+        "cwd": {"type": "string", "description": "Working directory"},
+        "timeout_s": {"type": "integer", "minimum": 1, "description": "Wall clock limit"},
+        "env": {
+            "type": "object",
+            "description": "Extra environment variables",
+            "additionalProperties": {"type": "string"},
+        },
+        "stream": {
+            "type": "string",
+            "enum": ["stdout", "stderr", "both"],
+            "description": "Which stream to return; both is labelled",
+        },
+    },
+    "required": ["cmd"],
+    "additionalProperties": False,
+}
+
+EDIT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "description": "File to edit"},
+        "old": {"type": "string", "description": "Text to replace; must occur once"},
+        "new": {"type": "string", "description": "Replacement text"},
+        "all": {"type": "boolean", "description": "Replace every occurrence"},
+    },
+    "required": ["path", "old", "new"],
+    "additionalProperties": False,
+}
+
+SEARCH_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "pattern": {"type": "string", "description": "Text or pattern to find"},
+        "path": {"type": "string", "description": "File or directory to search"},
+        "ignore_case": {"type": "boolean", "description": "Case-insensitive match"},
+        "literal": {"type": "boolean", "description": "Treat pattern as literal text"},
+        "glob": {"type": "string", "description": "Only files with this extension"},
+        "exclude": {"type": "string", "description": "Skip paths containing this text"},
+    },
+    "required": ["pattern"],
+    "additionalProperties": False,
+}
+
 CATALOG: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        name="shell",
+        description="Run one command through the shell; output and exit code returned.",
+        # proc outranks read and write, so the declared risk is exec. The
+        # declaration is what decides whether a person is asked first -- the
+        # command text is never inspected (docs/14-tanpa-filter.md).
+        effects=frozenset({"proc", "read", "write"}),
+        risk="exec",
+        reversible=False,
+        schema=SHELL_SCHEMA,
+        impl="rust",
+        tags=("tier1",),
+    ),
     ToolSpec(
         name="read",
         description="Read a file with an optional byte offset and limit.",
@@ -141,6 +201,28 @@ CATALOG: tuple[ToolSpec, ...] = (
         risk="read",
         reversible=True,
         schema=LIST_SCHEMA,
+        impl="rust",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="edit",
+        description="Replace text that occurs exactly once; an ambiguous needle fails.",
+        # read+write: it reads to find, writes to change. Reversible because the
+        # old text is in the arguments and in the journal.
+        effects=frozenset({"read", "write"}),
+        risk="write",
+        reversible=True,
+        schema=EDIT_SCHEMA,
+        impl="rust",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="search",
+        description="Find a pattern in files; ripgrep when present, a walk otherwise.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=SEARCH_SCHEMA,
         impl="rust",
         tags=("tier1",),
     ),

@@ -15,7 +15,7 @@ use serde_json::Value;
 
 pub use contract_args::contract_args;
 
-const TOOLS: &[&str] = &["read", "write", "list"];
+const TOOLS: &[&str] = &["read", "write", "edit", "search", "list", "shell"];
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -51,6 +51,9 @@ fn main() {
         "read" => tool::read::run(&parsed),
         "write" => tool::write::run(&parsed),
         "list" => tool::list::run(&parsed),
+        "shell" => tool::shell::run(&parsed),
+        "edit" => tool::edit::run(&parsed),
+        "search" => tool::search::run(&parsed),
         other => {
             usage(&format!(
                 "unknown tool {other:?}; known tools: {}",
