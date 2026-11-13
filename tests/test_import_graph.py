@@ -15,7 +15,10 @@ REPO = Path(__file__).resolve().parent.parent
 
 FORBIDDEN: dict[str, set[str]] = {
     "kraken.loop": {"subprocess", "urllib", "socket", "http"},
-    "kraken.harness.approval": {"kraken.tools"},
+    # approval reads the tool declaration by design: `risk` and `reversible`
+    # ARE the decision. The earlier rule forbidding this import was wrong, and
+    # enforcing it would have forced a duplicate ToolSpec type.
+    "kraken.tools": {"kraken.harness", "kraken.loop"},
     "kraken.journal": {"kraken.session"},
     "kraken.clock": {"kraken.journal", "kraken.session", "kraken.loop"},
     "kraken.store": {"kraken.session", "kraken.loop"},
