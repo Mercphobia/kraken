@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kraken import toolproc
+from kraken.identity import load_identity, numbered_pin
 
 
 @dataclass
@@ -70,7 +71,8 @@ def run(root: Path, identity_path: Path | None = None) -> Report:
 
     identity = identity_path or (root / "IDENTITY.md")
     if identity.exists():
-        report.add("identity", "ok", str(identity))
+        loaded = load_identity(identity)
+        report.add("identity", "ok", f"{identity} pin={numbered_pin(loaded.pin)}")
     else:
         # Absence is not an error. Without an identity file the model falls back
         # to default behaviour, and the doctor's job is to make that visible.

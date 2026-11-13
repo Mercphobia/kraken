@@ -83,6 +83,9 @@ class Loop:
     budget: Budget
     tools: list[dict[str, object]] = field(default_factory=list)
     system: str = ""
+    # Called once per turn when present. A prompt rebuilt between the model
+    # calls of one turn shifts the frame under the model mid-task.
+    prompt_builder: Callable[[], str] | None = None
 
     def run(
         self,
@@ -105,6 +108,8 @@ class Loop:
         self.journal.append("turn.start", {"turn": turn, "parent_turn": parent_turn})
         # Context is built once per turn from the system prompt in force when the
         # turn began; joining the turn later must not change it.
+        # Built once, here, and reused for every request in this turn.
+        system = self.prompt_builder() if self.prompt_builder is not None else self.system
         seen_calls: dict[str, int] = {}
         answer = ""
         reason = "stop"
@@ -117,7 +122,7 @@ class Loop:
                     self.journal.append("budget.exhausted", {"kind": spent, "turn": turn})
                     break
 
-                context = build_context(history, self.tools, self.system)
+                context = build_context(history, self.tools, system)
                 try:
                     reply = self.provider.request(context.as_messages(), context.tools)
                 except ProviderError as error:
