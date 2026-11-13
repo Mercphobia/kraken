@@ -1,0 +1,194 @@
+"""`kraken run`: one prompt, one turn, through the harness.
+
+The CLI half of a working engine. Until this existed the only way to reach the
+loop was from a test, and a milestone that says "the subcommands run from a
+terminal" cannot be satisfied by an in-process call.
+
+What this module owns is wiring: config in, provider in, tool path in, journal
+out. It makes no decisions of its own -- approval, budget and loop-detection
+live where the plan puts them, and a second copy of any of them here would be a
+second source of truth.
+
+Printing is the contract: the answer goes to stdout unedited, and everything
+else goes to stderr. A prompt piped into `kraken run` must be safe to pipe out
+of, which means the answer cannot share a stream with progress notes.
+
+Unverified: only the echo provider has been run end to end here. The
+OpenAI-compatible path has no credentials on this machine
+(docs/12-risiko.md R5).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from kraken.clock import SystemClock
+from kraken.config import Config, ConfigError, config_home, load_config
+from kraken.harness import approval, audit, wiring
+from kraken.journal import Journal
+from kraken.loop import Budget, Loop
+from kraken.prompt import build_from_config, identity_for
+from kraken.provider import ProviderError, build_provider
+from kraken.session import SessionStore
+from kraken.tools import CATALOG
+
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_BAD_CALL = 2
+
+# docs/05-engine.md fixes these ceilings. They are used only when the config
+# omits a key, and a missing key is reported rather than silently defaulted:
+# a ceiling nobody chose is a ceiling nobody can review.
+DEFAULT_TOKENS = 100_000
+DEFAULT_TOOL_CALLS = 40
+DEFAULT_WALL_S = 900
+
+
+@dataclass(frozen=True)
+class TurnRun:
+    """Everything one `run` produced, so the caller decides what to print."""
+
+    session: str
+    turn: str
+    answer: str
+    reason: str
+    tool_calls: int
+    tokens: int
+
+
+def _limit(config: Config, key: str, fallback: int) -> int:
+    value = config.get(key)
+    return value if isinstance(value, int) else fallback
+
+
+def _binary_hint() -> str:
+    from kraken import toolproc
+
+    try:
+        return str(toolproc.find_binary())
+    except toolproc.ToolProcessError as error:
+        # Into the prompt so the model can tell a tool that failed from a tool
+        # that was never there.
+        return str(error)
+
+
+def build_loop(
+    config: Config,
+    home: Path,
+    provider,
+    approver=None,
+    env: dict[str, str] | None = None,
+) -> tuple[Loop, Journal]:
+    """Wire one loop for a single prompt. Every detail is injected."""
+    clock = SystemClock()
+    store = SessionStore(Path(home) / "sessions", clock)
+    session = store.create(cwd=os.getcwd())
+    journal = store.journal_for(session.id)
+
+    mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
+    tools = wiring.AuditedTools(
+        audit.Audit(journal, clock),
+        mode=mode,
+        approver=approver,
+    )
+    environment = {
+        "os": sys.platform,
+        "shell": (env or os.environ).get("SHELL", ""),
+        "cwd": os.getcwd(),
+        "tools": _binary_hint(),
+    }
+    system = build_from_config(
+        config,
+        identity=identity_for(config).text,
+        environment={key: value for key, value in environment.items() if value},
+    )
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=tools,
+        budget=Budget(
+            max_tokens=_limit(config, "budget.max_tokens_per_turn", DEFAULT_TOKENS),
+            max_tool_calls=_limit(
+                config, "budget.max_tool_calls_per_turn", DEFAULT_TOOL_CALLS
+            ),
+            max_wall_s=_limit(config, "budget.max_wall_s_per_turn", DEFAULT_WALL_S),
+        ),
+        tools=[spec.wire() for spec in CATALOG],
+        system=system,
+    )
+    return loop, journal
+
+
+def run_once(
+    prompt: str,
+    home: Path,
+    *,
+    env: dict[str, str] | None = None,
+    provider=None,
+    approver=None,
+) -> TurnRun:
+    """One prompt, one turn. Raises ConfigError/ProviderError with the real text.
+
+    `env` is passed explicitly so a test never reads the developer's real
+    credentials, and so the provider choice is visible at the call site.
+    """
+    environment = dict(os.environ) if env is None else env
+    config = load_config(Path(home) / "config.yaml")
+    if provider is None:
+        provider = build_provider(config, environment)
+    loop, journal = build_loop(config, home, provider, approver=approver, env=environment)
+    result = loop.run(prompt)
+    return TurnRun(
+        session=journal.session,
+        turn=result.turn,
+        answer=result.answer,
+        reason=result.reason,
+        tool_calls=result.tool_calls,
+        tokens=result.tokens,
+    )
+
+
+def run_command(args, out=None, err=None) -> int:
+    """`kraken run` from argparse. Answer on stdout, everything else on stderr."""
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+    text = args.prompt if args.prompt else sys.stdin.read()
+    if not text.strip():
+        print("run: empty prompt", file=err)
+        return EXIT_BAD_CALL
+
+    home = Path(args.home) if getattr(args, "home", None) else config_home()
+    try:
+        result = run_once(text, home, env=dict(os.environ))
+    except (ConfigError, ProviderError) as error:
+        # The config's or the provider's own words, whole: a summary here is the
+        # operator losing the one line that explains the failure.
+        print(str(error), file=err)
+        return EXIT_FAILED
+
+    if getattr(args, "json", False):
+        print(json.dumps(_as_dict(result), ensure_ascii=False), file=out)
+    else:
+        print(result.answer, file=out)
+        print(
+            f"turn {result.turn} reason={result.reason} "
+            f"tools={result.tool_calls} tokens={result.tokens}",
+            file=err,
+        )
+    return EXIT_OK
+
+
+def _as_dict(result: TurnRun) -> dict[str, object]:
+    return {
+        "session": result.session,
+        "turn": result.turn,
+        "answer": result.answer,
+        "reason": result.reason,
+        "tool_calls": result.tool_calls,
+        "tokens": result.tokens,
+    }

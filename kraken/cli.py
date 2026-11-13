@@ -198,7 +198,22 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--json", action="store_true")
     replay.set_defaults(func=None)
 
+    run = sub.add_parser("run", help="send one prompt through the engine")
+    # Optional so `echo "..." | kraken run` reads the prompt from stdin, which is
+    # what makes it usable from a script and from a shell pipeline.
+    run.add_argument("prompt", nargs="?", default=None)
+    run.add_argument("--json", action="store_true")
+    run.set_defaults(func=run_prompt)
+
     return parser
+
+
+def run_prompt(args) -> int:
+    # Imported inside the function, arg-parser time stays cheap and a broken
+    # engine cannot stop `kraken verify` from reading old journals.
+    from kraken.runner import run_command
+
+    return run_command(args)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

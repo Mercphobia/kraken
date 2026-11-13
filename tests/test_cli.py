@@ -214,4 +214,12 @@ def test_every_subcommand_in_the_plan_exists() -> None:
     actions = [a for a in parser._actions if a.dest == "command"]  # noqa: SLF001
     assert actions, "no subparsers registered"
     names = set(actions[0].choices or {})
-    assert names == {"sessions", "verify", "identity", "doctor", "config", "replay"}
+    assert names == {
+        "sessions",
+        "verify",
+        "identity",
+        "doctor",
+        "config",
+        "replay",
+        "run",
+    }
