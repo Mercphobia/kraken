@@ -120,7 +120,11 @@ def run_doctor(args: argparse.Namespace) -> int:
     from kraken.doctor import run as doctor_run
 
     root = Path.cwd()
-    report = doctor_run(root)
+    # --home names the Kraken home for every other subcommand; the doctor
+    # reads its config and journals there too, or it would diagnose the
+    # default home while `sessions` lists another one.
+    home = Path(args.home) if getattr(args, "home", None) else None
+    report = doctor_run(root, home=home)
     if args.json:
         print(
             json.dumps(
