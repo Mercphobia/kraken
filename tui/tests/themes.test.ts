@@ -1,0 +1,51 @@
+// Themes (docs/08-tui.md): semantic roles normalized to the palette the
+// terminal actually has, per Caps. A theme must stay readable with no
+// color at all -- color is decoration, never the only signal.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { styleFor, type Role } from "../src/themes.ts";
+import type { Caps } from "../src/platform.ts";
+
+function caps(colors: number): Caps {
+  return {
+    tier: "tty",
+    width: 80,
+    height: 24,
+    colors,
+    unicode: true,
+    isTermux: false,
+    isAndroid: false,
+    clipboard: "none",
+    opener: "none",
+  };
+}
+
+const roles: Role[] = ["text", "dim", "accent", "error", "ok"];
+
+test("every role resolves at every color depth", () => {
+  for (const colors of [256, 16, 0]) {
+    for (const role of roles) {
+      const style = styleFor(role, caps(colors));
+      assert.equal(typeof style, "object");
+    }
+  }
+});
+
+test("no color depth 0 carries no foreground", () => {
+  for (const role of roles) {
+    assert.equal(styleFor(role, caps(0)).fg, undefined, role);
+  }
+});
+
+test("256 keeps the palette index, 16 lands inside the basic set", () => {
+  const error256 = styleFor("error", caps(256));
+  assert.ok(error256.fg !== undefined && error256.fg > 15);
+  const error16 = styleFor("error", caps(16));
+  assert.ok(error16.fg !== undefined && error16.fg >= 0 && error16.fg <= 15);
+});
+
+test("dim is an attribute, so it survives losing color", () => {
+  assert.equal(styleFor("dim", caps(0)).dim, true);
+});
