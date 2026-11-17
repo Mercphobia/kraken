@@ -1,0 +1,61 @@
+// Message rendering (docs/04-wire.md events -> transcript lines).
+//
+// The reducer is pure: events in, transcript out. Streaming deltas
+// accumulate without producing lines until the turn ends, because a
+// half-finished answer is not yet a line of history.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { createTranscript, applyEvent } from "../src/message.ts";
+
+test("a full turn renders ready, prompt, then the streamed answer", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" });
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "hello" });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "Hello " });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "world" });
+  assert.equal(t.streaming, "Hello world");
+  assert.equal(t.lines.length, 2); // nothing from the deltas yet
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "Hello world", ms: 12 });
+  assert.equal(t.streaming, "");
+  assert.deepEqual(
+    t.lines.map((line) => line.text),
+    ["0.1.0 | echo | s1", "> hello", "Hello world"],
+  );
+});
+
+test("turn.end falls back to the answer when nothing streamed", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "direct", ms: 1 });
+  assert.deepEqual(t.lines.map((line) => line.text), ["direct"]);
+});
+
+test("tool call and result lines carry name, summary, and outcome role", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "tool.call", call_id: "c1", name: "read", summary: "read a.txt", risk: "low" });
+  t = applyEvent(t, { t: "tool.result", call_id: "c1", ok: true, text: "contents", ms: 3 });
+  t = applyEvent(t, { t: "tool.result", call_id: "c2", ok: false, text: "denied", ms: 1 });
+  assert.equal(t.lines[0].text, "tool read: read a.txt");
+  assert.equal(t.lines[1].text, "contents");
+  assert.equal(t.lines[1].role, "ok");
+  assert.equal(t.lines[2].role, "error");
+});
+
+test("approval, error, budget, and slash results render as lines", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "approval.request", call_id: "c1", summary: "run shell", reason: "risk high" });
+  t = applyEvent(t, { t: "error", where: "provider", message: "not configured", fatal: false });
+  t = applyEvent(t, { t: "budget", kind: "turns", count: 3, limit: 10 });
+  t = applyEvent(t, { t: "slash.result", ok: true, code: 0, stdout: "model: echo", stderr: "" });
+  assert.deepEqual(
+    t.lines.map((line) => line.text),
+    [
+      "approval needed: run shell (risk high)",
+      "error (provider): not configured",
+      "budget turns: 3/10",
+      "model: echo",
+    ],
+  );
+  assert.equal(t.lines[1].role, "error");
+});
