@@ -1,0 +1,55 @@
+// Wire codec (docs/04-wire.md): NDJSON lines validated against the same
+// shapes the engine's wire module defines. A line that does not match is
+// refused as data (null), never guessed at -- the same rule the engine
+// applies to requests.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { parseEvent, serializeRequest } from "../src/wire.ts";
+
+test("parseEvent accepts every engine event shape", () => {
+  const lines = [
+    '{"t":"ready","version":"0.1.0","model":"echo","session":"s1"}',
+    '{"t":"turn.start","turn":"t1","prompt":"hi"}',
+    '{"t":"delta","turn":"t1","text":"yo"}',
+    '{"t":"tool.call","call_id":"c1","name":"read","summary":"read a","risk":"low"}',
+    '{"t":"tool.result","call_id":"c1","ok":true,"text":"x","ms":3}',
+    '{"t":"approval.request","call_id":"c1","summary":"run","reason":"risk"}',
+    '{"t":"turn.end","turn":"t1","answer":"yo","ms":9}',
+    '{"t":"error","where":"engine","message":"nope","fatal":false}',
+    '{"t":"budget","kind":"turns","count":1,"limit":10}',
+    '{"t":"slash.result","ok":true,"code":0,"stdout":"out","stderr":""}',
+  ];
+  for (const line of lines) {
+    const event = parseEvent(line);
+    assert.ok(event !== null, line);
+    assert.equal(event.t, JSON.parse(line).t);
+  }
+});
+
+test("parseEvent refuses malformed and foreign lines", () => {
+  assert.equal(parseEvent("not json"), null);
+  assert.equal(parseEvent('{"t":"mystery","x":1}'), null);
+  assert.equal(parseEvent('{"version":"0.1.0"}'), null); // no t at all
+  assert.equal(parseEvent('{"t":"delta","turn":"t1"}'), null); // missing text
+  assert.equal(parseEvent('{"t":"tool.result","call_id":"c1","ok":"yes","text":"x","ms":1}'), null);
+  assert.equal(parseEvent("[1,2,3]"), null);
+  assert.equal(parseEvent(""), null);
+});
+
+test("serializeRequest emits one NDJSON object per request kind", () => {
+  assert.equal(serializeRequest({ t: "prompt", text: "hi" }), '{"t":"prompt","text":"hi"}');
+  assert.deepEqual(JSON.parse(serializeRequest({ t: "slash", command: "model", args: "" })), {
+    t: "slash",
+    command: "model",
+    args: "",
+  });
+  assert.deepEqual(JSON.parse(serializeRequest({ t: "approval", intent: "allow", call_id: "c1" })), {
+    t: "approval",
+    intent: "allow",
+    call_id: "c1",
+  });
+  assert.deepEqual(JSON.parse(serializeRequest({ t: "cancel" })), { t: "cancel" });
+  assert.deepEqual(JSON.parse(serializeRequest({ t: "shutdown" })), { t: "shutdown" });
+});

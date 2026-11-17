@@ -7,18 +7,9 @@
 // half-finished answer is not yet history.
 
 import type { Role } from "./themes.ts";
+import type { WireEvent } from "./wire.ts";
 
-export type WireEvent =
-  | { t: "ready"; version: string; model: string; session: string }
-  | { t: "turn.start"; turn: string; prompt: string }
-  | { t: "delta"; turn: string; text: string }
-  | { t: "tool.call"; call_id: string; name: string; summary: string; risk: string }
-  | { t: "tool.result"; call_id: string; ok: boolean; text: string; ms: number }
-  | { t: "approval.request"; call_id: string; summary: string; reason: string }
-  | { t: "turn.end"; turn: string; answer: string; ms: number }
-  | { t: "error"; where: string; message: string; fatal: boolean }
-  | { t: "budget"; kind: string; count: number; limit: number }
-  | { t: "slash.result"; ok: boolean; code: number; stdout: string; stderr: string };
+export type { WireEvent } from "./wire.ts";
 
 export type Line = { text: string; role: Role };
 
