@@ -23,3 +23,6 @@ testpaths = ["tests"]
 # Random order makes a failure unreproducible, and an unreproducible failure
 # cannot be fixed (docs/16-aturan-koding.md K10).
 addopts = "-q -p no:randomly"
+# Tests import `tests._helpers`; the repo root must be importable when
+# pytest runs as a console script, not only via `python -m pytest`.
+pythonpath = ["."]
