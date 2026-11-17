@@ -160,6 +160,71 @@ SEARCH_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+KNOWLEDGE_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["add", "query", "get", "retract", "supersede"],
+            "description": "What to do with claims",
+        },
+        "text": {"type": "string", "description": "Claim text, or a query substring"},
+        "source": {"type": "string", "description": "Where the claim was learned"},
+        "session": {"type": "string", "description": "Session that learned it"},
+        "id": {"type": "string", "description": "Claim id for get, retract, supersede"},
+        "reason": {"type": "string", "description": "Why a claim is retracted"},
+        "superseded_by": {"type": "string", "description": "Replacement claim id"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    },
+    "required": ["action"],
+    "additionalProperties": False,
+}
+
+MEMORY_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["add", "list", "remove"],
+            "description": "What to do with memory",
+        },
+        "target": {
+            "type": "string",
+            "enum": ["user", "memory"],
+            "description": "Facts about the user, or the agent's own notes",
+        },
+        "fact": {"type": "string", "description": "The fact to remember"},
+        "index": {"type": "integer", "minimum": 0, "description": "Position for remove"},
+    },
+    "required": ["action"],
+    "additionalProperties": False,
+}
+
+SKILL_VIEW_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "description": "Skill name (a slug)"},
+    },
+    "required": ["name"],
+    "additionalProperties": False,
+}
+
+SKILL_MANAGE_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["create", "update", "delete"],
+            "description": "What to do with the skill",
+        },
+        "name": {"type": "string", "description": "Skill name (a slug)"},
+        "description": {"type": "string", "description": "Short description, at most 60 chars"},
+        "body": {"type": "string", "description": "The procedure itself"},
+    },
+    "required": ["action", "name"],
+    "additionalProperties": False,
+}
+
 CATALOG: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="shell",
@@ -225,6 +290,50 @@ CATALOG: tuple[ToolSpec, ...] = (
         schema=SEARCH_SCHEMA,
         impl="rust",
         tags=("tier1",),
+    ),
+    ToolSpec(
+        name="knowledge",
+        description="Add, query, and retract learned claims for this project.",
+        # Engine state, not files: the implementation is Python by design,
+        # and retraction is the reverse of learning, so it is reversible.
+        effects=frozenset({"read", "write"}),
+        risk="write",
+        reversible=True,
+        schema=KNOWLEDGE_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="memory",
+        description="Remember cross-session facts about the user, within a quota.",
+        effects=frozenset({"write"}),
+        risk="write",
+        reversible=True,
+        schema=MEMORY_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="skill_view",
+        description="Load one skill's full procedure by name.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=SKILL_VIEW_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="skill_manage",
+        description="Create, update, or delete a skill on disk.",
+        # Deleting a procedure cannot be undone from the tool, so the
+        # declaration says so and the harness asks first.
+        effects=frozenset({"write"}),
+        risk="write",
+        reversible=False,
+        schema=SKILL_MANAGE_SCHEMA,
+        impl="python",
+        tags=("tier3",),
     ),
 )
 

@@ -64,6 +64,7 @@ def execute_tool(
     binary: Path | None = None,
     timeout_s: int = 120,
     inside_workspace: bool = True,
+    home: Path | None = None,
 ) -> Executed:
     """Run one call, or record why it did not run.
 
@@ -86,7 +87,7 @@ def execute_tool(
     # happen, so it must not happen before the journal can hold it.
     audit_trail.tool_call_record_note(call.id, spec.name, call.arguments, spec.risk)
     try:
-        result = run.run_tool(spec, call.arguments, binary=binary, timeout_s=timeout_s)
+        result = run.run_tool(spec, call.arguments, binary=binary, timeout_s=timeout_s, home=home)
     except run.ToolNotRun as error:
         return _skip(call, audit_trail, str(error))
 

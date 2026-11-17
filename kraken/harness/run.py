@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kraken import toolproc
+from kraken import pytools, toolproc
 from kraken.tools import ToolSpec
 
 
@@ -31,13 +31,24 @@ def run_tool(
     arguments: dict[str, object],
     binary: Path | None = None,
     timeout_s: int = 120,
+    *,
+    home: Path | None = None,
 ) -> toolproc.ToolResult:
-    """Run one declared call through the binary.
+    """Run one declared call down the path its declaration names.
 
-    `impl="python"` is refused rather than silently routed to the binary: a
-    declaration that names a path the engine does not take is a lie that shows
-    up much later, when the fallback is the only one left.
+    `impl="rust"` goes to the binary. `impl="python"` goes to the engine-side
+    implementation in `pytools`, which needs the engine home to root its
+    state; without one the call is refused with the reason, rather than
+    silently routed to the binary -- a declaration that names a path the
+    engine does not take is a lie that shows up much later.
     """
+    if spec.impl == "python":
+        if home is None:
+            raise ToolNotRun(
+                f"{spec.name}: declared impl 'python' needs the engine home, "
+                "and none was wired"
+            )
+        return pytools.run_python_tool(spec.name, arguments, Path(home))
     if spec.impl != "rust":
         raise ToolNotRun(
             f"{spec.name}: declared impl {spec.impl!r} has no runner in the engine"

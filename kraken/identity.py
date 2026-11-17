@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -97,3 +98,45 @@ def load_identity(
 def numbered_pin(pin: str) -> str:
     """A shortened pin for display, never for comparison."""
     return pin[:12] if pin else "none"
+
+
+def propose_identity_change(
+    path: Path,
+    new_text: str,
+    *,
+    approve,  # Callable[[str], bool]: receives the diff, answers yes or no
+) -> Identity:
+    """Change the identity only through approval, with the diff as the question.
+
+    The approver sees exactly what would change. Approved, the new text is
+    written atomically and the returned Identity carries the diff that was
+    approved; refused, the file is untouched and the returned Identity says
+    approval is still owed, with the same diff attached. An unchanged text
+    asks nothing: there is no change to approve.
+    """
+    path = Path(path)
+    current = load_identity(path)
+    if current.text == new_text:
+        return current
+    diff = unified_diff(current.text, new_text, path.name)
+    if not approve(diff):
+        return Identity(
+            text=current.text,
+            pin=current.pin,
+            path=path,
+            present=current.present,
+            needs_approval=True,
+            diff=diff,
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(new_text, encoding="utf-8")
+    os.replace(temporary, path)
+    return Identity(
+        text=new_text,
+        pin=pin_of(new_text),
+        path=path,
+        present=True,
+        needs_approval=False,
+        diff=diff,
+    )

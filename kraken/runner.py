@@ -94,6 +94,7 @@ def build_loop(
         audit.Audit(journal, clock),
         mode=mode,
         approver=approver,
+        home=home,
     )
     environment = {
         "os": sys.platform,
