@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kraken"
+version = "0.1.0"
+description = "Agentic framework without a refusal layer of its own."
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+kraken = "kraken.cli:main"
+
+[tool.setuptools]
+packages = ["kraken"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Random order makes a failure unreproducible, and an unreproducible failure
+# cannot be fixed (docs/16-aturan-koding.md K10).
+addopts = "-q -p no:randomly"

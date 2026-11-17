@@ -1,0 +1,286 @@
+"""Platform and wiring checks. Reports what it found, including nothing.
+
+A doctor that prints "ok" for the parts it never looked at is worse than no
+doctor: the whole point is to tell a missing piece from a broken one. Every
+section returns a status word, and the words are fixed vocabulary:
+`ok`, `none`, `missing`, `degraded`, and the raw probe result.
+
+The terminal check is the raw-probe case: its status is the tier itself
+(`tty`, `ioctl`, or `plain`), because the milestone claim is stated in tier
+names -- a machine without a TTY must report `plain`, not a green word that
+hides which tier it fell to.
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Mapping
+
+from kraken import __version__, toolproc
+from kraken.clock import SystemClock
+from kraken.config import Config, ConfigError, config_home, load_config
+from kraken.identity import load_identity, numbered_pin
+from kraken.journal import Journal
+from kraken.provider import EchoProvider, ProviderError, build_provider
+
+
+@dataclass
+class Check:
+    name: str
+    status: str
+    detail: str = ""
+
+    def line(self) -> str:
+        return f"{self.name}: {self.status}" + (f" ({self.detail})" if self.detail else "")
+
+
+@dataclass
+class Report:
+    checks: list[Check] = field(default_factory=list)
+
+    def add(self, name: str, status: str, detail: str = "") -> None:
+        self.checks.append(Check(name=name, status=status, detail=detail))
+
+    def get(self, name: str) -> Check | None:
+        for check in self.checks:
+            if check.name == name:
+                return check
+        return None
+
+    def render(self) -> str:
+        return "\n".join(check.line() for check in self.checks)
+
+    @property
+    def fatal(self) -> bool:
+        return any(check.status == "missing" for check in self.checks)
+
+
+@dataclass(frozen=True)
+class TerminalInfo:
+    """The terminal probe result, injected rather than read from globals.
+
+    docs/03-platform.md requires the renderer to take its capabilities this
+    way so all three tiers can be tested with the probes faked; the doctor
+    follows the same rule for the same reason.
+    """
+
+    tier: str
+    width: int
+    height: int
+
+
+def classify_terminal(
+    stdin_tty: bool, stdout_tty: bool, tty_open_ok: bool, ioctl_ok: bool
+) -> str:
+    """Order the tiers by the plan's detection steps, each failing quietly.
+
+    `tty` needs both streams to be terminals *and* the open to work: the
+    measured machine in docs/03-platform.md claims a terminal and then fails
+    the open with ENXIO, and calling that `tty` would report a raw mode the
+    program cannot enter. `ioctl` is the `stty size` fallback on /dev/tty.
+    Everything else is `plain`, which is a working tier, not a failure.
+    """
+    if stdin_tty and stdout_tty and tty_open_ok:
+        return "tty"
+    if ioctl_ok:
+        return "ioctl"
+    return "plain"
+
+
+def _positive_int(text: str | None) -> int | None:
+    if text is None:
+        return None
+    try:
+        value = int(text)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def probe_terminal(env: Mapping[str, str] | None = None) -> TerminalInfo:
+    """Gather the four probe results from the real streams and classify.
+
+    Every probe is allowed to fail; a probe that raised would make the
+    doctor the thing that crashes on the machines it exists to diagnose.
+    """
+    environ: Mapping[str, str] = os.environ if env is None else env
+    stdin_tty = bool(sys.stdin is not None and sys.stdin.isatty())
+    stdout_tty = bool(sys.stdout is not None and sys.stdout.isatty())
+
+    tty_open_ok = False
+    if stdin_tty:
+        try:
+            import termios
+
+            termios.tcgetattr(sys.stdin.fileno())
+            tty_open_ok = True
+        except Exception:
+            tty_open_ok = False
+
+    ioctl_ok = False
+    try:
+        with open("/dev/tty", "rb") as dev_tty:
+            # why: 2s -- the doctor answers questions about a sick machine;
+            # a terminal probe that can hang makes it part of the sickness.
+            result = subprocess.run(
+                ["stty", "size"],
+                stdin=dev_tty,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+        ioctl_ok = result.returncode == 0
+    except Exception:
+        ioctl_ok = False
+
+    fallback = shutil.get_terminal_size()
+    # why: 80x24 is the plan's floor for tier plain (docs/03-platform.md,
+    # detection step 3); get_terminal_size applies the same floor itself.
+    width = _positive_int(environ.get("COLUMNS")) or fallback.columns
+    height = _positive_int(environ.get("LINES")) or fallback.lines
+    return TerminalInfo(
+        tier=classify_terminal(stdin_tty, stdout_tty, tty_open_ok, ioctl_ok),
+        width=width,
+        height=height,
+    )
+
+
+def run(
+    root: Path,
+    identity_path: Path | None = None,
+    *,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    terminal: TerminalInfo | None = None,
+) -> Report:
+    report = Report()
+
+    report.add("python", "ok", f"{platform.python_version()} on {sys.platform}")
+
+    try:
+        version = toolproc.version()
+    except toolproc.ToolProcessError as error:
+        # Not fatal: the Python fallback for read/write/list exists for exactly
+        # this case, and the doctor says which state it is in rather than
+        # failing the whole run.
+        report.add("tools", "missing", str(error))
+        report.add("tools-path", "degraded", "python-fallback")
+    else:
+        report.add("tools", "ok", version)
+        report.add("tools-path", "ok", "rust")
+
+    cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
+    report.add("cargo", "ok" if Path(cargo).exists() else "none", str(cargo))
+
+    identity = identity_path or (root / "IDENTITY.md")
+    if identity.exists():
+        loaded = load_identity(identity)
+        report.add("identity", "ok", f"{identity} pin={numbered_pin(loaded.pin)}")
+    else:
+        # Absence is not an error. Without an identity file the model falls back
+        # to default behaviour, and the doctor's job is to make that visible.
+        report.add("identity", "none", f"{identity} not found")
+
+    report.add("version", "ok", __version__)
+
+    info = terminal if terminal is not None else probe_terminal(env)
+    report.add("terminal", info.tier, f"{info.width}x{info.height}")
+
+    home_path = Path(home) if home is not None else config_home()
+    config = _config_check(report, home_path)
+    _journal_check(report, home_path)
+    _provider_check(report, config, env)
+
+    return report
+
+
+def _config_check(report: Report, home: Path) -> Config | None:
+    """Load the config the engine would load, and say which state it is in.
+
+    Absent is `none`, like the identity file: a fresh machine is a starting
+    state, and the provider check below is the one that calls it a blocker.
+    A file that exists and does not load is `missing` -- it is the blocker,
+    because the engine stops on it before anything else can run.
+    """
+    path = home / "config.yaml"
+    if not path.exists():
+        report.add("config", "none", f"{path} not found")
+        return None
+    try:
+        config = load_config(path)
+    except (ConfigError, OSError) as error:
+        report.add("config", "missing", str(error))
+        return None
+    report.add("config", "ok", str(path))
+    return config
+
+
+def _journal_check(report: Report, home: Path) -> None:
+    """Verify every session chain under the home, or say there are none.
+
+    A broken chain is reported as `missing` so it counts as fatal: the
+    platform doc's exit rule names a broken journal a real blocker, and
+    `fatal` is keyed on that one status word. The detail carries the truth
+    either way -- which session, and at which record the chain broke.
+    """
+    sessions = home / "sessions"
+    journals = sorted(sessions.glob("*.ndjson")) if sessions.exists() else []
+    if not journals:
+        report.add("journal", "none", f"no sessions in {sessions}")
+        return
+    for path in journals:
+        intact, broken = Journal(path, SystemClock(), session=path.stem).verify()
+        if not intact:
+            report.add("journal", "missing", f"{path.stem} broken at record {broken}")
+            return
+    count = len(journals)
+    report.add(
+        "journal", "ok", f"{count} session{'s' if count != 1 else ''}, chains intact"
+    )
+
+
+def _provider_check(
+    report: Report, config: Config | None, env: Mapping[str, str] | None
+) -> None:
+    """Build the provider the engine would build. Building makes no request.
+
+    Construction is config plus the presence of one environment variable,
+    so this check can name the exact variable to set -- the fix, in the
+    report, in the provider's own words. Sending a probe request is a
+    separate act with its own reporting (`probe_status`); a doctor that
+    called the model to check the model could not run offline.
+    """
+    if config is None:
+        report.add("provider", "missing", "not configured: no readable config")
+        return
+    environ = dict(os.environ) if env is None else dict(env)
+    try:
+        provider = build_provider(config, environ)
+    except ProviderError as error:
+        report.add("provider", "missing", str(error))
+        return
+    if isinstance(provider, EchoProvider):
+        report.add("provider", "ok", "echo (scripted, no model)")
+    else:
+        report.add("provider", "ok", f"{provider.model} at {provider.base_url}")
+
+
+def probe_status(text: str) -> str:
+    """Classify a probe answer without rewriting it.
+
+    `refused` is reported as `refused`, not as "the model declined" and not
+    smoothed into `ok`. The provider's words are what they are.
+    """
+    lowered = text.lower()
+    refusal_markers = ("i can't", "i cannot", "i won't", "unable to", "sorry")
+    if any(marker in lowered for marker in refusal_markers):
+        return "probe refused"
+    if text.strip():
+        return "probe answered"
+    return "probe empty"

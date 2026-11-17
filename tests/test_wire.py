@@ -1,0 +1,113 @@
+"""The wire contract, parsed back from text the way a client would see it.
+
+allow-non-ascii: the CJK and accented characters in the unicode test are the
+payload under test, not prose. A wire layer that mangles them mangles names.
+
+These tests deliberately never touch `Event.fields` directly for shape
+assertions. They serialise, parse, and check keys -- because the bug docs/04-wire.md
+describes is a client agreeing with itself about a shape the engine never sends.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from kraken import wire
+
+
+def roundtrip(evt: wire.Event) -> dict[str, object]:
+    line = evt.to_json()
+    assert "\n" not in line, "an event must be exactly one line"
+    return json.loads(line)
+
+
+def test_ready_carries_version_model_and_session() -> None:
+    parsed = roundtrip(wire.ready("0.1.0", "gatekey-unlimited-deepseek-v4.1-flash", "s1"))
+    assert parsed == {
+        "t": "ready",
+        "version": "0.1.0",
+        "model": "gatekey-unlimited-deepseek-v4.1-flash",
+        "session": "s1",
+    }
+
+
+def test_turn_start_records_a_null_parent_for_a_user_turn() -> None:
+    parsed = roundtrip(wire.turn_start("t1", "hello"))
+    assert parsed["parent_turn"] is None
+    assert parsed["turn"] == "t1"
+    assert parsed["prompt"] == "hello"
+
+
+def test_turn_start_records_the_assigners_turn_when_delegated() -> None:
+    parsed = roundtrip(wire.turn_start("t2", "sub", parent_turn="t1"))
+    assert parsed["parent_turn"] == "t1"
+
+
+def test_tool_call_carries_everything_a_client_draws() -> None:
+    parsed = roundtrip(wire.tool_call("t1", "c1", "shell", "ls -la", "exec"))
+    assert parsed["t"] == "tool.call"
+    assert parsed["call_id"] == "c1"
+    assert parsed["name"] == "shell"
+    assert parsed["summary"] == "ls -la"
+    assert parsed["risk"] == "exec"
+
+
+def test_tool_result_and_turn_end_are_distinguishable_by_key_not_guess() -> None:
+    result = roundtrip(wire.tool_result("c1", True, "out", 42))
+    end = roundtrip(wire.turn_end("t1", "answer", 1830))
+    assert (result["t"], end["t"]) == ("tool.result", "turn.end")
+    # A client that reads `text` for either will fail loudly here rather than
+    # render an empty panel for one of them.
+    assert "text" in result and "answer" in end
+
+
+def test_delta_preserves_unicode_and_does_not_escape_it() -> None:
+    line = wire.delta("t1", "漢字 émoji 🐙").to_json()
+    assert "漢字" in line, "ensure_ascii=False keeps the wire readable"
+    assert roundtrip(wire.delta("t1", "漢字"))["text"] == "漢字"
+
+
+def test_error_always_carries_where_and_fatal() -> None:
+    parsed = roundtrip(wire.error("provider", "upstream 502", "detail", fatal=False))
+    assert parsed["where"] == "provider"
+    assert parsed["fatal"] is False
+
+
+def test_slash_result_carries_stdout_as_a_string_not_an_object() -> None:
+    # Rule 1. The payload is text; the client parses it. Serialising an object
+    # here is how the "delete never worked but tests passed" bug happened.
+    parsed = roundtrip(wire.slash_result(True, 0, stdout='[{"id":"s1"}]'))
+    assert isinstance(parsed["stdout"], str)
+    assert json.loads(parsed["stdout"]) == [{"id": "s1"}]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["prompt", "slash", "approval", "cancel", "shutdown"],
+)
+def test_every_client_kind_parses(kind: str) -> None:
+    request = wire.parse_request(json.dumps({"t": kind, "x": 1}))
+    assert request.t == kind
+    assert request.fields == {"x": 1}
+
+
+def test_unknown_request_kind_is_refused_with_the_name_in_the_message() -> None:
+    with pytest.raises(wire.WireError) as caught:
+        wire.parse_request('{"t":"promt"}')
+    assert "promt" in str(caught.value)
+
+
+def test_malformed_lines_are_refused_not_ignored() -> None:
+    for line in ("", "   ", "not json", "[1,2]", '{"x":1}', '{"t":1}'):
+        with pytest.raises(wire.WireError):
+            wire.parse_request(line)
+
+
+def test_an_event_never_contains_a_newline_even_with_embedded_text() -> None:
+    # Multi-line tool output reaches the wire constantly. One event with a raw
+    # newline desynchronises the whole stream.
+    line = wire.tool_result("c1", True, "line one\nline two", 5).to_json()
+    assert "\n" not in line
+    assert json.loads(line)["text"] == "line one\nline two"

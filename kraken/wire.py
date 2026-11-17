@@ -1,0 +1,121 @@
+"""Wire: one line in, one line out, and the shape is the contract.
+
+The failure mode this file exists to prevent is the one docs/04-wire.md names:
+a client that builds fake events with a guessed shape passes its own tests while
+the real engine sends something else, and the bug lives until a user notices.
+So every event here is produced by the same function the engine calls, and the
+tests parse them back from JSON text rather than trusting Python objects.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from kraken.journal import JSONValue
+
+WIRE_VERSION = "1"
+
+
+class WireError(RuntimeError):
+    """A line that is not a message, or a message with no known kind."""
+
+
+@dataclass(frozen=True)
+class Event:
+    t: str
+    fields: dict[str, JSONValue] = field(default_factory=dict)
+
+    def to_json(self) -> str:
+        """One line, no trailing newline. `t` always first for readability."""
+        payload = {"t": self.t, **self.fields}
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def event(kind: str, **fields: JSONValue) -> Event:
+    return Event(t=kind, fields=fields)
+
+
+def ready(version: str, model: str, session: str) -> Event:
+    return event("ready", version=version, model=model, session=session)
+
+
+def turn_start(turn: str, prompt: str, parent_turn: str | None = None) -> Event:
+    return event("turn.start", turn=turn, parent_turn=parent_turn, prompt=prompt)
+
+
+def delta(turn: str, text: str) -> Event:
+    return event("delta", turn=turn, text=text)
+
+
+def tool_call(turn: str, call_id: str, name: str, summary: str, risk: str) -> Event:
+    return event(
+        "tool.call", turn=turn, call_id=call_id, name=name, summary=summary, risk=risk
+    )
+
+
+def tool_result(call_id: str, ok: bool, text: str, ms: int) -> Event:
+    return event("tool.result", call_id=call_id, ok=ok, text=text, ms=ms)
+
+
+def turn_end(turn: str, answer: str, ms: int) -> Event:
+    return event("turn.end", turn=turn, answer=answer, ms=ms)
+
+
+def error(where: str, message: str, detail: str = "", fatal: bool = False) -> Event:
+    return event("error", where=where, message=message, detail=detail, fatal=fatal)
+
+
+def budget(level: str, used: int, limit: int) -> Event:
+    """`level` is `warn` or `exhausted`; the wire field is `kind`.
+
+    The parameter cannot be called `kind` here: it would collide with the
+    keyword `event()` itself takes, and the caller's value would silently win.
+    """
+    return event("budget", kind=level, count=used, limit=limit)
+
+
+def approval_request(call_id: str, summary: str, reason: str) -> Event:
+    return event("approval.request", call_id=call_id, summary=summary, reason=reason)
+
+
+def slash_result(ok: bool, code: int, stdout: str = "", stderr: str = "") -> Event:
+    """A slash command's result carries text, never a parsed object.
+
+    rule 1 in docs/04-wire.md: the client parses `stdout` itself, so there is one
+    place that decides what the JSON looks like.
+    """
+    return event("slash.result", ok=ok, code=code, stdout=stdout, stderr=stderr)
+
+
+CLIENT_KINDS = frozenset({"prompt", "slash", "approval", "cancel", "shutdown"})
+
+
+@dataclass(frozen=True)
+class Request:
+    t: str
+    fields: dict[str, JSONValue] = field(default_factory=dict)
+
+
+def parse_request(line: str) -> Request:
+    """A line from the client. Anything unknown is refused with the reason.
+
+    Refusing beats guessing: a client that sends `{"t":"promt"}` and gets silence
+    will retry forever, and the person watching will think the engine is busy.
+    """
+    text = line.strip()
+    if not text:
+        raise WireError("empty line")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise WireError(f"not JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise WireError(f"expected an object, got {type(parsed).__name__}")
+    kind = parsed.get("t")
+    if not isinstance(kind, str):
+        raise WireError("missing 't'")
+    if kind not in CLIENT_KINDS:
+        raise WireError(f"unknown request kind {kind!r}")
+    fields = {key: value for key, value in parsed.items() if key != "t"}
+    return Request(t=kind, fields=fields)

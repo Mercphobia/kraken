@@ -1,0 +1,225 @@
+"""The CLI's promises, checked against a real journal on disk.
+
+Two of these are load-bearing and the rest are ordinary:
+
+- `replay` must not be able to execute anything, proven by its import list.
+- `verify` must print the index of the broken record, not just "corrupt".
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import pytest
+
+from kraken import cli
+from kraken.clock import FixedClock
+from kraken.journal import Journal
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def make_journal(home: Path, session: str = "s1") -> Journal:
+    root = home / "sessions"
+    root.mkdir(parents=True, exist_ok=True)
+    return Journal(root / f"{session}.ndjson", FixedClock(1_700_000_000_000), session=session)
+
+
+def test_version_flag_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        cli.main(["--version"])
+    assert caught.value.code == 0
+    assert "kraken" in capsys.readouterr().out
+
+
+def test_sessions_on_an_empty_home_says_so_rather_than_printing_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["--home", str(tmp_path), "sessions"])
+    assert code == 0
+    # Silence reads as "still loading". A word is honest.
+    assert "no sessions" in capsys.readouterr().out
+
+
+def test_sessions_json_is_a_parseable_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    code = cli.main(["--home", str(tmp_path), "sessions", "--json"])
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert isinstance(parsed, list)
+
+
+def test_verify_reports_ok_for_an_intact_journal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    journal.append("turn.end", {"turn": "t1", "answer": "hi"})
+    code = cli.main(["--home", str(tmp_path), "verify"])
+    assert code == 0
+    assert "ok" in capsys.readouterr().out
+
+
+def test_verify_prints_the_broken_record_index_not_just_a_verdict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    journal.append("turn.end", {"turn": "t1", "answer": "hi"})
+
+    # Corrupt the middle of the chain by rewriting one payload in place. The
+    # stored hash no longer matches, which is what tampering looks like.
+    lines = journal.path.read_text(encoding="utf-8").splitlines()
+    first = json.loads(lines[0])
+    first["payload"] = {"turn": "t9", "parent_turn": None}
+    lines[0] = json.dumps(first, sort_keys=True, separators=(",", ":"))
+    journal.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    code = cli.main(["--home", str(tmp_path), "verify"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "BROKEN" in out
+    assert "record 0" in out, "a bare 'corrupt' sends the reader hunting by hand"
+
+
+def test_verify_json_names_the_session_and_index(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path, session="abc")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    code = cli.main(["--home", str(tmp_path), "verify", "--json"])
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed == [{"session": "abc", "intact": True, "broken": -1}]
+
+
+def test_config_json_never_prints_a_credential_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(
+        "provider:\n"
+        "  base_url: https://example.test/v1\n"
+        "  model: m\n"
+        "  api_key_env: SOMETHING\n"
+        "  timeout_s: 30\n"
+        "  stream: false\n"
+        "budget:\n"
+        "  max_tokens_per_turn: 1000\n"
+        "  max_tool_calls_per_turn: 4\n"
+        "  max_wall_s_per_turn: 60\n"
+        "harness:\n"
+        "  approval: ask\n"
+        "  sandbox: false\n"
+        "  journal_fsync: true\n"
+        "tui:\n"
+        "  theme: dark\n"
+        "agent:\n"
+        "  identity_file: IDENTITY.md\n"
+        "  authority: act\n"
+        "  style: plain\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("KRAKEN_HOME", str(tmp_path))
+    code = cli.main(["--home", str(tmp_path), "config", "--json"])
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    # The variable's NAME is what the operator needs to see. Its value must never
+    # be resolvable from config at all -- there is no key to hold one.
+    assert parsed["provider.api_key_env"] == "SOMETHING"
+    assert "provider.api_key" not in parsed
+    assert not any(key == "provider.api_key" for key in parsed)
+
+
+def test_replay_cannot_execute_because_it_does_not_import_anything_that_can() -> None:
+    # The milestone's done-criterion, enforced by parsing the real source. A
+    # comment promising "read-only" cannot fail a build; this can.
+    forbidden = {
+        "kraken.loop",
+        "kraken.toolproc",
+        "kraken.tools",
+        "kraken.provider",
+        "subprocess",
+        "os.system",
+        "os.execv",
+    }
+    tree = ast.parse((REPO / "kraken" / "replay.py").read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+    hits = sorted(imported & forbidden)
+    assert hits == [], f"replay imports something that can execute: {hits}"
+
+
+def test_replay_of_a_shell_call_does_not_run_the_shell(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = tmp_path / "SHELL_RAN"
+    journal = make_journal(tmp_path)
+    journal.append("tool.call", {"call_id": "c1", "name": "shell", "arguments": {"cmd": f"touch {marker}"}})
+
+    code = cli.main(["--home", str(tmp_path), "replay", "s1"])
+    assert code == 0
+    assert "tool.call" in capsys.readouterr().out
+    # The claim, measured: the journal says a shell ran, and replay did not.
+    assert not marker.exists()
+
+
+def test_replay_summary_counts_records_without_reading_payload_semantics(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    journal.append("tool.call", {"call_id": "c1", "name": "read", "arguments": {}})
+    journal.append("tool.result", {"call_id": "c1", "ok": True})
+    journal.append("turn.end", {"turn": "t1", "answer": "x"})
+
+    code = cli.main(["--home", str(tmp_path), "replay", "s1", "--summary"])
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["records"] == 4
+    assert parsed["turns"] == 1
+    assert parsed["tool_calls"] == 1
+    assert parsed["failures"] == 0
+
+
+def test_replay_of_a_missing_session_fails_loudly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["--home", str(tmp_path), "replay", "nope"])
+    assert code == 1
+    assert "no journal" in capsys.readouterr().err
+
+
+def test_replay_refuses_an_id_that_is_not_a_session_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["--home", str(tmp_path), "replay", "../../etc/passwd"])
+    assert code == 2
+    assert "invalid session id" in capsys.readouterr().err
+
+
+def test_every_subcommand_in_the_plan_exists() -> None:
+    parser = cli.build_parser()
+    # argparse stores subparsers in a private attribute; reading it is the only
+    # way to assert the vocabulary without running each command.
+    actions = [a for a in parser._actions if a.dest == "command"]  # noqa: SLF001
+    assert actions, "no subparsers registered"
+    names = set(actions[0].choices or {})
+    assert names == {
+        "sessions",
+        "verify",
+        "identity",
+        "doctor",
+        "config",
+        "replay",
+        "run",
+    }

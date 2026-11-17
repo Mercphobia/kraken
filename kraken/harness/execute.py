@@ -1,0 +1,119 @@
+"""One tool call, from declaration to recorded result.
+
+Three modules do the work and this one orders them: approval decides, `run`
+executes, `audit` records. The order is the policy -- nothing runs before it is
+recorded, and a call that is not explicitly approved does not run at all -- so
+it lives in one place instead of being repeated by every caller.
+
+Most of the effort here is in the paths where a tool does not run. A tool that
+ran and failed, a tool this engine does not know, and a tool that needs a person
+who did not answer are three different facts, and collapsing them into "no text"
+makes the journal lie about which one happened.
+
+`Call` is a Protocol on `id`, `name` and `arguments` so the harness never imports
+the provider: the loop owns the provider, and the harness must stay runnable
+with a fake call in a test.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from kraken.harness import approval, audit, run
+from kraken.tools import ToolSpec
+
+
+class Call(Protocol):
+    """What the harness needs from a tool call. `provider.ToolCall` satisfies it."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def arguments(self) -> dict[str, object]: ...
+
+
+# Given a pending request and its one-line summary, returns "approve", "deny",
+# or None when nobody answered. The summary is what a client renders, so the
+# callback never has to build one.
+Approver = Callable[[approval.Request, str], str | None]
+
+
+@dataclass(frozen=True)
+class Executed:
+    """What the loop gets back: text for the model, and whether a tool ran."""
+
+    text: str
+    ms: int
+    ran: bool
+
+
+def execute_tool(
+    call: Call,
+    specs: dict[str, ToolSpec],
+    *,
+    mode: approval.Mode,
+    audit_trail: audit.Audit,
+    approver: Approver | None = None,
+    binary: Path | None = None,
+    timeout_s: int = 120,
+    inside_workspace: bool = True,
+) -> Executed:
+    """Run one call, or record why it did not run.
+
+    Tool failures come back as text with the reason attached, because the model
+    reads it and decides what next. A failure to *start* the tool is not a tool
+    failure; it becomes `tool.skipped`, and the loop reports it as a call that
+    produced no result.
+    """
+    spec = specs.get(call.name)
+    if spec is None:
+        return _skip(call, audit_trail, f"unknown tool {call.name!r}")
+
+    request = approval.Request(call_id=call.id, tool=spec, arguments=call.arguments)
+    decision = _decide(request, mode, approver, inside_workspace, audit_trail)
+    audit_trail.approval_decision(call.id, decision.allowed, decision.reason)
+    if not decision.allowed:
+        return _skip(call, audit_trail, decision.reason)
+
+    # Recorded before it runs: an action that is not in the journal did not
+    # happen, so it must not happen before the journal can hold it.
+    audit_trail.tool_call_record_note(call.id, spec.name, call.arguments, spec.risk)
+    try:
+        result = run.run_tool(spec, call.arguments, binary=binary, timeout_s=timeout_s)
+    except run.ToolNotRun as error:
+        return _skip(call, audit_trail, str(error))
+
+    text = run.text_for_model(result)
+    audit_trail.tool_result_note(call.id, spec.name, result.ok, text)
+    return Executed(text=text, ms=0, ran=True)
+
+
+def _decide(
+    request: approval.Request,
+    mode: approval.Mode,
+    approver: Approver | None,
+    inside_workspace: bool,
+    audit_trail: audit.Audit,
+) -> approval.Decision:
+    if not approval.needs_approval(request, mode, inside_workspace):
+        return approval.approve(request, "approve", mode)
+    summary = request.summary()
+    audit_trail.approval_request(
+        request.call_id, summary, f"{request.tool.risk} needs a person"
+    )
+    answer = approver(request, summary) if approver is not None else None
+    return approval.approve(request, answer, mode)
+
+
+def _skip(call: Call, audit_trail: audit.Audit, reason: str) -> Executed:
+    audit_trail.journal.append(
+        "tool.skipped", {"call_id": call.id, "name": call.name, "reason": reason}
+    )
+    return Executed(text=f"[not run: {reason}]", ms=0, ran=False)
