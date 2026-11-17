@@ -8,6 +8,8 @@ same three steps is two chances for the journal to disagree with itself.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from kraken.harness import approval, audit
 from kraken.harness.execute import Approver, Executed, execute_tool
 from kraken.loop import ToolOutcome
@@ -31,12 +33,14 @@ class AuditedTools:
         approver: Approver | None = None,
         specs: dict[str, ToolSpec] | None = None,
         timeout_s: int = 120,
+        home: Path | None = None,
     ) -> None:
         self.audit_trail = audit_trail
         self.mode = mode
         self.approver = approver
         self.specs = specs if specs is not None else catalog_specs()
         self.timeout_s = timeout_s
+        self.home = home
         self.executed: list[Executed] = []
 
     def __call__(self, call: ToolCall) -> ToolOutcome:
@@ -47,6 +51,7 @@ class AuditedTools:
             audit_trail=self.audit_trail,
             approver=self.approver,
             timeout_s=self.timeout_s,
+            home=self.home,
         )
         self.executed.append(result)
         return ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)

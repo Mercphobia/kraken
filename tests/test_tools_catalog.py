@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 from kraken import toolproc
+from kraken.harness import run
+from kraken.skills import SkillStore
 from kraken.tools import CATALOG, ToolSpec, by_name, highest_risk, wire_specs
 
 REPO = Path(__file__).resolve().parent.parent
@@ -132,11 +134,36 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
         "shell": {"cmd": "printf shell-ok"},
         "search": {"pattern": "changed", "path": str(tmp_path), "literal": True},
     }
+    calls.update(
+        {
+            "knowledge": {
+                "action": "add",
+                "text": "catalog fact",
+                "source": "test",
+                "session": "t",
+            },
+            "memory": {"action": "add", "target": "user", "fact": "catalog fact"},
+            "skill_manage": {
+                "action": "create",
+                "name": "catalog-made",
+                "description": "Made by the catalog test",
+                "body": "body\n",
+            },
+            "skill_view": {"name": "catalog-skill"},
+        }
+    )
     # Every declared tool needs a call here, or a declaration could ship with no
     # implementation behind it and this test would still pass.
     assert set(calls) == {tool.name for tool in CATALOG}, "a tool has no call case"
+    # Python tools keep their state under the home the engine gives them; the
+    # skill the view case reads is created on disk first, the way a user
+    # would have written it.
+    SkillStore(tmp_path / "skills").create("catalog-skill", "Read by the catalog test", "body\n")
     for tool in CATALOG:
-        result = toolproc.call(tool.name, calls[tool.name], binary=BINARY)
+        if tool.impl == "python":
+            result = run.run_tool(tool, calls[tool.name], home=tmp_path)
+        else:
+            result = toolproc.call(tool.name, calls[tool.name], binary=BINARY)
         assert result.ok is True, (tool.name, result.error)
         assert result.text
 
