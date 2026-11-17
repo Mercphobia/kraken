@@ -28,6 +28,7 @@ from pathlib import Path
 
 from kraken.clock import SystemClock
 from kraken.config import Config, ConfigError, config_home, load_config
+from kraken.delegate import Delegator
 from kraken.harness import approval, audit, wiring
 from kraken.journal import Journal
 from kraken.loop import Budget, Loop
@@ -107,19 +108,34 @@ def build_loop(
         identity=identity_for(config).text,
         environment={key: value for key, value in environment.items() if value},
     )
+    budget_limits = (
+        _limit(config, "budget.max_tokens_per_turn", DEFAULT_TOKENS),
+        _limit(config, "budget.max_tool_calls_per_turn", DEFAULT_TOOL_CALLS),
+        _limit(config, "budget.max_wall_s_per_turn", DEFAULT_WALL_S),
+    )
+    wire_tools = [spec.wire() for spec in CATALOG]
+    # The delegator executes through the same audited tool path the loop
+    # uses, so a delegated turn's tool calls are journaled like any other.
+    tools.delegator = Delegator(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=tools,
+        system=system,
+        tools=wire_tools,
+        budget_limits=budget_limits,
+    )
     loop = Loop(
         journal=journal,
         provider=provider,
         clock=clock,
         execute=tools,
         budget=Budget(
-            max_tokens=_limit(config, "budget.max_tokens_per_turn", DEFAULT_TOKENS),
-            max_tool_calls=_limit(
-                config, "budget.max_tool_calls_per_turn", DEFAULT_TOOL_CALLS
-            ),
-            max_wall_s=_limit(config, "budget.max_wall_s_per_turn", DEFAULT_WALL_S),
+            max_tokens=budget_limits[0],
+            max_tool_calls=budget_limits[1],
+            max_wall_s=budget_limits[2],
         ),
-        tools=[spec.wire() for spec in CATALOG],
+        tools=wire_tools,
         system=system,
     )
     return loop, journal

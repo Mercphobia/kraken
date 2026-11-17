@@ -1,0 +1,131 @@
+"""Background processes (docs/06-tools.md, tier 4).
+
+The registry records what the engine started: id, pid, command, and the
+log its output goes to. A process the engine did not start is not in the
+registry and cannot be managed through here -- this tool manages the
+engine's own children, not the machine's process table. Liveness is
+checked by signal 0; an exit code is known exactly only for children this
+process can still reap, and the status says which case it is rather than
+inventing a code.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from kraken.journal import new_id
+from kraken.store import Store
+
+
+@dataclass(frozen=True)
+class ProcessEntry:
+    id: str
+    pid: int
+    cmd: str
+    log: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {"id": self.id, "pid": self.pid, "cmd": self.cmd, "log": self.log}
+
+    @staticmethod
+    def from_dict(data: dict[str, object]) -> "ProcessEntry":
+        return ProcessEntry(
+            id=str(data["id"]),
+            pid=int(str(data["pid"])),
+            cmd=str(data["cmd"]),
+            log=str(data["log"]),
+        )
+
+
+@dataclass(frozen=True)
+class ProcessStatus:
+    state: str  # "running" | "exited"
+    exit_code: int | None
+
+
+class ProcessRegistry:
+    def __init__(self, home: Path) -> None:
+        self._home = Path(home)
+        self._store = Store(self._home / "processes.json")
+        self._handles: dict[str, subprocess.Popen[bytes]] = {}
+        self._counter = 0
+
+    def _entries(self) -> list[ProcessEntry]:
+        raw = self._store.get("processes")
+        return (
+            [ProcessEntry.from_dict(item) for item in raw if isinstance(item, dict)]
+            if isinstance(raw, list)
+            else []
+        )
+
+    def _save(self, entries: list[ProcessEntry]) -> None:
+        self._store.set("processes", [entry.to_dict() for entry in entries])
+
+    def entries(self) -> list[ProcessEntry]:
+        return self._entries()
+
+    def get(self, entry_id: str) -> ProcessEntry:
+        for entry in self._entries():
+            if entry.id == entry_id:
+                return entry
+        raise KeyError(f"process: unknown entry {entry_id!r}")
+
+    def start(self, cmd: str, cwd: str | None = None) -> ProcessEntry:
+        self._counter += 1
+        entry_id = f"{new_id()}-{self._counter}"
+        log_dir = self._home / "process-logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / f"{entry_id}.log"
+        log_handle = log_path.open("ab")
+        try:
+            process = subprocess.Popen(
+                cmd,
+                shell=True,
+                cwd=cwd,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        finally:
+            log_handle.close()
+        entry = ProcessEntry(id=entry_id, pid=process.pid, cmd=cmd, log=str(log_path))
+        self._handles[entry_id] = process
+        self._save([*self._entries(), entry])
+        return entry
+
+    def status(self, entry_id: str) -> ProcessStatus:
+        entry = self.get(entry_id)
+        handle = self._handles.get(entry_id)
+        if handle is not None:
+            code = handle.poll()
+            return ProcessStatus("running", None) if code is None else ProcessStatus("exited", code)
+        try:
+            os.kill(entry.pid, 0)
+        except ProcessLookupError:
+            return ProcessStatus("exited", None)
+        except PermissionError:
+            return ProcessStatus("running", None)
+        return ProcessStatus("running", None)
+
+    def kill(self, entry_id: str) -> ProcessEntry:
+        entry = self.get(entry_id)
+        # The child leads its own process group (start_new_session), so the
+        # group signal reaches anything it spawned as well.
+        try:
+            os.killpg(entry.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            try:
+                os.kill(entry.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        handle = self._handles.get(entry_id)
+        if handle is not None:
+            try:
+                handle.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                handle.kill()
+        return entry

@@ -11,12 +11,26 @@ tool failure is data for the model, not an exception in the loop.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable
 
+from kraken.browser import BrowserClient, BrowserError
 from kraken.clock import SystemClock
+from kraken.cron import CronStore
 from kraken.knowledge import KnowledgeStore
 from kraken.memory import MemoryFullError, MemoryStore
+from kraken.processes import ProcessRegistry
 from kraken.skills import SkillError, SkillStore
+from kraken.todo import TodoStore
 from kraken.toolproc import ToolResult
+from kraken.web import SEARCH_ENDPOINT, WebError, extract_text, fetch_url, search
+
+
+class ToolNotWired(RuntimeError):
+    """A python tool whose engine wiring is absent (e.g. no delegator).
+
+    Distinct from a tool failure: nothing ran, so the harness records it
+    the way it records a missing binary, not as a result the tool gave.
+    """
 
 
 def _ok(text: str, meta: dict[str, object] | None = None) -> ToolResult:
@@ -102,15 +116,143 @@ def _skill_manage(home: Path, args: dict[str, object]) -> ToolResult:
     raise ValueError(f"unknown action {action!r}")
 
 
+def _web_search(home: Path, args: dict[str, object]) -> ToolResult:
+    endpoint = args.get("endpoint")
+    found = search(
+        str(args.get("query", "")),
+        endpoint=str(endpoint) if isinstance(endpoint, str) and endpoint else SEARCH_ENDPOINT,
+    )
+    if not found:
+        return _ok("no results")
+    return _ok("\n".join(f"{title}\n  {url}" for title, url in found))
+
+
+def _web_extract(home: Path, args: dict[str, object]) -> ToolResult:
+    return _ok(extract_text(str(args.get("url", ""))))
+
+
+def _fetch(home: Path, args: dict[str, object]) -> ToolResult:
+    return _ok(fetch_url(str(args.get("url", ""))))
+
+
+def _todo(home: Path, args: dict[str, object]) -> ToolResult:
+    store = TodoStore(home / "todo.json")
+    action = str(args.get("action", ""))
+    if action == "add":
+        item = store.add(str(args.get("text", "")))
+        return _ok(f"added {item.id}: {item.text}", {"id": item.id})
+    if action == "list":
+        items = store.items()
+        if not items:
+            return _ok("no tasks")
+        return _ok("\n".join(f"[{'x' if item.done else ' '}] {item.id} {item.text}" for item in items))
+    if action == "done":
+        item = store.complete(str(args.get("id", "")))
+        return _ok(f"done: {item.text}")
+    if action == "clear":
+        store.clear_completed()
+        return _ok("cleared completed tasks")
+    raise ValueError(f"unknown action {action!r}")
+
+
+def _cron(home: Path, args: dict[str, object]) -> ToolResult:
+    store = CronStore(home / "cron.json")
+    action = str(args.get("action", ""))
+    if action == "add":
+        job = store.add(str(args.get("schedule", "")), str(args.get("command", "")))
+        return _ok(f"scheduled {job.id}: {store.crontab_line(job)}", {"id": job.id})
+    if action == "list":
+        jobs = store.jobs()
+        if not jobs:
+            return _ok("no jobs scheduled")
+        return _ok("\n".join(f"{job.id} {store.crontab_line(job)}" for job in jobs))
+    if action == "cancel":
+        job = store.cancel(str(args.get("id", "")))
+        return _ok(f"cancelled {job.id}: {store.crontab_line(job)}")
+    raise ValueError(f"unknown action {action!r}")
+
+
+def _process(home: Path, args: dict[str, object]) -> ToolResult:
+    registry = ProcessRegistry(home)
+    action = str(args.get("action", ""))
+    if action == "start":
+        entry = registry.start(str(args.get("cmd", "")), cwd=str(args["cwd"]) if "cwd" in args else None)
+        return _ok(f"started {entry.id} (pid {entry.pid}); log: {entry.log}", {"id": entry.id, "pid": entry.pid})
+    if action == "list":
+        entries = registry.entries()
+        if not entries:
+            return _ok("no processes started")
+        return _ok(
+            "\n".join(
+                f"{entry.id} pid {entry.pid} {registry.status(entry.id).state}: {entry.cmd}"
+                for entry in entries
+            )
+        )
+    if action == "poll":
+        status = registry.status(str(args.get("id", "")))
+        suffix = f" (exit {status.exit_code})" if status.exit_code is not None else ""
+        return _ok(f"{status.state}{suffix}")
+    if action == "kill":
+        entry = registry.kill(str(args.get("id", "")))
+        return _ok(f"killed {entry.id} (pid {entry.pid})")
+    raise ValueError(f"unknown action {action!r}")
+
+
+def _browser(home: Path, args: dict[str, object]) -> ToolResult:
+    base = args.get("cdp_url")
+    client = BrowserClient(str(base) if isinstance(base, str) and base else "http://127.0.0.1:9222")
+    action = str(args.get("action", ""))
+    if action == "tabs":
+        tabs = client.tabs()
+        if not tabs:
+            return _ok("no tabs")
+        return _ok("\n".join(f"{tab.get('id')} {tab.get('title', '')} {tab.get('url', '')}" for tab in tabs))
+    if action == "open":
+        tab = client.open(str(args.get("url", "")))
+        return _ok(f"opened {tab.get('id')}: {tab.get('url', '')}", {"id": str(tab.get("id", ""))})
+    if action == "close":
+        client.close(str(args.get("id", "")))
+        return _ok(f"closed {args.get('id')}")
+    if action == "eval":
+        tabs = client.tabs()
+        tab_id = str(args.get("id", ""))
+        tab = next((held for held in tabs if str(held.get("id")) == tab_id), tabs[0] if tabs else None)
+        if tab is None:
+            raise BrowserError("browser: no tab to evaluate in")
+        value = client.evaluate(tab, str(args.get("expression", "")))
+        return _ok(str(value))
+    raise ValueError(f"unknown action {action!r}")
+
+
 _HANDLERS = {
     "knowledge": _knowledge,
     "memory": _memory,
     "skill_view": _skill_view,
     "skill_manage": _skill_manage,
+    "web_search": _web_search,
+    "web_extract": _web_extract,
+    "fetch": _fetch,
+    "todo": _todo,
+    "cron": _cron,
+    "process": _process,
+    "browser": _browser,
 }
 
 
-def run_python_tool(name: str, arguments: dict[str, object], home: Path) -> ToolResult:
+def run_python_tool(
+    name: str,
+    arguments: dict[str, object],
+    home: Path,
+    delegate_fn: Callable[[str], str] | None = None,
+) -> ToolResult:
+    if name == "delegate":
+        if delegate_fn is None:
+            raise ToolNotWired(
+                "delegate: no delegator is wired into this engine; "
+                "delegation runs through the loop, not the tool adapter"
+            )
+        answer = delegate_fn(str(arguments.get("prompt", "")))
+        return _ok(answer if answer else "(the delegated turn produced no answer)")
     handler = _HANDLERS.get(name)
     if handler is None:
         return ToolResult(
@@ -118,5 +260,5 @@ def run_python_tool(name: str, arguments: dict[str, object], home: Path) -> Tool
         )
     try:
         return handler(Path(home), arguments)
-    except (KeyError, ValueError, IndexError, SkillError, MemoryFullError) as error:
+    except (KeyError, ValueError, IndexError, SkillError, MemoryFullError, WebError, BrowserError) as error:
         return _fail(name, error)

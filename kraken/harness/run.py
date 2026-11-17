@@ -33,6 +33,7 @@ def run_tool(
     timeout_s: int = 120,
     *,
     home: Path | None = None,
+    delegate_fn=None,  # Callable[[str], str] | None: the loop's delegator, when wired
 ) -> toolproc.ToolResult:
     """Run one declared call down the path its declaration names.
 
@@ -48,7 +49,14 @@ def run_tool(
                 f"{spec.name}: declared impl 'python' needs the engine home, "
                 "and none was wired"
             )
-        return pytools.run_python_tool(spec.name, arguments, Path(home))
+        try:
+            return pytools.run_python_tool(
+                spec.name, arguments, Path(home), delegate_fn=delegate_fn
+            )
+        except pytools.ToolNotWired as error:
+            # Nothing ran: the harness records this as a skip with a reason,
+            # not as a result the tool supposedly gave.
+            raise ToolNotRun(str(error)) from error
     if spec.impl != "rust":
         raise ToolNotRun(
             f"{spec.name}: declared impl {spec.impl!r} has no runner in the engine"

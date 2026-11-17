@@ -20,7 +20,11 @@ from pathlib import Path
 from kraken import wire
 from kraken.clock import SystemClock
 from kraken.config import ConfigError, load_config
+from kraken.identity import load_identity
 from kraken.journal import new_id
+from kraken.knowledge import KnowledgeStore
+from kraken.prompt import identity_for
+from kraken.replay import summarize
 from kraken.session import SESSION_ID, SessionStore
 
 
@@ -32,12 +36,14 @@ class StdioServer:
         out: IO[str],
         model: str = "",
         version: str = "0.0.0",
+        home: Path | None = None,
     ) -> None:
         self.session = session
         self.store = store
         self.out = out
         self.model = model
         self.version = version
+        self.home = home
         self.stopped = False
 
     def emit(self, evt: wire.Event) -> None:
@@ -72,11 +78,8 @@ class StdioServer:
             if not isinstance(command, str):
                 self.emit(wire.error("wire", "slash without command"))
                 return
-            self.emit(
-                wire.slash_result(
-                    False, 2, stdout="", stderr=f"unknown slash command {command!r}"
-                )
-            )
+            args = request.fields.get("args")
+            self._slash(command, args if isinstance(args, str) else "")
             return
         if request.t == "approval":
             self.emit(
@@ -90,6 +93,53 @@ class StdioServer:
         if request.t == "cancel":
             self.emit(wire.error("engine", "nothing to cancel"))
             return
+
+    def _slash(self, command: str, args: str) -> None:
+        """The panel fetches (docs/08-tui.md): data on open, over the wire.
+
+        Each answer is stdout the client parses itself -- JSON for the
+        panels that render rows, plain lines for the replay summary. A
+        command this server cannot answer keeps the honest error.
+        """
+        if command == "sessions":
+            ids = [session.id for session in self.store.all()]
+            self.emit(wire.slash_result(True, 0, stdout=json.dumps(ids)))
+            return
+        if command == "knowledge":
+            if self.home is None:
+                self.emit(wire.slash_result(False, 2, stderr="knowledge: no home configured"))
+                return
+            claims = KnowledgeStore(self.home / "knowledge.json", SystemClock()).query()
+            payload = [claim.to_dict() for claim in claims]
+            self.emit(wire.slash_result(True, 0, stdout=json.dumps(payload)))
+            return
+        if command == "identity":
+            identity = self._identity()
+            if not identity.present:
+                payload = {"present": False, "path": str(identity.path)}
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(payload)))
+                return
+            lines = identity.text.splitlines()
+            self.emit(wire.slash_result(True, 0, stdout=json.dumps(lines)))
+            return
+        if command == "replay":
+            records = self.store.journal_for(self.session).read_all()
+            summary = summarize(records)
+            text = "\n".join(
+                f"{key}: {summary[key]}" for key in ("records", "turns", "tool_calls", "failures")
+            )
+            self.emit(wire.slash_result(True, 0, stdout=text))
+            return
+        self.emit(
+            wire.slash_result(False, 2, stdout="", stderr=f"unknown slash command {command!r}")
+        )
+
+    def _identity(self):
+        try:
+            return identity_for(load_config())
+        except ConfigError:
+            home = self.home if self.home is not None else Path(".")
+            return load_identity(home / "IDENTITY.md")
 
     def serve(self, lines: Iterable[str]) -> int:
         config_error = None
@@ -121,7 +171,7 @@ def build_for_session(session: str, home: Path, out: IO[str], version: str) -> S
     if not SESSION_ID.match(session):
         raise ValueError(f"invalid session id {session!r}")
     store = SessionStore(home / "sessions", SystemClock())
-    return StdioServer(session=session, store=store, out=out, version=version)
+    return StdioServer(session=session, store=store, out=out, version=version, home=home)
 
 
 def main(argv: list[str] | None = None) -> int:

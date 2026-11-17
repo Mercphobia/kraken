@@ -1,0 +1,83 @@
+"""Cron: schedules on the local machine (docs/06-tools.md, tier 3).
+
+The store is the schedule: adding a job writes it durably, cancelling
+removes it outright (a cancelled job that lingers as "disabled" is a job
+someone must remember to fear). `crontab_line` renders a job in the form
+a system crontab would take, so what is stored and what would run are the
+same text.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from kraken.journal import new_id
+from kraken.store import Store
+
+# One cron field: numbers, ranges, lists, and steps over * or a range.
+_FIELD = re.compile(r"^(\*|\d+(-\d+)?)(/\d+)?(,\d+(-\d+)?(/\d+)?)*$")
+
+
+@dataclass(frozen=True)
+class CronJob:
+    id: str
+    schedule: str
+    command: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {"id": self.id, "schedule": self.schedule, "command": self.command}
+
+    @staticmethod
+    def from_dict(data: dict[str, object]) -> "CronJob":
+        return CronJob(
+            id=str(data["id"]), schedule=str(data["schedule"]), command=str(data["command"])
+        )
+
+
+def validate_schedule(schedule: str) -> None:
+    """Five fields, each a cron field. Anything else is refused at the door,
+    because a schedule that cannot be parsed cannot be run -- and a typo'd
+    schedule that is stored silently is a job that never fires."""
+    fields = schedule.split()
+    if len(fields) != 5:
+        raise ValueError(f"cron: schedule {schedule!r} must have five fields")
+    for field in fields:
+        if not _FIELD.match(field):
+            raise ValueError(f"cron: field {field!r} in {schedule!r} is not a cron field")
+
+
+class CronStore:
+    def __init__(self, path: Path) -> None:
+        self._store = Store(Path(path))
+        self._counter = 0
+
+    def _jobs(self) -> list[CronJob]:
+        raw = self._store.get("jobs")
+        return [CronJob.from_dict(job) for job in raw if isinstance(job, dict)] if isinstance(raw, list) else []
+
+    def _save(self, jobs: list[CronJob]) -> None:
+        self._store.set("jobs", [job.to_dict() for job in jobs])
+
+    def add(self, schedule: str, command: str) -> CronJob:
+        validate_schedule(schedule)
+        self._counter += 1
+        job = CronJob(id=f"{new_id()}-{self._counter}", schedule=schedule, command=command)
+        self._save([*self._jobs(), job])
+        return job
+
+    def jobs(self) -> list[CronJob]:
+        return self._jobs()
+
+    def cancel(self, job_id: str) -> CronJob:
+        jobs = self._jobs()
+        for index, job in enumerate(jobs):
+            if job.id == job_id:
+                removed = jobs.pop(index)
+                self._save(jobs)
+                return removed
+        raise KeyError(f"cron: unknown job {job_id!r}")
+
+    def crontab_line(self, job: CronJob) -> str:
+        return f"{job.schedule} {job.command}"
