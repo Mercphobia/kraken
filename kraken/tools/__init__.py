@@ -225,6 +225,107 @@ SKILL_MANAGE_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+WEB_SEARCH_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "query": {"type": "string", "description": "Search terms"},
+        "endpoint": {"type": "string", "description": "Search endpoint override (mirrors, tests)"},
+    },
+    "required": ["query"],
+    "additionalProperties": False,
+}
+
+WEB_EXTRACT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "url": {"type": "string", "description": "Page to read as text"},
+    },
+    "required": ["url"],
+    "additionalProperties": False,
+}
+
+FETCH_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "url": {"type": "string", "description": "URL to fetch raw"},
+    },
+    "required": ["url"],
+    "additionalProperties": False,
+}
+
+TODO_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["add", "list", "done", "clear"],
+            "description": "What to do with the task list",
+        },
+        "text": {"type": "string", "description": "Task text for add"},
+        "id": {"type": "string", "description": "Task id for done"},
+    },
+    "required": ["action"],
+    "additionalProperties": False,
+}
+
+CRON_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["add", "list", "cancel"],
+            "description": "What to do with the schedule",
+        },
+        "schedule": {"type": "string", "description": "Five-field cron expression"},
+        "command": {"type": "string", "description": "Command the schedule runs"},
+        "id": {"type": "string", "description": "Job id for cancel"},
+    },
+    "required": ["action"],
+    "additionalProperties": False,
+}
+
+DELEGATE_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "prompt": {"type": "string", "description": "The assignment for the child turn"},
+    },
+    "required": ["prompt"],
+    "additionalProperties": False,
+}
+
+PROCESS_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["start", "list", "poll", "kill"],
+            "description": "What to do with background processes",
+        },
+        "cmd": {"type": "string", "description": "Command line for start"},
+        "cwd": {"type": "string", "description": "Working directory for start"},
+        "id": {"type": "string", "description": "Process entry id for poll and kill"},
+    },
+    "required": ["action"],
+    "additionalProperties": False,
+}
+
+BROWSER_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "action": {
+            "type": "string",
+            "enum": ["tabs", "open", "close", "eval"],
+            "description": "What to do with the browser",
+        },
+        "url": {"type": "string", "description": "URL for open"},
+        "id": {"type": "string", "description": "Tab id for close and eval"},
+        "expression": {"type": "string", "description": "JavaScript for eval"},
+        "cdp_url": {"type": "string", "description": "DevTools endpoint (default 127.0.0.1:9222)"},
+    },
+    "required": ["action"],
+    "additionalProperties": False,
+}
+
 CATALOG: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="shell",
@@ -334,6 +435,90 @@ CATALOG: tuple[ToolSpec, ...] = (
         schema=SKILL_MANAGE_SCHEMA,
         impl="python",
         tags=("tier3",),
+    ),
+    ToolSpec(
+        name="web_search",
+        description="Search the web; returns titles and URLs.",
+        effects=frozenset({"net"}),
+        risk="net",
+        reversible=True,
+        schema=WEB_SEARCH_SCHEMA,
+        impl="python",
+        tags=("tier2",),
+    ),
+    ToolSpec(
+        name="web_extract",
+        description="Read a web page as plain text with headings kept.",
+        effects=frozenset({"net"}),
+        risk="net",
+        reversible=True,
+        schema=WEB_EXTRACT_SCHEMA,
+        impl="python",
+        tags=("tier2",),
+    ),
+    ToolSpec(
+        name="fetch",
+        description="Fetch a URL and return the raw body.",
+        effects=frozenset({"net"}),
+        risk="net",
+        reversible=True,
+        schema=FETCH_SCHEMA,
+        impl="python",
+        tags=("tier2",),
+    ),
+    ToolSpec(
+        name="todo",
+        description="Keep the session task list: add, list, complete, clear.",
+        effects=frozenset({"write"}),
+        risk="write",
+        reversible=True,
+        schema=TODO_SCHEMA,
+        impl="python",
+        tags=("tier2",),
+    ),
+    ToolSpec(
+        name="cron",
+        description="Write and cancel scheduled jobs on the local machine.",
+        # A schedule set in motion runs later without anyone watching, so
+        # the declaration marks it exec and not reversible from here.
+        effects=frozenset({"write", "proc"}),
+        risk="exec",
+        reversible=False,
+        schema=CRON_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="delegate",
+        description="Assign a subtask to a child turn and return its answer.",
+        effects=frozenset({"proc"}),
+        risk="exec",
+        reversible=False,
+        schema=DELEGATE_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="process",
+        description="Start, list, poll, and kill background processes.",
+        effects=frozenset({"proc"}),
+        risk="exec",
+        reversible=False,
+        schema=PROCESS_SCHEMA,
+        impl="python",
+        tags=("tier4",),
+    ),
+    ToolSpec(
+        name="browser",
+        description="Control a Chrome browser over the DevTools protocol.",
+        # Evaluation runs arbitrary page script, which is execution in
+        # every sense that matters to the harness.
+        effects=frozenset({"net", "proc"}),
+        risk="exec",
+        reversible=False,
+        schema=BROWSER_SCHEMA,
+        impl="python",
+        tags=("tier4",),
     ),
 )
 

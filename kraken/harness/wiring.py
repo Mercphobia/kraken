@@ -41,6 +41,10 @@ class AuditedTools:
         self.specs = specs if specs is not None else catalog_specs()
         self.timeout_s = timeout_s
         self.home = home
+        # Set after construction by whoever builds the loop: the delegator
+        # executes through this same callable, so neither can be built
+        # fully before the other exists.
+        self.delegator = None
         self.executed: list[Executed] = []
 
     def __call__(self, call: ToolCall) -> ToolOutcome:
@@ -52,6 +56,7 @@ class AuditedTools:
             approver=self.approver,
             timeout_s=self.timeout_s,
             home=self.home,
+            delegate_fn=self.delegator,
         )
         self.executed.append(result)
         return ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)

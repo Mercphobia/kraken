@@ -134,6 +134,34 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
         "shell": {"cmd": "printf shell-ok"},
         "search": {"pattern": "changed", "path": str(tmp_path), "literal": True},
     }
+    # One local server stands in for the web and for a DevTools endpoint:
+    # the catalog test must not depend on the real network or a real
+    # browser, and a tool that only answers against the internet has not
+    # been answered here at all.
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    page = (
+        '<html><body><h1>Catalog page</h1>'
+        '<a class="result__a" href="https://example.com/">Example result</a>'
+        "<p>catalog body</p></body></html>"
+    )
+
+    class _Site(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - the handler API names it
+            body = b"[]" if self.path.startswith("/json/") else page.encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    site = HTTPServer(("127.0.0.1", 0), _Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{site.server_port}"
+
     calls.update(
         {
             "knowledge": {
@@ -150,6 +178,14 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
                 "body": "body\n",
             },
             "skill_view": {"name": "catalog-skill"},
+            "web_search": {"query": "catalog", "endpoint": f"{base}/search"},
+            "web_extract": {"url": f"{base}/page"},
+            "fetch": {"url": f"{base}/page"},
+            "todo": {"action": "add", "text": "catalog task"},
+            "cron": {"action": "add", "schedule": "0 7 * * *", "command": "backup"},
+            "process": {"action": "start", "cmd": "true"},
+            "browser": {"action": "tabs", "cdp_url": base},
+            "delegate": {"prompt": "catalog subtask"},
         }
     )
     # Every declared tool needs a call here, or a declaration could ship with no
@@ -160,12 +196,20 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
     # would have written it.
     SkillStore(tmp_path / "skills").create("catalog-skill", "Read by the catalog test", "body\n")
     for tool in CATALOG:
+        if tool.name == "delegate":
+            # Delegation runs through the loop's delegator, which a catalog
+            # test does not have; what it can prove is that the refusal
+            # without one is explicit, not a silent no-op.
+            with pytest.raises(run.ToolNotRun):
+                run.run_tool(tool, calls[tool.name], home=tmp_path)
+            continue
         if tool.impl == "python":
             result = run.run_tool(tool, calls[tool.name], home=tmp_path)
         else:
             result = toolproc.call(tool.name, calls[tool.name], binary=BINARY)
         assert result.ok is True, (tool.name, result.error)
         assert result.text
+    site.shutdown()
 
 
 def test_required_arguments_are_enforced_by_the_binary(tmp_path: Path) -> None:
