@@ -9,18 +9,40 @@
 import { createScreen, type ScreenBuffer } from "./screen.ts";
 import { styleFor } from "./themes.ts";
 import { stringWidth } from "./layout.ts";
+import { truncateDockLines } from "./dock.ts";
 import type { Caps } from "./platform.ts";
 import type { Line } from "./message.ts";
 
-export type FrameInput = { lines: Line[]; input: string; cursor: number };
+export type FrameInput = {
+  lines: Line[];
+  input: string;
+  cursor: number;
+  // An open panel replaces the transcript area entirely.
+  overlayLines?: Line[];
+  // The approval dock sits directly above the input row; the transcript
+  // keeps whatever rows the dock does not need.
+  dockLines?: Line[];
+};
 
 export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   const screen = createScreen(caps.width, caps.height);
   const inputRow = caps.height - 1;
-  const visible = frame.lines.slice(-inputRow);
-  visible.forEach((line, i) => {
-    screen.writeText(0, i, line.text, styleFor(line.role, caps));
-  });
+  if (frame.overlayLines !== undefined) {
+    frame.overlayLines.slice(0, inputRow).forEach((line, i) => {
+      screen.writeText(0, i, line.text, styleFor(line.role, caps));
+    });
+  } else {
+    const dockLines =
+      frame.dockLines !== undefined ? truncateDockLines(frame.dockLines, inputRow) : [];
+    const transcriptRows = inputRow - dockLines.length;
+    const visible = transcriptRows > 0 ? frame.lines.slice(-transcriptRows) : [];
+    visible.forEach((line, i) => {
+      screen.writeText(0, i, line.text, styleFor(line.role, caps));
+    });
+    dockLines.forEach((line, i) => {
+      screen.writeText(0, transcriptRows + i, line.text, styleFor(line.role, caps));
+    });
+  }
   // The editor is a single visual row in this milestone; newlines in a
   // multiline draft show as spaces here while the draft keeps them.
   const shown = frame.input.replaceAll("\n", " ");

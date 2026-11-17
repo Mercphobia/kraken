@@ -1,0 +1,106 @@
+// UI state reducer (docs/08-tui.md, State): one pure function, no in-place
+// mutation, and four rules the milestone pins down -- foreign events do
+// not change state, events never touch the input draft, a reply fills
+// only the panel that asked, and an opened panel pends until its answer.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { createUiState, reduce } from "../src/state/ui.ts";
+
+test("a foreign event returns the identical state and sends nothing", () => {
+  const state = createUiState();
+  const outcome = reduce(state, { t: "mystery.event", payload: 1 });
+  assert.equal(outcome.state, state);
+  assert.deepEqual(outcome.send, []);
+});
+
+test("wire events never touch the editor draft", () => {
+  let state = createUiState();
+  state = { ...state, editor: { ...state.editor, text: "draft in progress", cursor: 6 } };
+  const before = state.editor;
+  state = reduce(state, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }).state;
+  state = reduce(state, { t: "turn.start", turn: "t1", prompt: "hi" }).state;
+  state = reduce(state, { t: "delta", turn: "t1", text: "answer" }).state;
+  state = reduce(state, { t: "turn.end", turn: "t1", answer: "answer", ms: 1 }).state;
+  assert.equal(state.editor, before);
+  assert.equal(state.editor.text, "draft in progress");
+});
+
+test("opening a panel pends it and sends its fetch", () => {
+  const outcome = reduce(createUiState(), { t: "ui.open-panel", panel: "sessions" });
+  assert.equal(outcome.state.overlay, "sessions");
+  assert.equal(outcome.state.panels.sessions.pending, true);
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "sessions", args: "--json" }]);
+});
+
+test("a reply fills only the panel that asked", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "sessions" }).state;
+  const memoryBefore = state.panels.memory;
+  const transcriptBefore = state.transcript;
+  const outcome = reduce(state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: '["alpha"]',
+    stderr: "",
+  });
+  state = outcome.state;
+  assert.deepEqual(state.panels.sessions.rows, ["alpha"]);
+  assert.equal(state.panels.sessions.pending, false);
+  assert.equal(state.panels.memory, memoryBefore); // untouched, same object
+  assert.equal(state.transcript, transcriptBefore); // the reply was not transcript output
+});
+
+test("a failed reply puts the asking panel into its error state", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "identity" }).state;
+  state = reduce(state, {
+    t: "slash.result",
+    ok: false,
+    code: 2,
+    stdout: "",
+    stderr: "unknown slash command 'identity'",
+  }).state;
+  assert.equal(state.panels.identity.pending, false);
+  assert.ok(state.panels.identity.error?.includes("unknown slash command"));
+});
+
+test("a slash reply with no panel waiting goes to the transcript", () => {
+  const outcome = reduce(createUiState(), {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: "model: echo",
+    stderr: "",
+  });
+  assert.ok(outcome.state.transcript.lines.some((line) => line.text === "model: echo"));
+});
+
+test("the keys panel opens without a fetch", () => {
+  const outcome = reduce(createUiState(), { t: "ui.open-panel", panel: "keys" });
+  assert.deepEqual(outcome.send, []);
+  assert.equal(outcome.state.panels.keys.pending, false);
+});
+
+test("approval opens the dock; deciding sends the verdict and closes it", () => {
+  let state = reduce(createUiState(), {
+    t: "approval.request",
+    call_id: "c9",
+    summary: "edit identity",
+    reason: "risk high",
+  }).state;
+  assert.equal(state.dock?.callId, "c9");
+  assert.equal(state.dock?.expanded, false);
+  state = reduce(state, { t: "ui.dock-tab" }).state;
+  assert.equal(state.dock?.expanded, true);
+  const outcome = reduce(state, { t: "ui.dock-decide", approved: true });
+  assert.deepEqual(outcome.send, [{ t: "approval", intent: "allow", call_id: "c9" }]);
+  assert.equal(outcome.state.dock, null);
+});
+
+test("closing a panel keeps its data for the next open", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "keys" }).state;
+  state = reduce(state, { t: "ui.close-panel" }).state;
+  assert.equal(state.overlay, null);
+  assert.ok(state.panels.keys.rows !== null);
+});

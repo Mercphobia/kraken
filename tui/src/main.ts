@@ -13,13 +13,18 @@ import { pathToFileURL } from "node:url";
 
 import { detectCaps, type Caps } from "./platform.ts";
 import { gatherProbes, openRawTerminal } from "./terminal.ts";
-import { createTranscript, applyEvent, type Transcript, type WireEvent } from "./message.ts";
-import { createEditor, applyKey, type EditorState } from "./editor.ts";
+import { createTranscript, applyEvent, type Transcript } from "./message.ts";
+import { parseEvent, serializeRequest, type WireEvent, type WireRequest } from "./wire.ts";
+import { applyKey } from "./editor.ts";
+import { createUiState, reduce, withEditor, type UiEvent } from "./state/ui.ts";
+import { parseKey, routeKey } from "./input/keymap.ts";
+import { renderPanel } from "./panels.ts";
+import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
 
 type Engine = {
-  send: (request: Record<string, unknown>) => void;
+  send: (request: WireRequest) => void;
   onEvent: (cb: (event: WireEvent) => void) => void;
   onClose: (cb: () => void) => void;
   finish: () => void;
@@ -32,22 +37,16 @@ export function spawnEngine(argv: string[]): Engine {
   const closeCbs: Array<() => void> = [];
   const lines = createInterface({ input: child.stdout });
   lines.on("line", (line) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      return; // Not NDJSON: cannot be an event, and the wire is the contract.
-    }
-    if (typeof parsed === "object" && parsed !== null && "t" in parsed) {
-      for (const cb of eventCbs) cb(parsed as WireEvent);
-    }
+    const event = parseEvent(line);
+    if (event === null) return; // Not a valid event; the wire is the contract.
+    for (const cb of eventCbs) cb(event);
   });
   child.on("close", () => {
     for (const cb of closeCbs) cb();
   });
   return {
     send: (request) => {
-      child.stdin.write(JSON.stringify(request) + "\n");
+      child.stdin.write(serializeRequest(request) + "\n");
     },
     onEvent: (cb) => eventCbs.push(cb),
     onClose: (cb) => closeCbs.push(cb),
@@ -55,7 +54,7 @@ export function spawnEngine(argv: string[]): Engine {
   };
 }
 
-function requestForLine(line: string): Record<string, unknown> | null {
+function requestForLine(line: string): WireRequest | null {
   const trimmed = line.trim();
   if (trimmed === "") return null;
   if (trimmed.startsWith("/")) {
@@ -97,37 +96,72 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
   if (raw === null) return runPlainClient(engineArgv, process.stdin, process.stdout);
   const engine = spawnEngine(engineArgv);
   const closed = new Promise<void>((resolve) => engine.onClose(resolve));
-  let transcript: Transcript = createTranscript();
-  let editor: EditorState = createEditor();
+  let ui = createUiState();
   let prev: ScreenBuffer | null = null;
 
   const render = () => {
-    const frame = buildFrame({ lines: transcript.lines, input: editor.text, cursor: editor.cursor }, caps);
-    const pos = cursorPosition({ lines: transcript.lines, input: editor.text, cursor: editor.cursor }, caps);
+    const frameInput = {
+      lines: ui.transcript.lines,
+      input: ui.editor.text,
+      cursor: ui.editor.cursor,
+      overlayLines: ui.overlay !== null ? renderPanel(ui.panels[ui.overlay]) : undefined,
+      dockLines: ui.dock !== null ? renderDock(ui.dock) : undefined,
+    };
+    const frame = buildFrame(frameInput, caps);
+    const pos = cursorPosition(frameInput, caps);
     process.stdout.write(diff(prev, frame, caps) + `\x1b[${pos.y + 1};${pos.x + 1}H`);
     prev = frame;
   };
-  engine.onEvent((event) => {
-    transcript = applyEvent(transcript, event);
+  const dispatch = (event: UiEvent | WireEvent) => {
+    const outcome = reduce(ui, event);
+    ui = outcome.state;
+    for (const request of outcome.send) engine.send(request);
     render();
-  });
+  };
+  engine.onEvent((event) => dispatch(event));
 
   raw.setRaw(true);
   process.stdout.write("\x1b[?25l"); // hide the cursor; frames place it explicitly
   render();
   await new Promise<void>((resolve) => {
     raw.stream.on("data", (chunk: Buffer) => {
-      const outcome = applyKey(editor, chunk.toString("utf8"));
-      editor = outcome.state;
-      if (outcome.submitted !== null) {
-        const request = requestForLine(outcome.submitted);
-        if (request !== null) engine.send(request);
+      const action = routeKey(
+        { overlay: ui.overlay, dockOpen: ui.dock !== null },
+        parseKey(chunk.toString("utf8")),
+      );
+      switch (action.type) {
+        case "open-panel":
+          dispatch({ t: "ui.open-panel", panel: action.panel });
+          return;
+        case "close-panel":
+          dispatch({ t: "ui.close-panel" });
+          return;
+        case "cycle-picker":
+          dispatch({ t: "ui.cycle-picker" });
+          return;
+        case "dock-tab":
+          dispatch({ t: "ui.dock-tab" });
+          return;
+        case "dock-decide":
+          dispatch({ t: "ui.dock-decide", approved: action.approved });
+          return;
+        case "none":
+          return;
+        case "editor": {
+          const outcome = applyKey(ui.editor, action.raw);
+          ui = withEditor(ui, outcome.state);
+          if (outcome.submitted !== null) {
+            const request = requestForLine(outcome.submitted);
+            if (request !== null) engine.send(request);
+          }
+          if (outcome.exitRequested) {
+            resolve();
+            return;
+          }
+          render();
+          return;
+        }
       }
-      if (outcome.exitRequested) {
-        resolve();
-        return;
-      }
-      render();
     });
   });
   engine.send({ t: "shutdown" });
