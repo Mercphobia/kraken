@@ -173,3 +173,83 @@ def test_editing_an_early_record_is_not_hidden_by_a_later_writer(tmp_path: Path)
     write_lines(journal.path, lines)
 
     assert Journal(journal.path, clock=FixedClock(1)).verify() == (False, 1)
+
+
+def test_appending_after_a_tail_without_a_newline_keeps_records_apart(
+    tmp_path: Path,
+) -> None:
+    # A writer that crashed before its final newline leaves a line the reader
+    # accepts. Appending straight after it glued two JSON objects into one line
+    # and destroyed the history; the separator is now written under the lock.
+    journal = make_journal(tmp_path)
+    journal.append("a", {"i": 0})
+    journal.path.write_bytes(journal.path.read_bytes().rstrip(b"\n"))
+
+    journal.append("b", {"i": 1})
+
+    assert [record.kind for record in journal.read_all()] == ["a", "b"]
+    assert Journal(journal.path, clock=FixedClock(1)).verify() == (True, -1)
+
+
+def test_a_line_that_is_not_utf8_is_a_broken_record_not_a_traceback(
+    tmp_path: Path,
+) -> None:
+    # A half-written multi-byte character is corruption with a line number, not
+    # a UnicodeDecodeError that takes verify and sessions down with it.
+    journal = make_journal(tmp_path)
+    journal.append("a", {"i": 0})
+    with journal.path.open("ab") as handle:
+        handle.write(b"\xff\xfe\n")
+
+    verifier = Journal(journal.path, clock=FixedClock(1))
+    assert verifier.verify() == (False, 1)
+    with pytest.raises(JournalError) as error:
+        verifier.read_all()
+    assert "line 2" in str(error.value)
+    assert "UTF-8" in str(error.value)
+
+    with pytest.raises(JournalError) as append_error:
+        journal.append("b", {"i": 1})
+    assert "broken at record 1" in str(append_error.value)
+
+
+def test_a_record_that_is_not_a_json_object_is_reported_at_its_line(
+    tmp_path: Path,
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("a", {"i": 0})
+    with journal.path.open("ab") as handle:
+        handle.write(b"[]\n")
+
+    verifier = Journal(journal.path, clock=FixedClock(1))
+    assert verifier.verify() == (False, 1)
+    with pytest.raises(JournalError) as error:
+        verifier.read_all()
+    assert "line 2" in str(error.value)
+    assert "not a JSON object" in str(error.value)
+
+
+def test_a_payload_that_is_not_an_object_is_a_broken_record(tmp_path: Path) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("a", {"i": 0})
+    record = json.loads(read_lines(journal.path)[0])
+    record["payload"] = [1, 2]
+    write_lines(journal.path, [journal.canonical(record)])
+
+    with pytest.raises(JournalError) as error:
+        journal.read_all()
+    assert "payload is not an object" in str(error.value)
+    assert Journal(journal.path, clock=FixedClock(1)).verify() == (False, 0)
+
+
+def test_a_boolean_seq_is_refused_as_an_integer(tmp_path: Path) -> None:
+    # bool is an int subclass, so `"seq": true` would otherwise index as 1.
+    journal = make_journal(tmp_path)
+    journal.append("a", {"i": 0})
+    record = json.loads(read_lines(journal.path)[0])
+    record["seq"] = True
+    write_lines(journal.path, [journal.canonical(record)])
+
+    with pytest.raises(JournalError) as error:
+        journal.read_all()
+    assert "integer seq" in str(error.value)

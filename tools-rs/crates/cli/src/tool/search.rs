@@ -107,27 +107,7 @@ fn which_ripgrep() -> Option<PathBuf> {
 
 /// One `rg` invocation, `--no-heading` so the output is one match per line.
 fn run_ripgrep(binary: &Path, root: &Path, args: &SearchArgs) -> Result<String, String> {
-    let mut command = Command::new(binary);
-    command
-        .arg("--no-heading")
-        .arg("--line-number")
-        .arg("--with-filename")
-        .arg("--color=never")
-        .arg("--max-filesize")
-        .arg(format!("{MAX_FILE_BYTES}"))
-        .arg("--max-count")
-        .arg("200")
-        .arg(if args.ignore_case { "-i" } else { "-S" })
-        .arg(if args.literal { "-F" } else { "--regexp" })
-        .arg(&args.pattern);
-    if let Some(exclude) = &args.exclude {
-        command.arg("--glob").arg(format!("!*{exclude}*"));
-    }
-    if let Some(glob) = &args.glob {
-        command.arg("--glob").arg(format!("*.{glob}"));
-    }
-    command.arg(root);
-    command.stdin(std::process::Stdio::null());
+    let mut command = ripgrep_command(binary, root, args);
 
     let output = command
         .output()
@@ -139,6 +119,39 @@ fn run_ripgrep(binary: &Path, root: &Path, args: &SearchArgs) -> Result<String, 
         return Err(format!("rg: {reason}"));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The command line, kept separate so a test can prove the pattern is a value.
+///
+/// The pattern is always the argument of `--regexp`. Passing it bare after
+/// `-F` let a pattern starting with `--pre=` be parsed by `rg` as an option,
+/// and `rg` then executed it. `--` ends option parsing before the root for
+/// the same reason.
+fn ripgrep_command(binary: &Path, root: &Path, args: &SearchArgs) -> Command {
+    let mut command = Command::new(binary);
+    command
+        .arg("--no-heading")
+        .arg("--line-number")
+        .arg("--with-filename")
+        .arg("--color=never")
+        .arg("--max-filesize")
+        .arg(format!("{MAX_FILE_BYTES}"))
+        .arg("--max-count")
+        .arg("200")
+        .arg(if args.ignore_case { "-i" } else { "-S" });
+    if args.literal {
+        command.arg("--fixed-strings");
+    }
+    command.arg("--regexp").arg(&args.pattern);
+    if let Some(exclude) = &args.exclude {
+        command.arg("--glob").arg(format!("!*{exclude}*"));
+    }
+    if let Some(glob) = &args.glob {
+        command.arg("--glob").arg(format!("*.{glob}"));
+    }
+    command.arg("--").arg(root);
+    command.stdin(std::process::Stdio::null());
+    command
 }
 
 /// Depth-first walk, same output shape as ripgrep.
@@ -228,10 +241,18 @@ enum Matcher {
 
 impl Matcher {
     fn build(pattern: &str, literal: bool, ignore_case: bool) -> Result<Self, String> {
+        // Lowercase the pattern, not only the line: the previous version
+        // lowercased haystacks and matched them against an uppercase needle,
+        // which reported "no matches" for every case-insensitive regex.
+        let pattern = if ignore_case {
+            pattern.to_lowercase()
+        } else {
+            pattern.to_string()
+        };
         if literal {
-            return Ok(Matcher::Literal(pattern.to_string(), ignore_case));
+            return Ok(Matcher::Literal(pattern, ignore_case));
         }
-        match regex_lite::Pattern::new(pattern) {
+        match regex_lite::Pattern::new(&pattern) {
             Ok(compiled) => Ok(Matcher::Regex(compiled, ignore_case)),
             Err(error) => Err(format!("pattern is not a valid regex: {error}")),
         }
@@ -269,8 +290,20 @@ mod regex_lite {
 
     impl Pattern {
         pub fn new(source: &str) -> Result<Self, String> {
+            // The fallback is deliberately small. Anything it cannot honour is
+            // refused with the reason, because a silent false negative reads
+            // like "the pattern is not in these files" and sends the model
+            // looking somewhere else.
+            for unsupported in ['|', '(', ')', '[', ']', '{', '}', '+', '?', '\\'] {
+                if source.contains(unsupported) {
+                    return Err(format!(
+                        "the fallback matcher does not support {unsupported:?}; \
+                         install ripgrep or pass literal=true"
+                    ));
+                }
+            }
             let anchored_start = source.starts_with('^');
-            let anchored_end = source.ends_with('$') && !source.ends_with("\\$");
+            let anchored_end = source.ends_with('$');
             let mut body = source.to_string();
             if anchored_start {
                 body.remove(0);
@@ -278,17 +311,29 @@ mod regex_lite {
             if anchored_end && !body.is_empty() {
                 body.pop();
             }
+            if body.contains('^') || body.contains('$') {
+                return Err(
+                    "anchors are only supported at the start and end of the pattern".to_string(),
+                );
+            }
             // `.*` and `.` become "anything"; everything else is literal. This
             // is small on purpose: a full engine here would be a second regex
-            // implementation to keep correct.
+            // implementation to keep correct. A lone `.` is refused rather
+            // than matched as a literal dot, which would be a wrong answer.
             let mut parts = Vec::new();
             for chunk in body.split(".*") {
-                let cleaned = chunk.replace('.', "\u{0}");
-                if !cleaned.is_empty() {
-                    parts.push(cleaned.replace('\u{0}', "."));
+                if chunk.contains('.') {
+                    return Err(
+                        "the fallback matcher supports '.' only inside '.*'; \
+                         install ripgrep for full regular expressions"
+                            .to_string(),
+                    );
+                }
+                if !chunk.is_empty() {
+                    parts.push(chunk.to_string());
                 }
             }
-            if parts.iter().all(|part| part.is_empty()) {
+            if parts.is_empty() {
                 return Err("empty pattern".to_string());
             }
             Ok(Pattern {
@@ -413,5 +458,45 @@ mod tests {
         let compiled = regex_lite::Pattern::new("fn .*run").unwrap();
         assert!(compiled.is_match("pub fn main_run(x)"));
         assert!(!compiled.is_match("pub fn main_walk(x)"));
+    }
+
+    #[test]
+    fn the_pattern_is_always_an_option_value() {
+        // A bare pattern starting with `--pre=` was parsed by rg as an option,
+        // and rg then ran it. The command line must name the value.
+        let args = SearchArgs {
+            pattern: "--pre=touch /tmp/kraken-search-pwned".to_string(),
+            path: ".".to_string(),
+            ignore_case: false,
+            literal: true,
+            limit: None,
+            exclude: None,
+            glob: None,
+        };
+        let command = ripgrep_command(Path::new("rg"), Path::new("."), &args);
+        let argv: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let regexp = argv.iter().position(|arg| arg == "--regexp").unwrap();
+        assert_eq!(argv[regexp + 1], "--pre=touch /tmp/kraken-search-pwned");
+        assert!(argv.iter().any(|arg| arg == "--fixed-strings"));
+        let separator = argv.iter().position(|arg| arg == "--").unwrap();
+        assert_eq!(argv[separator + 1], ".");
+    }
+
+    #[test]
+    fn a_regex_fallback_case_folds_the_pattern_too() {
+        let matcher = Matcher::build("hello", false, true).unwrap();
+        assert!(matcher.hits("HELLO"));
+    }
+
+    #[test]
+    fn the_fallback_refuses_syntax_it_cannot_honour() {
+        // A silent "no matches" for an alternation looks like an answer.
+        assert!(Matcher::build("cat|dog", false, false).is_err());
+        assert!(Matcher::build("a.c", false, false).is_err());
+        assert!(Matcher::build("a+b", false, false).is_err());
+        assert!(Matcher::build("^a$", false, false).is_ok());
     }
 }

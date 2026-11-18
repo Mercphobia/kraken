@@ -14,6 +14,7 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -74,6 +75,15 @@ pub fn run(raw: &Value) -> (Out, i32) {
         }
     }
 
+    // The shell leads its own process group, so a timeout can stop the whole
+    // tree. Killing only the direct child left `sleep 5 & wait` holding the
+    // pipes and the call still returned after five seconds.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -105,6 +115,7 @@ pub fn run(raw: &Value) -> (Out, i32) {
             }
         }
         if started.elapsed() > timeout {
+            kill_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -112,8 +123,12 @@ pub fn run(raw: &Value) -> (Out, i32) {
         std::thread::sleep(Duration::from_millis(10));
     };
 
-    let out_text = stdout.map(|handle| handle.join().unwrap_or_default()).unwrap_or_default();
-    let err_text = stderr.map(|handle| handle.join().unwrap_or_default()).unwrap_or_default();
+    // The drain threads end when every writer closes the pipe. A descendant
+    // that survived the kill could hold it open forever, so the wait for the
+    // text is bounded too.
+    let drain_grace = Duration::from_secs(2);
+    let out_text = stdout.map(|pipe| collect(pipe, drain_grace)).unwrap_or_default();
+    let err_text = stderr.map(|pipe| collect(pipe, drain_grace)).unwrap_or_default();
 
     let code = match &status {
         Some(status) => status.code().unwrap_or(-1),
@@ -162,7 +177,8 @@ pub fn run(raw: &Value) -> (Out, i32) {
 }
 
 /// Read one stream to the ceiling on its own thread.
-fn drain<R: Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHandle<String> {
+fn drain<R: Read + Send + 'static>(mut pipe: R) -> Receiver<String> {
+    let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 8192];
@@ -180,9 +196,32 @@ fn drain<R: Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHandle<Strin
         }
         // Lossy on purpose: a command may emit bytes that are not UTF-8, and
         // refusing the whole result over one bad byte loses the call.
-        String::from_utf8_lossy(&buffer).into_owned()
-    })
+        let _ = sender.send(String::from_utf8_lossy(&buffer).into_owned());
+    });
+    receiver
 }
+
+fn collect(pipe: Receiver<String>, grace: Duration) -> String {
+    match pipe.recv_timeout(grace) {
+        Ok(text) => text,
+        Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => String::new(),
+    }
+}
+
+/// Kill the process group this call started, without a libc dependency.
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    let _ = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("kill -KILL -{pid} 2>/dev/null"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_group(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {
@@ -234,6 +273,20 @@ mod tests {
         let (out, code) = run(&json!({"cmd": "sleep 5", "timeout_s": 1}));
         assert_eq!(code, crate::err::TOOL_FAILED);
         assert!(out.error.unwrap_or_default().contains("timed out"));
+    }
+
+    #[test]
+    fn a_timeout_reaches_the_whole_process_group() {
+        // The direct child is `sh`; `sleep` is its child and holds the pipe.
+        // Killing only `sh` made this call wait for the full sleep.
+        let started = Instant::now();
+        let (_, code) = run(&json!({"cmd": "sleep 10 & wait", "timeout_s": 1}));
+        assert_eq!(code, crate::err::TOOL_FAILED);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "timeout took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

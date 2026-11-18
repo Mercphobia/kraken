@@ -50,8 +50,9 @@ pub fn run(raw: &Value) -> (Out, i32) {
     let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
     let ceiling = args.max_bytes.unwrap_or(4 * 1024 * 1024);
     let mut buffer = Vec::new();
-    // One byte over the ceiling is enough to know it was cut.
-    let mut handle = file.take(ceiling + 1);
+    // One byte over the ceiling is enough to know it was cut. Saturating keeps
+    // `max_bytes: u64::MAX` from wrapping to zero and returning an empty file.
+    let mut handle = file.take(ceiling.saturating_add(1));
     if let Err(error) = handle.read_to_end(&mut buffer) {
         let reason = format!("{}: {error}", args.path);
         return (Out::err(reason, started.elapsed().as_millis()), crate::err::TOOL_FAILED);
@@ -77,4 +78,31 @@ pub fn run(raw: &Value) -> (Out, i32) {
         started.elapsed().as_millis(),
     );
     (out, crate::err::OK)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn scratch(name: &str, body: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kraken-read-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("body.txt");
+        std::fs::write(&file, body).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_max_bytes_ceiling_that_cannot_overflow_still_reads() {
+        let file = scratch("max", "hello");
+        let (out, code) = run(&json!({
+            "path": file.display().to_string(),
+            "max_bytes": u64::MAX
+        }));
+        assert_eq!(code, crate::err::OK);
+        assert!(out.ok);
+        assert_eq!(out.text, "hello");
+    }
 }

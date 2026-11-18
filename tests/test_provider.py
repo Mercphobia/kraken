@@ -7,7 +7,9 @@ instead of `message` is a different API, and guessing would hide it.
 
 from __future__ import annotations
 
+import http.client
 import json
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -210,3 +212,59 @@ def test_missing_key_never_falls_back_to_echo(tmp_path: Path) -> None:
     config = load_config(write_config(tmp_path, MINIMAL))
     with pytest.raises(ProviderError):
         build_provider(config, {"OTHER": "value"})
+
+
+def test_a_non_object_completion_is_named_not_crashed() -> None:
+    # `[]`, `"oops"`, `null`: valid JSON, not a completion. Calling `.get` on
+    # them raised AttributeError instead of naming the provider's answer.
+    for payload in ([], "oops", None, 7):
+        with pytest.raises(ProviderError) as error:
+            parse_completion(payload)
+        assert "not an object" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError("timed out"),
+        ConnectionResetError("connection reset"),
+        http.client.IncompleteRead(b"partial"),
+    ],
+)
+def test_transport_failures_become_provider_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    # A timeout, a reset, a truncated body: routine transport failures belong in
+    # the journal as provider.error, not in a traceback that loses the turn.
+    config = load_config(write_config(tmp_path, MINIMAL))
+    provider = OpenAIProvider(config, "sk-test")
+
+    def fail(*_args: object, **_kwargs: object) -> object:
+        raise failure
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    with pytest.raises(ProviderError) as error:
+        provider.request([{"role": "user", "content": "hi"}])
+    assert str(error.value).startswith("transport: ")
+
+
+def test_a_body_that_is_not_utf8_is_a_transport_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = load_config(write_config(tmp_path, MINIMAL))
+    provider = OpenAIProvider(config, "sk-test")
+
+    class Body:
+        def __enter__(self) -> "Body":
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+        def read(self) -> bytes:
+            return b"\xff\xfe"
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: Body())
+    with pytest.raises(ProviderError) as error:
+        provider.request([{"role": "user", "content": "hi"}])
+    assert "not UTF-8" in str(error.value)

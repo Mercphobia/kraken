@@ -113,16 +113,32 @@ class Journal:
         return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
     def read_all(self) -> list[Record]:
+        return [self._parse(line, number) for number, line in self._read_lines()]
+
+    def _read_lines(self) -> list[tuple[int, str]]:
+        """Every non-empty line, decoded one line at a time.
+
+        The file is read as bytes and decoded per line: a half-written
+        multi-byte character must be a broken record with an index, not a
+        UnicodeDecodeError that takes `verify` and `sessions` down.
+        """
         if not self.path.exists():
             return []
-        records: list[Record] = []
-        with self.path.open("r", encoding="utf-8") as handle:
-            for number, line in enumerate(handle, 1):
-                stripped = line.rstrip("\n")
-                if not stripped:
-                    continue
-                records.append(self._parse(stripped, number))
-        return records
+        lines: list[tuple[int, str]] = []
+        with self.path.open("rb") as handle:
+            for number, raw in enumerate(handle, 1):
+                try:
+                    decoded = raw.decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise JournalError(
+                        f"journal {self.path}: line {number} is not valid UTF-8 "
+                        f"({error.reason})",
+                        line=number,
+                    ) from error
+                stripped = decoded.rstrip("\n")
+                if stripped:
+                    lines.append((number, stripped))
+        return lines
 
     def _parse(self, line: str, number: int) -> Record:
         try:
@@ -133,21 +149,57 @@ class Journal:
             raise JournalError(
                 f"journal {self.path}: line {number} truncated ({READ_ERROR})", line=number
             ) from error
-        try:
-            return Record(
-                id=raw["id"],
-                kind=raw["kind"],
-                session=raw["session"],
-                time=raw["time"],
-                seq=raw["seq"],
-                payload=raw["payload"],
-                prev=raw["prev"],
-                hash=raw["hash"],
-            )
-        except (KeyError, TypeError) as error:
+        if not isinstance(raw, dict):
             raise JournalError(
-                f"journal {self.path}: line {number} missing fields ({error})", line=number
-            ) from error
+                f"journal {self.path}: line {number} is not a JSON object", line=number
+            )
+        for field in ("id", "kind", "session", "time", "prev", "hash"):
+            if not isinstance(raw.get(field), str):
+                raise JournalError(
+                    f"journal {self.path}: line {number} has no {field} string", line=number
+                )
+        sequence = raw.get("seq")
+        if isinstance(sequence, bool) or not isinstance(sequence, int):
+            raise JournalError(
+                f"journal {self.path}: line {number} has no integer seq", line=number
+            )
+        payload = raw.get("payload")
+        if not isinstance(payload, dict):
+            raise JournalError(
+                f"journal {self.path}: line {number} payload is not an object", line=number
+            )
+        return Record(
+            id=raw["id"],
+            kind=raw["kind"],
+            session=raw["session"],
+            time=raw["time"],
+            seq=sequence,
+            payload=payload,
+            prev=raw["prev"],
+            hash=raw["hash"],
+        )
+
+    def _read_verified(self) -> tuple[list[Record], bool, int]:
+        """Parse and verify in one pass. The append path used to read twice."""
+        try:
+            lines = self._read_lines()
+        except JournalError as error:
+            return ([], False, max(0, (error.line or 1) - 1))
+        records: list[Record] = []
+        previous = GENESIS
+        for number, line in lines:
+            try:
+                record = self._parse(line, number)
+            except JournalError as error:
+                return (records, False, max(0, (error.line or 1) - 1))
+            expected = hashlib.sha256(
+                self.canonical(record.body()).encode("utf-8")
+            ).hexdigest()
+            if record.hash != expected or record.prev != previous:
+                return (records, False, len(records))
+            records.append(record)
+            previous = record.hash
+        return (records, True, -1)
 
     @property
     def head(self) -> str:
@@ -173,16 +225,21 @@ class Journal:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             try:
-                records = self.read_all()
-                if records:
-                    intact, broken_at = self.verify()
-                    if not intact:
-                        raise JournalError(
-                            f"journal {self.path}: refusing to extend a broken chain "
-                            f"(broken at record {broken_at})"
-                        )
+                records, intact, broken_at = self._read_verified()
+                if not intact:
+                    raise JournalError(
+                        f"journal {self.path}: refusing to extend a broken chain "
+                        f"(broken at record {broken_at})"
+                    )
                 previous = records[-1].hash if records else GENESIS
                 sequence = records[-1].seq + 1 if records else 0
+
+                # A last line without a newline is a valid record to the reader
+                # but appending after it glues two objects into one line and
+                # destroys the whole journal. The separator is written under the
+                # same lock, before the record.
+                if self._needs_separator():
+                    self._write_exact(descriptor, "\n")
 
                 body = {
                     "id": new_id(self.clock.now_ms()),
@@ -203,6 +260,21 @@ class Journal:
         finally:
             os.close(descriptor)
 
+    def _needs_separator(self) -> bool:
+        """Whether the file has bytes and no final newline."""
+        try:
+            size = self.path.stat().st_size
+        except OSError:
+            return False
+        if size == 0:
+            return False
+        try:
+            with self.path.open("rb") as handle:
+                handle.seek(-1, os.SEEK_END)
+                return handle.read(1) != b"\n"
+        except OSError:
+            return False
+
     def _write_exact(self, descriptor: int, text: str) -> None:
         data = text.encode("utf-8")
         written = os.write(descriptor, data)
@@ -218,14 +290,5 @@ class Journal:
         doctor and `verify` exist to report a corrupt journal, and a traceback
         reports nothing an operator can act on.
         """
-        try:
-            records = self.read_all()
-        except JournalError as error:
-            return (False, max(0, (error.line or 1) - 1))
-        previous = GENESIS
-        for index, record in enumerate(records):
-            expected = hashlib.sha256(self.canonical(record.body()).encode("utf-8")).hexdigest()
-            if record.hash != expected or record.prev != previous:
-                return (False, index)
-            previous = record.hash
-        return (True, -1)
+        _, intact, broken = self._read_verified()
+        return (intact, broken)

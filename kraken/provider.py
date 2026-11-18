@@ -7,6 +7,7 @@ API key and no network, which is what makes the loop testable at all.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -123,6 +124,13 @@ class OpenAIProvider:
             ) from error
         except urllib.error.URLError as error:
             raise ProviderError(f"transport: {error.reason}") from error
+        except (TimeoutError, ConnectionError, http.client.HTTPException, OSError) as error:
+            # A timeout, a reset, a truncated body: all routine transport
+            # failures. They belong in the journal as provider.error, not in a
+            # traceback that loses the turn.
+            raise ProviderError(f"transport: {error}") from error
+        except UnicodeDecodeError as error:
+            raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
 
         try:
             payload = json.loads(raw)
@@ -131,8 +139,12 @@ class OpenAIProvider:
         return parse_completion(payload, raw)
 
 
-def parse_completion(payload: dict[str, object], raw: str = "") -> Reply:
+def parse_completion(payload: object, raw: str = "") -> Reply:
     """Read one non-streaming completion. Unknown shapes are an error, not a guess."""
+    if not isinstance(payload, dict):
+        # `[]`, `"oops"`, `null`: valid JSON, not a completion. Calling `.get`
+        # on it raised AttributeError instead of naming the provider's answer.
+        raise ProviderError(f"provider response is not an object: {raw[:500]}")
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
         raise ProviderError(f"provider returned no choices: {raw[:500]}")
