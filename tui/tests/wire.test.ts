@@ -28,6 +28,16 @@ test("parseEvent accepts every engine event shape", () => {
   }
 });
 
+test("turn.end accepts a reason and refuses a non-string one", () => {
+  const ended = parseEvent('{"t":"turn.end","turn":"t1","answer":"","ms":1,"reason":"cancelled"}');
+  assert.ok(ended !== null);
+  assert.equal(ended.t === "turn.end" ? ended.reason : null, "cancelled");
+  assert.equal(
+    parseEvent('{"t":"turn.end","turn":"t1","answer":"","ms":1,"reason":3}'),
+    null,
+  );
+});
+
 test("parseEvent refuses malformed and foreign lines", () => {
   assert.equal(parseEvent("not json"), null);
   assert.equal(parseEvent('{"t":"mystery","x":1}'), null);

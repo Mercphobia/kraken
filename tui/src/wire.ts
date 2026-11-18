@@ -15,7 +15,7 @@ export type WireEvent =
   | { t: "tool.call"; call_id: string; name: string; summary: string; risk: string }
   | { t: "tool.result"; call_id: string; ok: boolean; text: string; ms: number }
   | { t: "approval.request"; call_id: string; summary: string; reason: string }
-  | { t: "turn.end"; turn: string; answer: string; ms: number }
+  | { t: "turn.end"; turn: string; answer: string; ms: number; reason?: string }
   | { t: "error"; where: string; message: string; fatal: boolean }
   | { t: "budget"; kind: string; count: number; limit: number }
   | { t: "slash.result"; ok: boolean; code: number; stdout: string; stderr: string };
@@ -65,7 +65,9 @@ export function parseEvent(line: string): WireEvent | null {
     case "approval.request":
       return hasStrings(parsed, ["call_id", "summary", "reason"]) ? (parsed as WireEvent) : null;
     case "turn.end":
-      return hasStrings(parsed, ["turn", "answer"]) && hasNumbers(parsed, ["ms"])
+      return hasStrings(parsed, ["turn", "answer"]) &&
+        hasNumbers(parsed, ["ms"]) &&
+        (parsed.reason === undefined || typeof parsed.reason === "string")
         ? (parsed as WireEvent)
         : null;
     case "error":

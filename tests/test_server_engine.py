@@ -15,6 +15,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 from _helpers import config_home
@@ -282,3 +284,128 @@ def test_a_tool_call_budget_stop_names_the_ceiling(tmp_path: Path) -> None:
     assert budgets[0]["count"] == 3
     assert budgets[0]["limit"] == 3
     assert [event for event in events if event["t"] == "turn.end"][-1]["answer"] == ""
+
+
+def test_a_streamed_answer_reaches_the_client_as_deltas(tmp_path: Path) -> None:
+    events, _home = serve(tmp_path, [prompt("halo")])
+
+    deltas = [event for event in events if event["t"] == "delta"]
+    assert [event["text"] for event in deltas] == ["halo"]
+    assert kinds(events).index("delta") > kinds(events).index("turn.start")
+    assert kinds(events).index("delta") < kinds(events).index("turn.end")
+    end = [event for event in events if event["t"] == "turn.end"][-1]
+    # The streamed text and the recorded answer agree; the client can prefer
+    # either without the two disagreeing about what the model said.
+    assert end["answer"] == "halo"
+    assert end["reason"] == "stop"
+
+
+def test_a_cancel_while_the_model_is_answering_closes_the_turn(
+    tmp_path: Path,
+) -> None:
+    entered = threading.Event()
+
+    class Slow:
+        cancel: threading.Event | None = None
+
+        def request(self, messages, tools=None, on_delta=None):
+            entered.set()
+            assert self.cancel is not None
+            deadline = time.monotonic() + 5
+            while not self.cancel.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if on_delta is not None:
+                on_delta("half")
+            return Reply(text="half")
+
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    slow = Slow()
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=slow,
+        config=load_config(home / "config.yaml"),
+    )
+    slow.cancel = srv._cancel
+
+    def lines():
+        yield prompt("think")
+        assert entered.wait(5)
+        yield json.dumps({"t": "cancel"})
+
+    assert srv.serve(lines()) == 0
+    events = sink.events()
+
+    ends = [event for event in events if event["t"] == "turn.end"]
+    assert ends and ends[-1]["reason"] == "cancelled"
+    assert not [event for event in events if event["t"] == "error"]
+    journal = home / "sessions" / "s1.ndjson"
+    records = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+    assert "turn.cancelled" in [record["kind"] for record in records]
+    assert records[-1]["kind"] == "turn.end"
+    assert records[-1]["payload"]["reason"] == "cancelled"
+
+
+def test_a_cancel_while_an_approval_is_pending_denies_the_call(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "cancelled.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    name="write",
+                    arguments={"path": str(target), "content": "must not land"},
+                )
+            ],
+        )
+    ]
+
+    class Watching(server.StdioServer):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            self.approval_sent = threading.Event()
+
+        def emit(self, evt) -> None:
+            super().emit(evt)
+            if evt.t == "approval.request":
+                self.approval_sent.set()
+
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    srv = Watching(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(script),
+        config=load_config(home / "config.yaml"),
+    )
+
+    def lines():
+        yield prompt("write it")
+        assert srv.approval_sent.wait(5)
+        yield json.dumps({"t": "cancel"})
+
+    assert srv.serve(lines()) == 0
+
+    assert not target.exists()
+    events = sink.events()
+    end = [event for event in events if event["t"] == "turn.end"][-1]
+    assert end["reason"] == "cancelled"
+    journal = home / "sessions" / "s1.ndjson"
+    kinds_recorded = [
+        json.loads(line)["kind"]
+        for line in journal.read_text(encoding="utf-8").splitlines()
+    ]
+    assert "tool.skipped" in kinds_recorded
+    assert "turn.cancelled" in kinds_recorded

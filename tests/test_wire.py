@@ -118,3 +118,12 @@ def test_budget_event_names_the_ceiling_it_reached() -> None:
     # through it raised TypeError at the moment a turn went over budget.
     parsed = roundtrip(wire.budget("tool_calls", 3, 3))
     assert parsed == {"t": "budget", "kind": "tool_calls", "count": 3, "limit": 3}
+
+
+def test_turn_end_carries_the_reason_that_stopped_it() -> None:
+    # A client that keeps streaming text needs to know a cancelled turn's
+    # fragment is not the answer; the default keeps old callers honest.
+    default = json.loads(wire.turn_end("t1", "done", 12).to_json())
+    assert default["reason"] == "stop"
+    cancelled = json.loads(wire.turn_end("t1", "", 12, reason="cancelled").to_json())
+    assert cancelled["reason"] == "cancelled"

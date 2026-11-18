@@ -58,8 +58,14 @@ def tool_result(call_id: str, ok: bool, text: str, ms: int) -> Event:
     return event("tool.result", call_id=call_id, ok=ok, text=text, ms=ms)
 
 
-def turn_end(turn: str, answer: str, ms: int) -> Event:
-    return event("turn.end", turn=turn, answer=answer, ms=ms)
+def turn_end(turn: str, answer: str, ms: int, reason: str = "stop") -> Event:
+    """`reason` distinguishes a finished turn from a cancelled or failed one.
+
+    A client that keeps streamed text would otherwise show a cancelled turn's
+    half-sentence as the answer. Old clients ignore the extra field, which is
+    why it is optional on the reading side.
+    """
+    return event("turn.end", turn=turn, answer=answer, ms=ms, reason=reason)
 
 
 def error(where: str, message: str, detail: str = "", fatal: bool = False) -> Event:

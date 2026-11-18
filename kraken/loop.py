@@ -87,9 +87,19 @@ class Loop:
     budget: Budget
     tools: list[dict[str, object]] = field(default_factory=list)
     system: str = ""
+    # Where streamed text fragments go. None means the provider answers in one
+    # piece; the journal always gets the assembled answer from turn.end.
+    delta_sink: Callable[[str], None] | None = None
+    # Cancel is a flag checked at the same points as the budget, not a signal
+    # that kills the process: the turn still closes with a reason in the
+    # journal, so history has no turn hanging open.
+    cancelled: Callable[[], bool] | None = None
     # Called once per turn when present. A prompt rebuilt between the model
     # calls of one turn shifts the frame under the model mid-task.
     prompt_builder: Callable[[], str] | None = None
+
+    def _cancelled(self) -> bool:
+        return self.cancelled is not None and self.cancelled()
 
     def run(
         self,
@@ -126,6 +136,10 @@ class Loop:
 
         try:
             while True:
+                if self._cancelled():
+                    reason = "cancelled"
+                    self.journal.append("turn.cancelled", {"turn": turn})
+                    break
                 spent = self.budget.exceeded(self.clock.now_ms())
                 if spent is not None:
                     reason = "budget"
@@ -135,7 +149,16 @@ class Loop:
 
                 context = build_context(history, self.tools, system)
                 try:
-                    reply = self.provider.request(context.as_messages(), context.tools)
+                    if self.delta_sink is not None:
+                        reply = self.provider.request(
+                            context.as_messages(),
+                            context.tools,
+                            on_delta=self.delta_sink,
+                        )
+                    else:
+                        reply = self.provider.request(
+                            context.as_messages(), context.tools
+                        )
                 except ProviderError as error:
                     # The provider's own words go to the journal unedited. Adding
                     # a "sorry" around them is a filter with extra steps.
@@ -148,12 +171,24 @@ class Loop:
                     break
 
                 self.budget.tokens += reply.usage.total_tokens
+                # A cancel that arrived while the model was answering is
+                # still honoured before the answer becomes history or a tool
+                # runs: the person asked to stop, not to stop after the next
+                # side effect.
+                if self._cancelled():
+                    reason = "cancelled"
+                    self.journal.append("turn.cancelled", {"turn": turn})
+                    break
                 if not reply.tool_calls:
                     answer = reply.text
                     break
 
                 history.append(_assistant_message(reply))
                 for call in reply.tool_calls:
+                    if self._cancelled():
+                        reason = "cancelled"
+                        self.journal.append("turn.cancelled", {"turn": turn})
+                        break
                     signature = _signature(call)
                     count = seen_calls.get(signature, 0) + 1
                     seen_calls[signature] = count
@@ -187,6 +222,8 @@ class Loop:
                         }
                     )
                 if reason == "loop_detected":
+                    break
+                if reason == "cancelled":
                     break
         except BaseException as error:
             # A crashing tool must not leave a turn open forever: the journal

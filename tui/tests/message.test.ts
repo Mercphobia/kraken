@@ -82,3 +82,28 @@ test("a fatal error keeps the detail that says how to fix it", () => {
   });
   assert.equal(t.lines[0].text, "error (provider): not configured [set KRAKEN_TEST_KEY]");
 });
+
+test("a cancelled turn drops the partial stream instead of recording it", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "long question" });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "half an ans" });
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "", ms: 3, reason: "cancelled" });
+  assert.equal(t.streaming, "");
+  // Only the prompt line is history; the unfinished sentence is not.
+  assert.deepEqual(
+    t.lines.map((line) => line.text),
+    ["> long question"],
+  );
+});
+
+test("a provider failure drops the partial stream too", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q" });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "half" });
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "", ms: 1, reason: "provider_error" });
+  assert.equal(t.streaming, "");
+  assert.deepEqual(
+    t.lines.map((line) => line.text),
+    ["> q"],
+  );
+});

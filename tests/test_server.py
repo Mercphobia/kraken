@@ -246,3 +246,36 @@ def test_a_broken_engine_names_the_engine_not_the_provider(
     assert engine, errors
     assert engine[0]["message"] == "engine not wired"
     assert "unreadable" in str(engine[0]["detail"])
+
+
+def test_a_prompt_without_text_does_not_leave_a_turn_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The cancel check treats a queued prompt as busy. A malformed prompt never
+    # becomes a turn, so it must not swallow the next cancel as "busy".
+    monkeypatch.setenv("KRAKEN_HOME", str(tmp_path / "empty"))
+    events = run(
+        [json.dumps({"t": "prompt"}), json.dumps({"t": "cancel"})], tmp_path
+    )
+    errors = [event for event in events if event["t"] == "error"]
+    assert any(event["where"] == "wire" for event in errors)
+    assert any(
+        event["where"] == "engine" and "nothing to cancel" in str(event["message"])
+        for event in errors
+    )
+
+
+def test_a_cancel_before_the_prompt_does_not_cancel_that_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Order is the contract: a cancel that arrived while nothing was running
+    # answers "nothing to cancel" and leaves the following prompt alone.
+    monkeypatch.setenv("KRAKEN_HOME", str(tmp_path / "empty"))
+    events = run(
+        [json.dumps({"t": "cancel"}), json.dumps({"t": "prompt", "text": "hi"})],
+        tmp_path,
+    )
+    starts = [event for event in events if event["t"] == "turn.start"]
+    assert starts and starts[0]["prompt"] == "hi"
+    ends = [event for event in events if event["t"] == "turn.end"]
+    assert ends and ends[-1]["reason"] == "error"  # no provider in this home

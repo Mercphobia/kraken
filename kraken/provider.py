@@ -11,6 +11,7 @@ import http.client
 import json
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -51,9 +52,17 @@ class ProviderError(RuntimeError):
         self.body = body
 
 
+# A streamed text fragment. The engine passes this down so the client sees the
+# answer as it arrives; the assembled Reply is still what the journal records.
+DeltaSink = Callable[[str], None]
+
+
 class Provider(Protocol):
     def request(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]] = ...
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] = ...,
+        on_delta: DeltaSink | None = None,
     ) -> Reply: ...
 
 
@@ -70,17 +79,27 @@ class EchoProvider:
         self.seen: list[list[dict[str, object]]] = []
 
     def request(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        on_delta: DeltaSink | None = None,
     ) -> Reply:
         self.seen.append([dict(message) for message in messages])
         if self.script:
-            return self.script.pop(0)
-        last = ""
-        for message in reversed(messages):
-            if message.get("role") == "user":
-                last = str(message.get("content", ""))
-                break
-        return Reply(text=last)
+            reply = self.script.pop(0)
+        else:
+            last = ""
+            for message in reversed(messages):
+                if message.get("role") == "user":
+                    last = str(message.get("content", ""))
+                    break
+            reply = Reply(text=last)
+        if on_delta is not None and reply.text:
+            # The scripted provider streams in one piece. Streaming exists to
+            # prove the plumbing end to end; splitting here would only make
+            # the tests' expected chunks harder to read.
+            on_delta(reply.text)
+        return reply
 
 
 class OpenAIProvider:
@@ -96,12 +115,24 @@ class OpenAIProvider:
         self.model = str(config.get("provider.model") or "")
         timeout = config.get("provider.timeout_s")
         self.timeout_s = timeout if isinstance(timeout, int) else 300
+        self.stream = bool(config.get("provider.stream"))
         self.api_key = api_key
 
     def request(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]] | None = None
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        on_delta: DeltaSink | None = None,
     ) -> Reply:
-        body: dict[str, object] = {"model": self.model, "messages": messages, "stream": False}
+        # Stream only when someone is listening. A delegated turn or `kraken
+        # run` has no sink, and asking for SSE there would add work without
+        # changing the reply.
+        streaming = self.stream and on_delta is not None
+        body: dict[str, object] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": streaming,
+        }
         if tools:
             body["tools"] = tools
         encoded = json.dumps(body).encode("utf-8")
@@ -116,6 +147,8 @@ class OpenAIProvider:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                if streaming:
+                    return _read_stream(response, on_delta)
                 raw = response.read().decode("utf-8", errors="strict")
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
@@ -137,6 +170,125 @@ class OpenAIProvider:
         except json.JSONDecodeError as error:
             raise ProviderError(f"invalid JSON from provider: {raw[:500]}") from error
         return parse_completion(payload, raw)
+
+
+def _read_stream(response: Iterable[bytes], on_delta: DeltaSink) -> Reply:
+    """Read one SSE completion and assemble the same Reply a full body gives.
+
+    The stream is transport, not the record: text is forwarded as it arrives
+    and also accumulated, and `parse_completion` validates the assembled shape
+    so a stream and a plain reply cannot disagree about what a tool call is.
+    """
+    text: list[str] = []
+    calls: dict[int, dict[str, str]] = {}
+    usage: dict[str, object] = {}
+    stop_reason = "stop"
+    finished = False
+    last_chunk = ""
+
+    try:
+        for raw_line in response:
+            try:
+                line = raw_line.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise ProviderError(f"stream is not UTF-8: {error}") from error
+            line = line.rstrip("\r\n")
+            if not line or line.startswith(":"):
+                # A blank line separates events; a colon line is a comment or
+                # keep-alive. Neither carries a choice.
+                continue
+            if not line.startswith("data:"):
+                continue
+            data = line[len("data:") :].strip()
+            if data == "[DONE]":
+                finished = True
+                break
+            last_chunk = data
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError as error:
+                raise ProviderError(f"stream chunk is not JSON: {data[:500]}") from error
+            if not isinstance(chunk, dict):
+                raise ProviderError(f"stream chunk is not an object: {data[:500]}")
+            if isinstance(chunk.get("usage"), dict):
+                usage = chunk["usage"]
+            choices = chunk.get("choices")
+            if not isinstance(choices, list) or not choices:
+                continue
+            first = choices[0]
+            if not isinstance(first, dict):
+                raise ProviderError(f"stream choice is not an object: {data[:500]}")
+            delta = first.get("delta")
+            if isinstance(delta, dict):
+                content = delta.get("content")
+                if isinstance(content, str) and content:
+                    text.append(content)
+                    on_delta(content)
+                fragments = delta.get("tool_calls")
+                if isinstance(fragments, list):
+                    for fragment in fragments:
+                        _merge_call_fragment(calls, fragment)
+            reason = first.get("finish_reason")
+            if isinstance(reason, str):
+                stop_reason = reason
+                finished = True
+    except (OSError, http.client.HTTPException) as error:
+        raise ProviderError(f"transport: {error}") from error
+
+    if not finished:
+        # A connection that closes before the finish is a failed turn. Treating
+        # the fragment as the answer would record a sentence the model never
+        # finished as history.
+        raise ProviderError(f"stream ended before the completion finished: {last_chunk[:500]}")
+
+    payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": "".join(text),
+                    "tool_calls": [
+                        {
+                            "id": entry["id"],
+                            "type": "function",
+                            "function": {
+                                "name": entry["name"],
+                                "arguments": entry["arguments"],
+                            },
+                        }
+                        for _, entry in sorted(calls.items())
+                    ],
+                },
+                "finish_reason": stop_reason,
+            }
+        ],
+        "usage": usage,
+    }
+    return parse_completion(payload, last_chunk)
+
+
+def _merge_call_fragment(calls: dict[int, dict[str, str]], fragment: object) -> None:
+    """Fold one tool-call fragment into the call it belongs to.
+
+    OpenAI sends the id and name once and splits `arguments` across chunks; the
+    call only exists as the concatenation. Index is the join key.
+    """
+    if not isinstance(fragment, dict):
+        raise ProviderError("stream tool call is not an object")
+    index = fragment.get("index", 0)
+    if isinstance(index, bool) or not isinstance(index, int):
+        raise ProviderError("stream tool call has no integer index")
+    entry = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
+    identifier = fragment.get("id")
+    if isinstance(identifier, str) and identifier:
+        entry["id"] = identifier
+    function = fragment.get("function")
+    if isinstance(function, dict):
+        name = function.get("name")
+        if isinstance(name, str) and name:
+            entry["name"] = name
+        arguments = function.get("arguments")
+        if isinstance(arguments, str):
+            entry["arguments"] += arguments
 
 
 def parse_completion(payload: object, raw: str = "") -> Reply:

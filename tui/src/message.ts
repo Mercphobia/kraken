@@ -43,6 +43,13 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
     case "delta":
       return { ...transcript, streaming: transcript.streaming + event.text };
     case "turn.end": {
+      // A turn that did not stop on its own did not finish its answer. Keeping
+      // the streamed fragment would show a cancelled half-sentence as the
+      // model's reply; the reason itself reaches the transcript as an event
+      // from the engine (error/budget), so the text is dropped here.
+      if (event.reason !== undefined && event.reason !== "stop") {
+        return { ...transcript, streaming: "" };
+      }
       // Prefer what actually streamed; the answer field is the fallback
       // for engines that never stream.
       const text = transcript.streaming !== "" ? transcript.streaming : event.answer;

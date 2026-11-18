@@ -268,3 +268,132 @@ def test_a_body_that_is_not_utf8_is_a_transport_error(
     with pytest.raises(ProviderError) as error:
         provider.request([{"role": "user", "content": "hi"}])
     assert "not UTF-8" in str(error.value)
+
+
+STREAMING = MINIMAL.replace("  stream: false\n", "  stream: true\n")
+
+
+class StreamBody:
+    """What urlopen returns for an SSE response: iterable lines, no read."""
+
+    def __init__(self, lines: list[bytes]) -> None:
+        self.lines = lines
+
+    def __enter__(self) -> "StreamBody":
+        return self
+
+    def __exit__(self, *_args: object) -> bool:
+        return False
+
+    def __iter__(self) -> object:
+        return iter(self.lines)
+
+
+def stream_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: list[bytes]
+) -> tuple[OpenAIProvider, dict[str, object]]:
+    config = load_config(write_config(tmp_path, STREAMING))
+    provider = OpenAIProvider(config, "sk-test")
+    captured: dict[str, object] = {}
+
+    def open_request(request: object, timeout: int | None = None) -> StreamBody:
+        captured["body"] = json.loads(getattr(request, "data").decode("utf-8"))
+        return StreamBody(lines)
+
+    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    return provider, captured
+
+
+def test_a_streamed_completion_is_deltas_and_one_full_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = [
+        b'data: {"choices":[{"delta":{"role":"assistant","content":"Hel"}}]}\n',
+        b"\n",
+        b": keep-alive\n",
+        b'data: {"choices":[{"delta":{"content":"lo"}}]}\n',
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
+        b"data: [DONE]\n",
+    ]
+    provider, captured = stream_provider(tmp_path, monkeypatch, lines)
+    chunks: list[str] = []
+
+    reply = provider.request([{"role": "user", "content": "hi"}], on_delta=chunks.append)
+
+    assert captured["body"]["stream"] is True
+    assert chunks == ["Hel", "lo"]
+    assert reply.text == "Hello"
+    assert reply.tool_calls == []
+
+
+def test_streamed_tool_call_fragments_are_assembled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # OpenAI splits arguments across chunks, and the call only exists as the
+    # concatenation. Treating each chunk as a call would run read twice.
+    lines = [
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
+        b'"function":{"name":"read","arguments":"{\\"pa"}}]}}]}\n',
+        b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,'
+        b'"function":{"arguments":"th\\":\\"a.txt\\"}"}}]}}]}\n',
+        b'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n',
+        b"data: [DONE]\n",
+    ]
+    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+
+    reply = provider.request([{"role": "user", "content": "go"}], on_delta=lambda _text: None)
+
+    assert reply.tool_calls == [
+        ToolCall(id="c1", name="read", arguments={"path": "a.txt"})
+    ]
+    assert reply.stop_reason == "tool_calls"
+
+
+def test_a_stream_that_stops_before_the_finish_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A dropped connection is a failed turn, not a shorter answer.
+    lines = [b'data: {"choices":[{"delta":{"content":"half"}}]}\n']
+    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+    with pytest.raises(ProviderError) as error:
+        provider.request([{"role": "user", "content": "hi"}], on_delta=lambda _text: None)
+    assert "before the completion finished" in str(error.value)
+
+
+def test_a_stream_chunk_that_is_not_json_names_the_chunk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines = [b"data: {not json}\n"]
+    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+    with pytest.raises(ProviderError) as error:
+        provider.request([{"role": "user", "content": "hi"}], on_delta=lambda _text: None)
+    assert "{not json}" in str(error.value)
+
+
+def test_streaming_is_not_requested_without_a_sink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A caller with nowhere to put deltas (a delegated turn, `kraken run`)
+    # gets the same completion in one piece; streaming it would only add work.
+    config = load_config(write_config(tmp_path, STREAMING))
+    provider = OpenAIProvider(config, "sk-test")
+    captured: dict[str, object] = {}
+
+    class Body:
+        def __enter__(self) -> "Body":
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+        def read(self) -> bytes:
+            return b'{"choices":[{"message":{"content":"whole"}}]}'
+
+    def open_request(request: object, timeout: int | None = None) -> Body:
+        captured["body"] = json.loads(getattr(request, "data").decode("utf-8"))
+        return Body()
+
+    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    reply = provider.request([{"role": "user", "content": "hi"}])
+    assert captured["body"]["stream"] is False
+    assert reply.text == "whole"

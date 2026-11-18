@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import sys
+import threading
 from pathlib import Path
 from typing import IO, Iterable
 
@@ -36,6 +38,12 @@ from kraken.session import Session, SessionStore
 from kraken.tools import CATALOG, ToolSpec
 
 CATALOG_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in CATALOG}
+
+# Queue markers. EOF ends the request loop and an approval wait; CANCEL wakes
+# an approval wait so a cancelled turn cannot leave the harness blocked on a
+# question that no longer matters.
+_EOF = object()
+_CANCEL = object()
 
 
 class StdioServer:
@@ -62,14 +70,27 @@ class StdioServer:
         self._loop: Loop | None = None
         self._journal = None
         self._session: Session | None = None
-        self._reader: Iterable[str] | None = None
+        # Requests arrive on a reader thread so a cancel can be acted on while
+        # a turn (or an approval wait) is holding the request loop. The queue
+        # keeps the ordering: a prompt is still served before the line after it.
+        self._inbox: queue.Queue[object] = queue.Queue()
+        self._emit_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._serving = False
+        self._turn_active = False
+        self._turn_pending = 0
+        self._approval_pending = False
+        self._cancel = threading.Event()
         self._turn = ""
         self._config_error = ""
         self._provider_error = ""
 
     def emit(self, evt: wire.Event) -> None:
-        self.out.write(evt.to_json() + "\n")
-        self.out.flush()
+        # The reader thread emits wire errors while a turn holds the loop, so
+        # two events must not interleave halfway through a line.
+        with self._emit_lock:
+            self.out.write(evt.to_json() + "\n")
+            self.out.flush()
 
     def _prepare(self) -> None:
         """Load the config and provider once, before `ready` names the model.
@@ -133,53 +154,100 @@ class StdioServer:
 
         EOF while waiting is silence, and silence is not consent: the same rule
         the harness applies in-process. Requests that are not the answer are
-        refused with a reason instead of being silently queued.
+        refused with a reason instead of being silently queued. A cancel wakes
+        the wait with `deny`, because a question whose turn is gone is not
+        still waiting to be answered.
         """
-        if self._reader is None:
+        if not self._serving:
             return None
-        self.emit(
-            wire.approval_request(
-                request.call_id, summary, f"{request.tool.risk} needs a person"
-            )
-        )
-        for line in self._reader:
-            if self.stopped:
-                return None
-            try:
-                answer = wire.parse_request(line)
-            except wire.WireError as error:
-                self.emit(wire.error("wire", str(error), fatal=False))
-                continue
-            if answer.t == "shutdown":
-                self.stopped = True
-                return None
-            if answer.t == "cancel":
-                return "deny"
-            if answer.t == "approval":
-                if answer.fields.get("call_id") != request.call_id:
-                    self.emit(
-                        wire.error(
-                            "harness",
-                            "approval does not answer the pending call",
-                            f"pending call_id={request.call_id}",
-                        )
-                    )
-                    continue
-                intent = answer.fields.get("intent")
-                if intent == "approve":
-                    return "approve"
-                if intent == "deny":
-                    return "deny"
-                self.emit(wire.error("wire", f"unknown approval intent {intent!r}"))
-                return None
+        with self._state_lock:
+            self._approval_pending = True
+        try:
             self.emit(
-                wire.error(
-                    "harness",
-                    "an approval is pending",
-                    f"answer call_id={request.call_id} before sending {answer.t}",
+                wire.approval_request(
+                    request.call_id, summary, f"{request.tool.risk} needs a person"
                 )
             )
-        return None
+            while True:
+                item = self._inbox.get()
+                if item is _EOF:
+                    # Put it back so the request loop also stops.
+                    self._inbox.put(_EOF)
+                    return None
+                if item is _CANCEL:
+                    return "deny"
+                if self.stopped:
+                    return None
+                answer = item
+                if not isinstance(answer, wire.Request):
+                    continue
+                if answer.t == "shutdown":
+                    self.stopped = True
+                    return None
+                if answer.t == "cancel":
+                    self._cancel.set()
+                    return "deny"
+                if answer.t == "approval":
+                    if answer.fields.get("call_id") != request.call_id:
+                        self.emit(
+                            wire.error(
+                                "harness",
+                                "approval does not answer the pending call",
+                                f"pending call_id={request.call_id}",
+                            )
+                        )
+                        continue
+                    intent = answer.fields.get("intent")
+                    if intent == "approve":
+                        return "approve"
+                    if intent == "deny":
+                        return "deny"
+                    self.emit(wire.error("wire", f"unknown approval intent {intent!r}"))
+                    return None
+                self.emit(
+                    wire.error(
+                        "harness",
+                        "an approval is pending",
+                        f"answer call_id={request.call_id} before sending {answer.t}",
+                    )
+                )
+        finally:
+            with self._state_lock:
+                self._approval_pending = False
+
+    def _pump(self, lines: Iterable[str]) -> None:
+        """Read stdin on a thread, so cancel is seen while a turn is running.
+
+        Parsing here is deliberate: a cancel is a flag for the running turn,
+        not a request queued behind it. Everything else keeps its order in the
+        inbox, and a malformed line is answered the moment it arrives.
+        """
+        try:
+            for line in lines:
+                try:
+                    request = wire.parse_request(line)
+                except wire.WireError as error:
+                    self.emit(wire.error("wire", str(error), fatal=False))
+                    continue
+                if request.t == "cancel":
+                    with self._state_lock:
+                        busy = self._turn_active or self._turn_pending > 0
+                        waiting = self._approval_pending
+                    if busy:
+                        self._cancel.set()
+                        if waiting:
+                            self._inbox.put(_CANCEL)
+                        continue
+                if request.t == "prompt":
+                    # Only a prompt that can become a turn counts as pending;
+                    # a prompt with no text is answered with an error and must
+                    # not leave the server thinking a turn is waiting.
+                    if isinstance(request.fields.get("text"), str):
+                        with self._state_lock:
+                            self._turn_pending += 1
+                self._inbox.put(request)
+        finally:
+            self._inbox.put(_EOF)
 
     def handle(self, request: wire.Request) -> None:
         if request.t == "shutdown":
@@ -219,66 +287,88 @@ class StdioServer:
             self.emit(wire.error("engine", "nothing to cancel"))
             return
 
+    def _emit_delta(self, text: str) -> None:
+        """Forward one streamed fragment with the turn it belongs to."""
+        if text:
+            self.emit(wire.delta(self._turn, text))
+
     def _prompt(self, text: str) -> None:
         turn = new_id(SystemClock().now_ms())
-        self.emit(wire.turn_start(turn, text))
-        if self._loop is None or self.provider is None:
-            # A turn needs a provider. Without one the honest answer is that the
-            # engine is not wired, not a fabricated reply. The provider's own
-            # words are the detail: naming the variable to set is the fix. A
-            # provider that exists but whose loop failed names that cause
-            # instead of blaming a provider that is already configured.
-            if self.provider is None:
-                message = "no provider configured for the stdio server"
-                detail = (
-                    self._provider_error
-                    or self._config_error
-                    or "set provider.base_url and provider.api_key_env, or use the "
-                    "in-process runner"
-                )
-            else:
-                message = "engine not wired"
-                detail = self._config_error or "the loop could not be built"
-            self.emit(wire.error("engine", message, detail))
-            self.emit(wire.turn_end(turn, "", 0))
-            return
-        if self._session is not None and not self._session.title:
-            try:
-                self.store.set_title(self.session, text.strip().splitlines()[0][:80])
-                self._session = self.store.load(self.session)
-            except (KeyError, IndexError, OSError, JournalError):
-                # A title is a convenience; an empty prompt or a journal that
-                # went bad between turns is not a reason to lose the turn.
-                pass
-
-        self._turn = turn
-        started = SystemClock().now_ms()
+        with self._state_lock:
+            self._turn_pending = max(0, self._turn_pending - 1)
+            self._turn_active = True
         try:
-            result = self._loop.run(text, turn=turn)
-        except Exception as error:
-            self.emit(wire.error("engine", str(error), fatal=True))
-            self.emit(wire.turn_end(turn, "", SystemClock().now_ms() - started))
-            self.stopped = True
-            return
-        elapsed = SystemClock().now_ms() - started
-        if result.reason == "provider_error":
-            self.emit(wire.error("provider", result.answer, fatal=False))
-            self.emit(wire.turn_end(turn, "", elapsed))
-            return
-        if result.reason == "budget":
-            kind = result.budget_kind or "tokens"
-            if kind == "tool_calls":
-                used = result.tool_calls
-                limit = self._loop.budget.max_tool_calls
-            elif kind == "wall_s":
-                used = elapsed // 1000
-                limit = self._loop.budget.max_wall_s
-            else:
-                kind = "tokens"
-                used = result.tokens
-                limit = self._loop.budget.max_tokens
-            self.emit(wire.budget(kind, used, limit))
-        self.emit(wire.turn_end(turn, result.answer, elapsed))
+            self.emit(wire.turn_start(turn, text))
+            if self._loop is None or self.provider is None:
+                # A turn needs a provider. Without one the honest answer is that
+                # the engine is not wired, not a fabricated reply. The provider's
+                # own words are the detail: naming the variable to set is the
+                # fix. A provider that exists but whose loop failed names that
+                # cause instead of blaming a provider already configured.
+                if self.provider is None:
+                    message = "no provider configured for the stdio server"
+                    detail = (
+                        self._provider_error
+                        or self._config_error
+                        or "set provider.base_url and provider.api_key_env, or use the "
+                        "in-process runner"
+                    )
+                else:
+                    message = "engine not wired"
+                    detail = self._config_error or "the loop could not be built"
+                self.emit(wire.error("engine", message, detail))
+                self.emit(wire.turn_end(turn, "", 0, reason="error"))
+                return
+            if self._session is not None and not self._session.title:
+                try:
+                    self.store.set_title(self.session, text.strip().splitlines()[0][:80])
+                    self._session = self.store.load(self.session)
+                except (KeyError, IndexError, OSError, JournalError):
+                    # A title is a convenience; an empty prompt or a journal that
+                    # went bad between turns is not a reason to lose the turn.
+                    pass
+
+            self._turn = turn
+            self._loop.delta_sink = self._emit_delta
+            self._loop.cancelled = self._cancel.is_set
+            started = SystemClock().now_ms()
+            try:
+                result = self._loop.run(text, turn=turn)
+            except Exception as error:
+                self.emit(wire.error("engine", str(error), fatal=True))
+                self.emit(
+                    wire.turn_end(
+                        turn, "", SystemClock().now_ms() - started, reason="aborted"
+                    )
+                )
+                self.stopped = True
+                return
+            elapsed = SystemClock().now_ms() - started
+            if result.reason == "provider_error":
+                self.emit(wire.error("provider", result.answer, fatal=False))
+                self.emit(wire.turn_end(turn, "", elapsed, reason="provider_error"))
+                return
+            if result.reason == "budget":
+                kind = result.budget_kind or "tokens"
+                if kind == "tool_calls":
+                    used = result.tool_calls
+                    limit = self._loop.budget.max_tool_calls
+                elif kind == "wall_s":
+                    used = elapsed // 1000
+                    limit = self._loop.budget.max_wall_s
+                else:
+                    kind = "tokens"
+                    used = result.tokens
+                    limit = self._loop.budget.max_tokens
+                self.emit(wire.budget(kind, used, limit))
+            self.emit(wire.turn_end(turn, result.answer, elapsed, reason=result.reason))
+        finally:
+            if self._loop is not None:
+                self._loop.delta_sink = None
+                self._loop.cancelled = None
+            with self._state_lock:
+                self._turn_active = False
+                self._cancel.clear()
 
     def _slash(self, command: str, args: str) -> None:
         """The panel fetches (docs/08-tui.md): data on open, over the wire.
@@ -338,23 +428,26 @@ class StdioServer:
             return load_identity(home / "IDENTITY.md")
 
     def serve(self, lines: Iterable[str]) -> int:
-        self._reader = iter(lines)
+        self._serving = True
         self._prepare()
         self.emit(wire.ready(self.version, self.model, self.session))
         if self._config_error:
             # Announced once, non-fatally: the session can still be inspected.
             self.emit(wire.error("config", self._config_error, fatal=False))
 
-        for line in self._reader:
-            if self.stopped:
+        # Read ahead on a thread. Without it a cancel sits behind the turn it
+        # is meant to stop, and the client sees a request ignored until the
+        # answer it no longer wants has finished.
+        reader = threading.Thread(target=self._pump, args=(lines,), daemon=True)
+        reader.start()
+        while not self.stopped:
+            item = self._inbox.get()
+            if item is _EOF:
                 break
-            try:
-                request = wire.parse_request(line)
-            except wire.WireError as exc:
-                self.emit(wire.error("wire", str(exc), fatal=False))
+            if not isinstance(item, wire.Request):
                 continue
             try:
-                self.handle(request)
+                self.handle(item)
             except Exception as error:  # noqa: BLE001 - a bare traceback over the pipe is no event
                 # One bad request must still produce a wire event: a traceback
                 # on stderr is invisible to a client reading stdout, and it
@@ -369,6 +462,10 @@ class StdioServer:
                 )
                 self.stopped = True
 
+        self._serving = False
+        # A live stdin may still be blocked in read(); the thread is a daemon,
+        # so the short join only lets an already-finished reader settle.
+        reader.join(timeout=0.1)
         return 0
 
 

@@ -266,3 +266,67 @@ def test_wall_clock_budget_is_measured_from_the_clock(tmp_path: Path) -> None:
 def test_zero_usage_is_a_valid_number(field: str) -> None:
     usage = Usage(**{field: 0})
     assert usage.total_tokens == 0
+
+
+def test_streamed_deltas_reach_the_sink_and_the_journal_keeps_one_answer(
+    tmp_path: Path,
+) -> None:
+    class Streaming:
+        def request(self, messages, tools=None, on_delta=None):
+            assert on_delta is not None
+            on_delta("Hel")
+            on_delta("lo")
+            return Reply(text="Hello")
+
+    loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
+    loop.provider = Streaming()
+    chunks: list[str] = []
+    loop.delta_sink = chunks.append
+
+    result = loop.run("hi")
+
+    assert chunks == ["Hel", "lo"]
+    assert result.answer == "Hello"
+    # The journal records the assembled answer once, not the fragments: a
+    # replay of a streamed turn and a plain turn must read the same.
+    assert kinds(journal) == ["turn.start", "turn.end"]
+    assert journal.read_all()[-1].payload["answer"] == "Hello"
+
+
+def test_a_cancel_stops_before_the_provider_and_closes_the_turn(
+    tmp_path: Path,
+) -> None:
+    loop, journal, provider, _executed = make_loop(
+        tmp_path, script=[Reply(text="never used")]
+    )
+    loop.cancelled = lambda: True
+
+    result = loop.run("hi")
+
+    assert result.reason == "cancelled"
+    assert provider.seen == []
+    assert kinds(journal) == ["turn.start", "turn.cancelled", "turn.end"]
+    assert journal.read_all()[-1].payload["reason"] == "cancelled"
+    assert journal.verify() == (True, -1)
+
+
+def test_a_cancel_after_the_reply_does_not_run_the_tool(tmp_path: Path) -> None:
+    state = {"cancelled": False}
+
+    class StreamsThenCancels:
+        def request(self, messages, tools=None, on_delta=None):
+            state["cancelled"] = True
+            return Reply(
+                text="",
+                tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})],
+            )
+
+    loop, journal, _provider, executed = make_loop(tmp_path, script=[])
+    loop.provider = StreamsThenCancels()
+    loop.cancelled = lambda: state["cancelled"]
+
+    result = loop.run("hi")
+
+    assert result.reason == "cancelled"
+    assert executed == [], "a cancelled turn must not start a side effect"
+    assert kinds(journal) == ["turn.start", "turn.cancelled", "turn.end"]
