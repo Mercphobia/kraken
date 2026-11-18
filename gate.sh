@@ -20,6 +20,18 @@ echo "== rust tools =="
 TOOLS_BIN="tools-rs/target/release/kraken-tools"
 if [ -x "$TOOLS_BIN" ]; then
   "$TOOLS_BIN" --version
+  # The release binary proves it built, not that it still behaves. A Rust fix
+  # that breaks the tool contract must turn the gate red here, not in a probe
+  # after the push.
+  CARGO_BIN="$(command -v cargo || true)"
+  if [ -z "$CARGO_BIN" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
+    CARGO_BIN="$HOME/.cargo/bin/cargo"
+  fi
+  if [ -n "$CARGO_BIN" ]; then
+    ( cd tools-rs && "$CARGO_BIN" test --release -q )
+  else
+    echo "  skipped: cargo not on PATH, so the tool tests did not run"
+  fi
 else
   echo "  missing: $TOOLS_BIN (run: scripts/build-tools.sh)"
   echo "  python tests will fail on the tool contract, which is intended"
