@@ -55,8 +55,14 @@ def call(
     arguments: dict[str, object],
     binary: Path | None = None,
     timeout_s: int = 120,
+    env: dict[str, str] | None = None,
 ) -> ToolResult:
-    """Run one tool call. Malformed calls raise; tool failures return a result."""
+    """Run one tool call. Malformed calls raise; tool failures return a result.
+
+    `env` is passed through only when the caller has a policy for it: the
+    sandbox hands a cleaned environment, and `None` keeps the inherited one so
+    a bare `kraken-tools` invocation still behaves like a normal command.
+    """
     path = binary or find_binary()
     completed = subprocess.run(
         [str(path), tool, json.dumps(arguments)],
@@ -64,6 +70,7 @@ def call(
         text=True,
         timeout=timeout_s,
         check=False,
+        env=env,
     )
 
     if completed.returncode == EXIT_BAD_CALL:

@@ -88,7 +88,10 @@ export type RawTerminal = {
 // Raw mode is a tty-tier privilege. On any other tier, or when the stream
 // refuses, this returns null and the caller falls back to line mode.
 export function openRawTerminal(): RawTerminal | null {
-  if (!process.stdin.isTTY) return null;
+  // Frame mode writes cursor addressing to stdout. A TTY on stdin with a pipe
+  // on stdout would put escape bytes in that pipe, which is the one thing the
+  // plain-mode contract forbids.
+  if (!process.stdin.isTTY || !process.stdout.isTTY) return null;
   try {
     const stream = new ReadStream(0);
     return {

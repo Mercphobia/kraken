@@ -32,33 +32,38 @@ def sessions_root(home: Path) -> Path:
     return Path(home) / "sessions"
 
 
+def _home(args: argparse.Namespace) -> Path:
+    """The home every subcommand reads: --home when given, KRAKEN_HOME otherwise.
+
+    One resolver, because the flag is global and a subcommand that reads only
+    the environment silently diagnoses or edits a different home than the one
+    on the command line.
+    """
+    value = getattr(args, "home", None)
+    return Path(value) if value else config_home()
+
+
 def run_sessions(args: argparse.Namespace) -> int:
-    root = sessions_root(config_home() if args.home is None else Path(args.home))
+    root = sessions_root(_home(args))
     store = SessionStore(root, SystemClock())
-    rows = [
-        {
-            "id": session.id,
-            "label": session.label,
-            "cwd": session.cwd,
-            "created": session.created,
-            "turns": len(session.turns),
-            "deleted": session.deleted,
-        }
-        for session in store.all()
-    ]
+    rows = store.rows(include_deleted=bool(getattr(args, "all", False)))
     if not args.json:
         if not rows:
             print("no sessions")
             return EXIT_OK
         for row in rows:
-            print(f"{row['id']}  {row['label']}  turns={row['turns']}")
-        return EXIT_OK
-    print(json.dumps(rows, ensure_ascii=False))
-    return EXIT_OK
+            if row["broken"] != -1:
+                print(f"BROKEN {row['id']} at record {row['broken']}")
+                continue
+            marker = " (deleted)" if row["deleted"] else ""
+            print(f"{row['id']}  {row['label']}  turns={row['turns']}{marker}")
+    else:
+        print(json.dumps(rows, ensure_ascii=False))
+    return EXIT_FAILED if any(row["broken"] != -1 for row in rows) else EXIT_OK
 
 
 def run_verify(args: argparse.Namespace) -> int:
-    root = sessions_root(config_home() if args.home is None else Path(args.home))
+    root = sessions_root(_home(args))
     target = args.session
     if target is None:
         journals = sorted(root.glob("*.ndjson")) if root.exists() else []
@@ -95,7 +100,7 @@ def run_identity(args: argparse.Namespace) -> int:
     from kraken.prompt import identity_for
 
     try:
-        config = load_config()
+        config = load_config(_home(args) / "config.yaml")
         identity = identity_for(config)
     except (ConfigError, IdentityError) as exc:
         if args.json:
@@ -145,7 +150,7 @@ def run_doctor(args: argparse.Namespace) -> int:
 
 def run_config(args: argparse.Namespace) -> int:
     try:
-        config = load_config()
+        config = load_config(_home(args) / "config.yaml")
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return EXIT_FAILED
@@ -177,6 +182,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sessions = sub.add_parser("sessions", help="list sessions")
     sessions.add_argument("--json", action="store_true")
+    sessions.add_argument(
+        "--all", action="store_true", help="include sessions that were deleted"
+    )
     sessions.set_defaults(func=run_sessions)
 
     verify = sub.add_parser("verify", help="check journal hash chains")
@@ -228,7 +236,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from kraken.server import main as serve
 
         session = str(args.stdio)
-        return serve(["--session", session])
+        command = ["--session", session]
+        if args.home is not None:
+            command += ["--home", str(args.home)]
+        return serve(command)
 
     if args.command == "replay":
         from kraken.replay import run_replay

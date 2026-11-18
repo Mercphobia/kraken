@@ -38,7 +38,10 @@ export type UiState = {
   panels: Record<PanelKind, PanelState>;
   dock: DockState | null;
   picker: PickerState;
-  pendingPanel: PanelKind | null;
+  // Slash replies carry no request id, so they are matched to the panels in
+  // the order the panels asked. A single slot lost every earlier question the
+  // moment a second panel opened.
+  pendingPanels: PanelKind[];
 };
 
 export type UiEvent =
@@ -72,7 +75,7 @@ export function createUiState(): UiState {
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),
-    pendingPanel: null,
+    pendingPanels: [],
   };
 }
 
@@ -90,14 +93,14 @@ const WIRE_KINDS = new Set([
 ]);
 
 function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
-  if (event.t === "slash.result" && state.pendingPanel !== null) {
-    const kind = state.pendingPanel;
+  if (event.t === "slash.result" && state.pendingPanels.length > 0) {
+    const [kind, ...rest] = state.pendingPanels;
     const panel = state.panels[kind];
     const filled = event.ok
       ? fillPanel(panel, event.stdout)
       : failPanel(panel, event.stderr !== "" ? event.stderr : event.stdout);
     return {
-      state: { ...state, panels: { ...state.panels, [kind]: filled }, pendingPanel: null },
+      state: { ...state, panels: { ...state.panels, [kind]: filled }, pendingPanels: rest },
       send: [],
     };
   }
@@ -124,7 +127,7 @@ export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOu
           ...state,
           overlay: panel,
           panels: { ...state.panels, [panel]: openPanel(panel) },
-          pendingPanel: request !== null ? panel : state.pendingPanel,
+          pendingPanels: request !== null ? [...state.pendingPanels, panel] : state.pendingPanels,
         },
         send: request !== null ? [request] : [],
       };
@@ -141,7 +144,7 @@ export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOu
       const { approved } = event as Extract<UiEvent, { t: "ui.dock-decide" }>;
       return {
         state: { ...state, dock: null },
-        send: [{ t: "approval", intent: approved ? "allow" : "deny", call_id: state.dock.callId }],
+        send: [{ t: "approval", intent: approved ? "approve" : "deny", call_id: state.dock.callId }],
       };
     }
     default:

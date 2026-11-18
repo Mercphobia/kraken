@@ -1,0 +1,255 @@
+"""The stdio server with a real engine behind it (docs/04-wire.md).
+
+The existing server tests cover the wire shape on a machine with no provider.
+These run a full turn through a scripted provider: the prompt reaches the loop,
+the answer comes back as `turn.end`, a tool call is announced before it runs,
+and an approval is asked and answered over the same pipe the prompt arrived on.
+
+Before this, every prompt over `--stdio` answered "no provider configured"
+even with a valid config, so the TUI could never chat.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from _helpers import config_home
+from kraken import server
+from kraken.clock import SystemClock
+from kraken.config import load_config
+from kraken.provider import EchoProvider, Reply, ToolCall
+from kraken.session import SessionStore
+from test_server import Sink
+
+
+def serve(
+    tmp_path: Path,
+    lines: list[str],
+    script: list[Reply] | None = None,
+    *,
+    session: str = "s1",
+) -> tuple[list[dict[str, object]], Path]:
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    srv = server.StdioServer(
+        session=session,
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(script),
+        config=load_config(home / "config.yaml"),
+    )
+    assert srv.serve(iter(lines)) == 0
+    return sink.events(), home
+
+
+def prompt(text: str) -> str:
+    return json.dumps({"t": "prompt", "text": text})
+
+
+def approval(intent: str, call_id: str) -> str:
+    return json.dumps({"t": "approval", "intent": intent, "call_id": call_id})
+
+
+def kinds(events: list[dict[str, object]]) -> list[object]:
+    return [event["t"] for event in events]
+
+
+def test_ready_names_the_model_from_the_home_config(tmp_path: Path) -> None:
+    events, _ = serve(tmp_path, [])
+    assert events[0]["t"] == "ready"
+    assert events[0]["model"] == "test-model"
+
+
+def test_a_prompt_runs_a_real_turn_and_returns_the_answer(tmp_path: Path) -> None:
+    events, home = serve(tmp_path, [prompt("halo")])
+
+    starts = [event for event in events if event["t"] == "turn.start"]
+    ends = [event for event in events if event["t"] == "turn.end"]
+    assert starts and ends
+    assert starts[0]["prompt"] == "halo"
+    assert ends[-1]["answer"] == "halo"
+    assert ends[-1]["turn"] == starts[0]["turn"]
+    assert not [event for event in events if event["t"] == "error"]
+
+    journal = home / "sessions" / "s1.ndjson"
+    assert journal.exists(), "a served turn must be in the journal"
+    recorded = [json.loads(line)["kind"] for line in journal.read_text(encoding="utf-8").splitlines()]
+    assert recorded[0] == "session.created"
+    assert "turn.start" in recorded
+    assert "turn.end" in recorded
+
+
+def test_an_approved_write_runs_after_the_wire_answer(tmp_path: Path) -> None:
+    target = tmp_path / "written.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    name="write",
+                    arguments={"path": str(target), "content": "from the model"},
+                )
+            ],
+        )
+    ]
+    events, _ = serve(
+        tmp_path,
+        [prompt("write it"), approval("approve", "c1")],
+        script,
+    )
+
+    order = kinds(events)
+    assert "tool.call" in order
+    assert "approval.request" in order
+    assert order.index("approval.request") < order.index("tool.result")
+    request = next(event for event in events if event["t"] == "approval.request")
+    assert request["call_id"] == "c1"
+    assert "write" in str(request["summary"])
+    # The path is outside the process workspace, so the harness asked first.
+    assert target.read_text(encoding="utf-8") == "from the model"
+    end = [event for event in events if event["t"] == "turn.end"][-1]
+    assert isinstance(end["answer"], str)
+
+
+def test_a_denied_write_does_not_reach_the_disk(tmp_path: Path) -> None:
+    target = tmp_path / "denied.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c2",
+                    name="write",
+                    arguments={"path": str(target), "content": "should not land"},
+                )
+            ],
+        )
+    ]
+    events, home = serve(
+        tmp_path,
+        [prompt("write it"), approval("deny", "c2")],
+        script,
+    )
+
+    assert not target.exists()
+    result = next(event for event in events if event["t"] == "tool.result")
+    assert result["ok"] is False
+    journal = home / "sessions" / "s1.ndjson"
+    recorded = [json.loads(line)["kind"] for line in journal.read_text(encoding="utf-8").splitlines()]
+    assert "tool.skipped" in recorded
+
+
+def test_an_approval_for_the_wrong_call_is_refused_then_the_right_one_runs(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "right.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c3",
+                    name="write",
+                    arguments={"path": str(target), "content": "ok"},
+                )
+            ],
+        )
+    ]
+    events, _ = serve(
+        tmp_path,
+        [prompt("go"), approval("approve", "not-c3"), approval("approve", "c3")],
+        script,
+    )
+
+    errors = [event for event in events if event["t"] == "error"]
+    assert any("does not answer" in str(event["message"]) for event in errors)
+    assert target.read_text(encoding="utf-8") == "ok"
+
+
+def test_stdio_home_flag_loads_that_config_in_a_subprocess(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    env = dict(os.environ)
+    env["KRAKEN_HOME"] = str(tmp_path / "empty")
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "kraken.cli",
+            "--home",
+            str(home),
+            "--stdio",
+        ],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=str(Path(__file__).resolve().parent.parent),
+    )
+    assert result.returncode == 0
+    ready = json.loads(result.stdout.splitlines()[0])
+    assert ready["t"] == "ready"
+    # The config on the command line decides the model, not the empty
+    # KRAKEN_HOME environment.
+    assert ready["model"] == "test-model"
+
+
+def test_a_broken_session_journal_still_answers_the_panels(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    sessions = home / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    from kraken.clock import FixedClock
+    from kraken.journal import Journal
+
+    journal = Journal(sessions / "s1.ndjson", FixedClock(1_700_000_000_000), session="s1")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    journal.path.write_text(journal.path.read_text(encoding="utf-8")[:-30], encoding="utf-8")
+
+    events, _ = serve(
+        tmp_path,
+        [
+            json.dumps({"t": "slash", "command": "sessions", "args": ""}),
+            json.dumps({"t": "slash", "command": "replay", "args": ""}),
+        ],
+    )
+
+    sessions_reply = [
+        event
+        for event in events
+        if event["t"] == "slash.result" and '"s1"' in str(event.get("stdout", ""))
+    ]
+    assert sessions_reply, "a corrupt chain hid the session from its own panel"
+    replay_reply = [event for event in events if event["t"] == "slash.result"][-1]
+    assert replay_reply["ok"] is False
+    assert "truncated" in str(replay_reply["stderr"])
+
+
+def test_a_tool_call_budget_stop_names_the_ceiling(tmp_path: Path) -> None:
+    # The config caps a turn at three tool calls; one reply asks for all three,
+    # so the next iteration is where the loop notices.
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(id=f"c{index}", name="list", arguments={"path": str(tmp_path / str(index))})
+                for index in range(3)
+            ],
+        )
+    ]
+    events, _ = serve(tmp_path, [prompt("list things")], script)
+
+    budgets = [event for event in events if event["t"] == "budget"]
+    assert budgets, "a budget stop must say which ceiling was reached"
+    assert budgets[0]["kind"] == "tool_calls"
+    assert budgets[0]["count"] == 3
+    assert budgets[0]["limit"] == 3
+    assert [event for event in events if event["t"] == "turn.end"][-1]["answer"] == ""

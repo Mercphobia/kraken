@@ -66,6 +66,8 @@ def execute_tool(
     inside_workspace: bool = True,
     home: Path | None = None,
     delegate_fn=None,  # Callable[[str], str] | None, forwarded to the tool runner
+    guard: Callable[[Call], str | None] | None = None,
+    env: dict[str, str] | None = None,
 ) -> Executed:
     """Run one call, or record why it did not run.
 
@@ -78,6 +80,14 @@ def execute_tool(
     if spec is None:
         return _skip(call, audit_trail, f"unknown tool {call.name!r}")
 
+    # A guard is a refusal by space, not by text: it may look at where a path
+    # resolves and must never read the command string. It runs before approval
+    # because a call the sandbox will not run should not ask a person either.
+    if guard is not None:
+        blocked = guard(call)
+        if blocked is not None:
+            return _skip(call, audit_trail, blocked)
+
     request = approval.Request(call_id=call.id, tool=spec, arguments=call.arguments)
     decision = _decide(request, mode, approver, inside_workspace, audit_trail)
     audit_trail.approval_decision(call.id, decision.allowed, decision.reason)
@@ -89,7 +99,7 @@ def execute_tool(
     audit_trail.tool_call_record_note(call.id, spec.name, call.arguments, spec.risk)
     try:
         result = run.run_tool(
-            spec, call.arguments, binary=binary, timeout_s=timeout_s, home=home, delegate_fn=delegate_fn
+            spec, call.arguments, binary=binary, timeout_s=timeout_s, home=home, delegate_fn=delegate_fn, env=env
         )
     except run.ToolNotRun as error:
         return _skip(call, audit_trail, str(error))

@@ -16,6 +16,9 @@ import pytest
 from _helpers import config_home
 from kraken.clock import SystemClock
 from kraken.journal import Journal
+from kraken.knowledge import KnowledgeStore
+from kraken.memory import MemoryStore
+from kraken.provider import EchoProvider
 from kraken.runner import EXIT_BAD_CALL, EXIT_FAILED, EXIT_OK, run_command, run_once
 
 
@@ -141,3 +144,25 @@ def test_the_session_it_wrote_can_be_listed_afterwards(tmp_path: Path) -> None:
     from kraken.cli import main
 
     assert main(["--home", str(home), "verify", result.session]) == 0
+
+
+def test_memory_and_live_knowledge_reach_the_system_prompt(tmp_path: Path) -> None:
+    home = config_home(tmp_path)
+    MemoryStore(home / "memory.json").add("user", "prefers tabs over spaces")
+    claims = KnowledgeStore(home / "knowledge.json", SystemClock())
+    claims.add("the deploy host is alpha", source="test", session="s")
+    retired = claims.add("the deploy host is beta", source="test", session="s")
+    claims.retract(retired.id, "superseded by a later measurement")
+
+    provider = EchoProvider()
+    run_once("hi", home, env=ECHO_ENV, provider=provider)
+
+    system = provider.seen[0][0]
+    assert system["role"] == "system"
+    text = str(system["content"])
+    assert "# 5. Memory" in text
+    assert "prefers tabs over spaces" in text
+    assert "the deploy host is alpha" in text
+    # A retracted claim must not reach the model; that is what makes retraction
+    # mean something rather than hide a record.
+    assert "the deploy host is beta" not in text

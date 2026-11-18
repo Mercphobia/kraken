@@ -71,3 +71,17 @@ test("pipe e2e against the real engine binary", { timeout: 60000 }, async () => 
   assert.ok(stdout.includes("no provider configured for the stdio server"), stdout);
   assert.ok(!stdout.includes("\x1b"), "plain output must not contain escapes");
 });
+
+test("a missing engine exits 127 instead of crashing the client", { timeout: 30000 }, async () => {
+  const { code } = await runClient(["/nonexistent/kraken-engine"], "hello\n", {});
+  assert.equal(code, 127);
+});
+
+test("the client returns the engine's exit code", { timeout: 30000 }, async () => {
+  const { code } = await runClient(
+    [process.execPath, "-e", "process.exit(3)"],
+    "hello\n",
+    {},
+  );
+  assert.equal(code, 3);
+});

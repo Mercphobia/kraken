@@ -31,7 +31,9 @@ from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.delegate import Delegator
 from kraken.harness import approval, audit, wiring
 from kraken.journal import Journal
+from kraken.knowledge import KnowledgeStore
 from kraken.loop import Budget, Loop
+from kraken.memory import MemoryStore
 from kraken.prompt import build_from_config, identity_for
 from kraken.provider import ProviderError, build_provider
 from kraken.session import SessionStore
@@ -83,11 +85,18 @@ def build_loop(
     provider,
     approver=None,
     env: dict[str, str] | None = None,
+    session=None,
 ) -> tuple[Loop, Journal]:
-    """Wire one loop for a single prompt. Every detail is injected."""
+    """Wire one loop for a single prompt. Every detail is injected.
+
+    `session` lets a long-lived caller (the wire server) keep one journal
+    across turns; without it each call starts a new session, which is right
+    for `kraken run`.
+    """
     clock = SystemClock()
     store = SessionStore(Path(home) / "sessions", clock)
-    session = store.create(cwd=os.getcwd())
+    if session is None:
+        session = store.create(cwd=os.getcwd())
     journal = store.journal_for(session.id)
 
     mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
@@ -96,6 +105,11 @@ def build_loop(
         mode=mode,
         approver=approver,
         home=home,
+        # The workspace is the directory the turn was started in; that is what
+        # `inside` meant in the approval table and what the sandbox cages paths
+        # to. Without it every write counted as inside, so nothing was asked.
+        workspace=Path.cwd(),
+        confine=bool(config.get("harness.sandbox")),
     )
     environment = {
         "os": sys.platform,
@@ -103,10 +117,21 @@ def build_loop(
         "cwd": os.getcwd(),
         "tools": _binary_hint(),
     }
+    # Memory and live knowledge are context, not tool state: the store is read
+    # here because this is the one place a turn's prompt is assembled. Before
+    # this, `memory` and `knowledge` could be written but never reached the
+    # model, so section 5 and 6 were always empty.
+    memory = MemoryStore(Path(home) / "memory.json").all_facts()
+    knowledge = [
+        (claim.state, claim.text)
+        for claim in KnowledgeStore(Path(home) / "knowledge.json", clock).query()
+    ]
     system = build_from_config(
         config,
         identity=identity_for(config).text,
         environment={key: value for key, value in environment.items() if value},
+        memory=memory,
+        knowledge=knowledge,
     )
     budget_limits = (
         _limit(config, "budget.max_tokens_per_turn", DEFAULT_TOKENS),

@@ -26,7 +26,8 @@ import { diff, type ScreenBuffer } from "./screen.ts";
 type Engine = {
   send: (request: WireRequest) => void;
   onEvent: (cb: (event: WireEvent) => void) => void;
-  onClose: (cb: () => void) => void;
+  onClose: (cb: (code: number | null) => void) => void;
+  onError: (cb: (error: Error) => void) => void;
   finish: () => void;
 };
 
@@ -34,23 +35,41 @@ export function spawnEngine(argv: string[]): Engine {
   const [command, ...args] = argv;
   const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
   const eventCbs: Array<(event: WireEvent) => void> = [];
-  const closeCbs: Array<() => void> = [];
+  const closeCbs: Array<(code: number | null) => void> = [];
+  const errorCbs: Array<(error: Error) => void> = [];
+  let dead = false;
   const lines = createInterface({ input: child.stdout });
   lines.on("line", (line) => {
     const event = parseEvent(line);
     if (event === null) return; // Not a valid event; the wire is the contract.
     for (const cb of eventCbs) cb(event);
   });
-  child.on("close", () => {
-    for (const cb of closeCbs) cb();
+  child.on("error", (error) => {
+    // Without a listener, a typo in the engine path throws after frame mode has
+    // already hidden the cursor. The failure belongs to the caller, which can
+    // restore the terminal and return an exit code.
+    dead = true;
+    for (const cb of errorCbs) cb(error);
+  });
+  child.stdin.on("error", () => {
+    // EPIPE after the engine died is the same fact as `close`; swallowing it
+    // here keeps a write race from crashing the client before it can clean up.
+  });
+  child.on("close", (code) => {
+    dead = true;
+    for (const cb of closeCbs) cb(code);
   });
   return {
     send: (request) => {
+      if (dead || !child.stdin.writable) return;
       child.stdin.write(serializeRequest(request) + "\n");
     },
     onEvent: (cb) => eventCbs.push(cb),
     onClose: (cb) => closeCbs.push(cb),
-    finish: () => child.stdin.end(),
+    onError: (cb) => errorCbs.push(cb),
+    finish: () => {
+      if (!dead && child.stdin.writable) child.stdin.end();
+    },
   };
 }
 
@@ -70,7 +89,17 @@ export async function runPlainClient(
   output: NodeJS.WritableStream,
 ): Promise<number> {
   const engine = spawnEngine(engineArgv);
-  const closed = new Promise<void>((resolve) => engine.onClose(resolve));
+  const outcome: { code: number | null; error: Error | null } = { code: null, error: null };
+  const closed = new Promise<void>((resolve) => {
+    engine.onClose((code) => {
+      outcome.code = code;
+      resolve();
+    });
+    engine.onError((error) => {
+      outcome.error = error;
+      resolve();
+    });
+  });
   let transcript: Transcript = createTranscript();
   let printed = 0;
   engine.onEvent((event) => {
@@ -81,6 +110,9 @@ export async function runPlainClient(
     }
   });
   const lines = createInterface({ input });
+  // An engine that died cannot answer a line, and the user is waiting on a
+  // terminal that will never print. Ending the input loop is the honest exit.
+  void closed.then(() => lines.close());
   for await (const line of lines) {
     const request = requestForLine(line);
     if (request !== null) engine.send(request);
@@ -88,18 +120,41 @@ export async function runPlainClient(
   engine.send({ t: "shutdown" });
   engine.finish();
   await closed;
-  return 0;
+  if (outcome.error !== null) {
+    process.stderr.write(`kraken-tui: cannot start engine: ${outcome.error.message}\n`);
+    return 127;
+  }
+  // A signal death has no code and is not a success.
+  return outcome.code ?? 1;
 }
 
 async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number> {
   const raw = openRawTerminal();
   if (raw === null) return runPlainClient(engineArgv, process.stdin, process.stdout);
   const engine = spawnEngine(engineArgv);
-  const closed = new Promise<void>((resolve) => engine.onClose(resolve));
+  const outcome: { code: number | null; error: Error | null; closed: boolean } = {
+    code: null,
+    error: null,
+    closed: false,
+  };
+  const engineGone = new Promise<void>((resolve) => {
+    const done = (code: number | null, error: Error | null) => {
+      if (outcome.closed) return;
+      outcome.closed = true;
+      outcome.code = code;
+      outcome.error = error;
+      resolve();
+    };
+    engine.onClose((code) => done(code, null));
+    engine.onError((error) => done(null, error));
+  });
   let ui = createUiState();
   let prev: ScreenBuffer | null = null;
+  let stopped = false;
+  let exitRequested = false;
 
   const render = () => {
+    if (stopped) return;
     const frameInput = {
       lines: ui.transcript.lines,
       input: ui.editor.text,
@@ -113,64 +168,83 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     prev = frame;
   };
   const dispatch = (event: UiEvent | WireEvent) => {
-    const outcome = reduce(ui, event);
-    ui = outcome.state;
-    for (const request of outcome.send) engine.send(request);
+    const next = reduce(ui, event);
+    ui = next.state;
+    for (const request of next.send) engine.send(request);
     render();
   };
   engine.onEvent((event) => dispatch(event));
 
-  raw.setRaw(true);
-  process.stdout.write("\x1b[?25l"); // hide the cursor; frames place it explicitly
-  render();
-  await new Promise<void>((resolve) => {
-    raw.stream.on("data", (chunk: Buffer) => {
-      const action = routeKey(
-        { overlay: ui.overlay, dockOpen: ui.dock !== null },
-        parseKey(chunk.toString("utf8")),
-      );
-      switch (action.type) {
-        case "open-panel":
-          dispatch({ t: "ui.open-panel", panel: action.panel });
-          return;
-        case "close-panel":
-          dispatch({ t: "ui.close-panel" });
-          return;
-        case "cycle-picker":
-          dispatch({ t: "ui.cycle-picker" });
-          return;
-        case "dock-tab":
-          dispatch({ t: "ui.dock-tab" });
-          return;
-        case "dock-decide":
-          dispatch({ t: "ui.dock-decide", approved: action.approved });
-          return;
-        case "none":
-          return;
-        case "editor": {
-          const outcome = applyKey(ui.editor, action.raw);
-          ui = withEditor(ui, outcome.state);
-          if (outcome.submitted !== null) {
-            const request = requestForLine(outcome.submitted);
-            if (request !== null) engine.send(request);
+  try {
+    raw.setRaw(true);
+    process.stdout.write("\x1b[?25l"); // hide the cursor; frames place it explicitly
+    render();
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        raw.stream.on("data", (chunk: Buffer) => {
+          const action = routeKey(
+            { overlay: ui.overlay, dockOpen: ui.dock !== null },
+            parseKey(chunk.toString("utf8")),
+          );
+          switch (action.type) {
+            case "open-panel":
+              dispatch({ t: "ui.open-panel", panel: action.panel });
+              return;
+            case "close-panel":
+              dispatch({ t: "ui.close-panel" });
+              return;
+            case "cycle-picker":
+              dispatch({ t: "ui.cycle-picker" });
+              return;
+            case "dock-tab":
+              dispatch({ t: "ui.dock-tab" });
+              return;
+            case "dock-decide":
+              dispatch({ t: "ui.dock-decide", approved: action.approved });
+              return;
+            case "none":
+              return;
+            case "editor": {
+              const edited = applyKey(ui.editor, action.raw);
+              ui = withEditor(ui, edited.state);
+              if (edited.submitted !== null) {
+                const request = requestForLine(edited.submitted);
+                if (request !== null) engine.send(request);
+              }
+              if (edited.exitRequested) {
+                exitRequested = true;
+                resolve();
+                return;
+              }
+              render();
+              return;
+            }
           }
-          if (outcome.exitRequested) {
-            resolve();
-            return;
-          }
-          render();
-          return;
-        }
-      }
-    });
-  });
+        });
+      }),
+      // An engine that dies must not leave the terminal hidden and the client
+      // waiting for a key that will never arrive.
+      engineGone,
+    ]);
+  } finally {
+    stopped = true;
+    raw.setRaw(false);
+    process.stdout.write("\x1b[?25h\n");
+    raw.close();
+  }
   engine.send({ t: "shutdown" });
   engine.finish();
-  raw.setRaw(false);
-  process.stdout.write("\x1b[?25h\n");
-  raw.close();
-  await closed;
-  return 0;
+  await engineGone;
+  if (outcome.error !== null) {
+    process.stderr.write(`kraken-tui: cannot start engine: ${outcome.error.message}\n`);
+    return 127;
+  }
+  if (!exitRequested) {
+    process.stderr.write(
+      `kraken-tui: engine exited (${outcome.code === null ? "signal" : `code ${outcome.code}`})\n`,
+    );
+  }
+  return outcome.code ?? 1;
 }
 
 async function main(): Promise<number> {

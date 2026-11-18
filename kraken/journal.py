@@ -32,7 +32,16 @@ _counter_value = 0
 
 
 class JournalError(RuntimeError):
-    """The chain cannot be read or continued without losing history."""
+    """The chain cannot be read or continued without losing history.
+
+    `line` is the 1-based line the reader stopped at, when the failure came
+    from reading one. Callers that report a broken record need the index, and
+    parsing the number back out of a message is how the two drift apart.
+    """
+
+    def __init__(self, message: str, line: int | None = None) -> None:
+        super().__init__(message)
+        self.line = line
 
 
 def new_id(millis: int | None = None) -> str:
@@ -121,7 +130,9 @@ class Journal:
         except json.JSONDecodeError as error:
             # A truncated line means a crash mid-write. Skipping it would turn a
             # corrupt record into a shorter history that still passes verify.
-            raise JournalError(f"journal {self.path}: line {number} truncated ({READ_ERROR})") from error
+            raise JournalError(
+                f"journal {self.path}: line {number} truncated ({READ_ERROR})", line=number
+            ) from error
         try:
             return Record(
                 id=raw["id"],
@@ -134,7 +145,9 @@ class Journal:
                 hash=raw["hash"],
             )
         except (KeyError, TypeError) as error:
-            raise JournalError(f"journal {self.path}: line {number} missing fields ({error})") from error
+            raise JournalError(
+                f"journal {self.path}: line {number} missing fields ({error})", line=number
+            ) from error
 
     @property
     def head(self) -> str:
@@ -199,7 +212,16 @@ class Journal:
             raise JournalError(f"journal {self.path}: wrote {written} of {len(data)} bytes")
 
     def verify(self) -> tuple[bool, int]:
-        records = self.read_all()
+        """Check the chain and return the index of the first bad record.
+
+        A line the reader cannot parse is a broken record, not a crash: the
+        doctor and `verify` exist to report a corrupt journal, and a traceback
+        reports nothing an operator can act on.
+        """
+        try:
+            records = self.read_all()
+        except JournalError as error:
+            return (False, max(0, (error.line or 1) - 1))
         previous = GENESIS
         for index, record in enumerate(records):
             expected = hashlib.sha256(self.canonical(record.body()).encode("utf-8")).hexdigest()

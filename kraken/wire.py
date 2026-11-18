@@ -67,12 +67,14 @@ def error(where: str, message: str, detail: str = "", fatal: bool = False) -> Ev
 
 
 def budget(level: str, used: int, limit: int) -> Event:
-    """`level` is `warn` or `exhausted`; the wire field is `kind`.
+    """`level` names the ceiling (`tokens`, `tool_calls`, `wall_s`).
 
-    The parameter cannot be called `kind` here: it would collide with the
-    keyword `event()` itself takes, and the caller's value would silently win.
+    Built directly rather than through `event()`: that helper's first parameter
+    is named `kind`, so passing a field called `kind` through `**fields` is a
+    duplicate-keyword error at call time -- which is how this event managed to
+    be wrong without a test noticing.
     """
-    return event("budget", kind=level, count=used, limit=limit)
+    return Event(t="budget", fields={"kind": level, "count": used, "limit": limit})
 
 
 def approval_request(call_id: str, summary: str, reason: str) -> Event:

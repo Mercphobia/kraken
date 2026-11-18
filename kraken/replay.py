@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from kraken.clock import SystemClock
-from kraken.journal import Journal, Record
+from kraken.journal import Journal, JournalError, Record
 from kraken.session import SESSION_ID
 
 
@@ -78,8 +78,18 @@ def run_replay(args: ReplayArgs) -> int:
         return 1
 
     journal = Journal(path, SystemClock(), session=args.session)
+    try:
+        records = journal.read_all()
+    except JournalError as error:
+        # The records cannot be printed, and printing a shorter history as if
+        # it were the whole one would make replay the place tampering hides.
+        print(str(error), file=sys.stderr)
+        return 1
     intact, broken = journal.verify()
-    records = journal.read_all()
+    if not intact:
+        # Every output mode warns. A JSON consumer reads stderr too; staying
+        # quiet there made a tampered chain look like a clean one.
+        print(f"WARNING chain broken at record {broken}", file=sys.stderr)
 
     if args.json:
         # `--json` on replay means the raw NDJSON stream, per docs/04-wire.md.
@@ -99,6 +109,4 @@ def run_replay(args: ReplayArgs) -> int:
     for record in records:
         payload = json.dumps(record.payload, ensure_ascii=False, sort_keys=True)
         print(f"{record.kind} {payload}")
-    if not intact:
-        print(f"WARNING chain broken at record {broken}", file=sys.stderr)
     return 0

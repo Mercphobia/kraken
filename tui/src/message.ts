@@ -32,7 +32,14 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
         lines: pushLines(transcript, `${event.version} | ${event.model} | ${event.session}`, "dim"),
       };
     case "turn.start":
-      return { ...transcript, lines: pushLines(transcript, `> ${event.prompt}`, "accent") };
+      // A new turn starts with an empty stream. Without this, a turn that died
+      // halfway leaves its fragment in `streaming`, and the next turn's answer
+      // is replaced by it.
+      return {
+        ...transcript,
+        streaming: "",
+        lines: pushLines(transcript, `> ${event.prompt}`, "accent"),
+      };
     case "delta":
       return { ...transcript, streaming: transcript.streaming + event.text };
     case "turn.end": {
@@ -56,11 +63,15 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
         ...transcript,
         lines: pushLines(transcript, `approval needed: ${event.summary} (${event.reason})`, "accent"),
       };
-    case "error":
+    case "error": {
+      // `detail` is where the provider puts the fix (which variable is missing,
+      // which URL refused). Dropping it left a fatal error as one vague line.
+      const detail = event.detail ? ` [${event.detail}]` : "";
       return {
         ...transcript,
-        lines: pushLines(transcript, `error (${event.where}): ${event.message}`, "error"),
+        lines: pushLines(transcript, `error (${event.where}): ${event.message}${detail}`, "error"),
       };
+    }
     case "budget":
       return {
         ...transcript,

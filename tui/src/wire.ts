@@ -23,7 +23,7 @@ export type WireEvent =
 export type WireRequest =
   | { t: "prompt"; text: string }
   | { t: "slash"; command: string; args: string }
-  | { t: "approval"; intent: "allow" | "deny"; call_id: string }
+  | { t: "approval"; intent: "approve" | "deny"; call_id: string }
   | { t: "cancel" }
   | { t: "shutdown" };
 

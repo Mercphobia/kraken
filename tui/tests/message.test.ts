@@ -59,3 +59,26 @@ test("approval, error, budget, and slash results render as lines", () => {
   );
   assert.equal(t.lines[1].role, "error");
 });
+
+test("a dead stream's fragment does not leak into the next turn", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q1" });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "half an ans" });
+  t = applyEvent(t, { t: "error", where: "provider", message: "stream died", detail: "", fatal: false });
+  t = applyEvent(t, { t: "turn.start", turn: "t2", prompt: "q2" });
+  assert.equal(t.streaming, "");
+  t = applyEvent(t, { t: "turn.end", turn: "t2", answer: "clean answer", ms: 1 });
+  assert.deepEqual(t.lines.at(-1), { text: "clean answer", role: "text" });
+});
+
+test("a fatal error keeps the detail that says how to fix it", () => {
+  let t = createTranscript();
+  t = applyEvent(t, {
+    t: "error",
+    where: "provider",
+    message: "not configured",
+    detail: "set KRAKEN_TEST_KEY",
+    fatal: true,
+  });
+  assert.equal(t.lines[0].text, "error (provider): not configured [set KRAKEN_TEST_KEY]");
+});

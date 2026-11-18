@@ -72,6 +72,10 @@ class TurnResult:
     reason: str = "stop"
     tool_calls: int = 0
     tokens: int = 0
+    # Which ceiling ended the turn when `reason == "budget"`: tokens,
+    # tool_calls, or wall_s. The wire says which limit was hit so a client
+    # does not report a token overrun for a tool-call stop.
+    budget_kind: str = ""
 
 
 @dataclass
@@ -92,16 +96,18 @@ class Loop:
         prompt: str,
         messages: list[dict[str, object]] | None = None,
         parent_turn: str | None = None,
+        turn: str | None = None,
     ) -> TurnResult:
         """Run one turn to completion and close it with exactly one turn.end.
 
         `parent_turn` is the assigner's turn id for a delegated turn, or None
         for a turn the user started. It is recorded on turn.start, which is what
-        the lineage walk reads.
+        the lineage walk reads. `turn` lets a caller that already announced the
+        turn id use the same one in the journal; it defaults to a fresh id.
         """
         started_ms = self.clock.now_ms()
         self.budget.start(started_ms)
-        turn = new_id(started_ms)
+        turn = turn or new_id(started_ms)
         history: list[dict[str, object]] = [dict(message) for message in (messages or [])]
         history.append({"role": "user", "content": prompt})
 
@@ -116,12 +122,14 @@ class Loop:
         seen_calls: dict[str, int] = {}
         answer = ""
         reason = "stop"
+        budget_kind = ""
 
         try:
             while True:
                 spent = self.budget.exceeded(self.clock.now_ms())
                 if spent is not None:
                     reason = "budget"
+                    budget_kind = spent
                     self.journal.append("budget.exhausted", {"kind": spent, "turn": turn})
                     break
 
@@ -207,6 +215,7 @@ class Loop:
             reason=reason,
             tool_calls=self.budget.tool_calls,
             tokens=self.budget.tokens,
+            budget_kind=budget_kind,
         )
 
 

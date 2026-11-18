@@ -34,6 +34,7 @@ def run_tool(
     *,
     home: Path | None = None,
     delegate_fn=None,  # Callable[[str], str] | None: the loop's delegator, when wired
+    env: dict[str, str] | None = None,
 ) -> toolproc.ToolResult:
     """Run one declared call down the path its declaration names.
 
@@ -61,12 +62,28 @@ def run_tool(
         raise ToolNotRun(
             f"{spec.name}: declared impl {spec.impl!r} has no runner in the engine"
         )
-    if binary is not None and not Path(binary).is_file():
-        # A spawn of a missing path raises OSError, which would escape as a crash
-        # in the middle of a turn. The harness wants a reason it can record.
-        raise ToolNotRun(f"{spec.name}: binary missing at {binary}")
+    resolved: Path | None = None
+    if binary is not None:
+        # An explicitly supplied path is the caller's decision. Falling back
+        # here would make "the binary I named is missing" untestable, and the
+        # harness needs that failure to stay reachable.
+        if not Path(binary).is_file():
+            raise ToolNotRun(f"{spec.name}: binary missing at {binary}")
+        resolved = Path(binary)
+    else:
+        try:
+            resolved = toolproc.find_binary()
+        except toolproc.ToolProcessError as error:
+            # Tier 1: read/write/list have a Python implementation for a
+            # machine where the binary was never built. Anything else stays a
+            # skip, because an absent shell must not look like a success.
+            if spec.name in pytools.PYTHON_FALLBACK:
+                return pytools.run_fallback(spec.name, arguments)
+            raise ToolNotRun(f"{spec.name}: {error}") from error
     try:
-        return toolproc.call(spec.name, arguments, binary=binary, timeout_s=timeout_s)
+        return toolproc.call(
+            spec.name, arguments, binary=resolved, timeout_s=timeout_s, env=env
+        )
     except (toolproc.ToolProcessError, OSError) as error:
         raise ToolNotRun(f"{spec.name}: {error}") from error
 

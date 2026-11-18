@@ -45,9 +45,9 @@ test("serializeRequest emits one NDJSON object per request kind", () => {
     command: "model",
     args: "",
   });
-  assert.deepEqual(JSON.parse(serializeRequest({ t: "approval", intent: "allow", call_id: "c1" })), {
+  assert.deepEqual(JSON.parse(serializeRequest({ t: "approval", intent: "approve", call_id: "c1" })), {
     t: "approval",
-    intent: "allow",
+    intent: "approve",
     call_id: "c1",
   });
   assert.deepEqual(JSON.parse(serializeRequest({ t: "cancel" })), { t: "cancel" });

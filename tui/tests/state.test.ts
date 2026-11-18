@@ -94,7 +94,7 @@ test("approval opens the dock; deciding sends the verdict and closes it", () => 
   state = reduce(state, { t: "ui.dock-tab" }).state;
   assert.equal(state.dock?.expanded, true);
   const outcome = reduce(state, { t: "ui.dock-decide", approved: true });
-  assert.deepEqual(outcome.send, [{ t: "approval", intent: "allow", call_id: "c9" }]);
+  assert.deepEqual(outcome.send, [{ t: "approval", intent: "approve", call_id: "c9" }]);
   assert.equal(outcome.state.dock, null);
 });
 
@@ -103,4 +103,29 @@ test("closing a panel keeps its data for the next open", () => {
   state = reduce(state, { t: "ui.close-panel" }).state;
   assert.equal(state.overlay, null);
   assert.ok(state.panels.keys.rows !== null);
+});
+
+test("replies fill the panels in the order they were asked", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "sessions" }).state;
+  state = reduce(state, { t: "ui.open-panel", panel: "memory" }).state;
+  // The second open must not abandon the first question.
+  state = reduce(state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: '["session-A"]',
+    stderr: "",
+  }).state;
+  assert.deepEqual(state.panels.sessions.rows, ["session-A"]);
+  assert.equal(state.panels.memory.pending, true);
+  assert.equal(state.panels.memory.rows, null);
+
+  state = reduce(state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: '["claim-1"]',
+    stderr: "",
+  }).state;
+  assert.deepEqual(state.panels.memory.rows, ["claim-1"]);
 });

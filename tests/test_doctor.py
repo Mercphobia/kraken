@@ -20,6 +20,7 @@ from kraken import __version__
 from kraken.clock import FixedClock
 from kraken.doctor import TerminalInfo, classify_terminal
 from kraken.doctor import run as doctor_run
+from kraken.journal import Journal
 from kraken.session import SessionStore
 from tests._helpers import config_home
 
@@ -172,3 +173,37 @@ def test_doctor_reports_the_configured_model_when_the_key_is_present(
     assert check is not None
     assert check.status == "ok"
     assert "test-model" in check.detail
+
+
+def test_identity_is_resolved_from_the_config_home_not_the_working_directory(
+    tmp_path: Path,
+) -> None:
+    home = config_home(tmp_path / "kh")
+    (home / "IDENTITY.md").write_text("act directly\n", encoding="utf-8")
+    text = (home / "config.yaml").read_text(encoding="utf-8")
+    (home / "config.yaml").write_text(
+        text.replace("identity_file: absent-IDENTITY.md", "identity_file: IDENTITY.md"),
+        encoding="utf-8",
+    )
+
+    report = run_doctor(tmp_path, home=home, env={"KRAKEN_PROVIDER": "echo"})
+    check = report.get("identity")
+    assert check is not None
+    assert check.status == "ok"
+    assert str(home / "IDENTITY.md") in check.detail
+
+
+def test_a_truncated_journal_is_reported_not_raised(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    sessions = home / "sessions"
+    sessions.mkdir(parents=True, exist_ok=True)
+    journal = Journal(sessions / "s1.ndjson", FixedClock(1_700_000_000_000), session="s1")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    text = journal.path.read_text(encoding="utf-8")
+    journal.path.write_text(text[:-30], encoding="utf-8")
+
+    report = run_doctor(tmp_path, home=home, env={"KRAKEN_PROVIDER": "echo"})
+    check = report.get("journal")
+    assert check is not None
+    assert check.status == "missing"
+    assert "broken at record" in check.detail

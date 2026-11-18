@@ -25,8 +25,9 @@ from typing import Mapping
 from kraken import __version__, toolproc
 from kraken.clock import SystemClock
 from kraken.config import Config, ConfigError, config_home, load_config
-from kraken.identity import load_identity, numbered_pin
-from kraken.journal import Journal
+from kraken.identity import IdentityError, load_identity, numbered_pin
+from kraken.journal import Journal, JournalError
+from kraken.prompt import identity_for
 from kraken.provider import EchoProvider, ProviderError, build_provider
 
 
@@ -178,26 +179,52 @@ def run(
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo" / "bin" / "cargo")
     report.add("cargo", "ok" if Path(cargo).exists() else "none", str(cargo))
 
-    identity = identity_path or (root / "IDENTITY.md")
-    if identity.exists():
-        loaded = load_identity(identity)
-        report.add("identity", "ok", f"{identity} pin={numbered_pin(loaded.pin)}")
-    else:
-        # Absence is not an error. Without an identity file the model falls back
-        # to default behaviour, and the doctor's job is to make that visible.
-        report.add("identity", "none", f"{identity} not found")
+    home_path = Path(home) if home is not None else config_home()
+    config = _config_check(report, home_path)
+    _identity_check(report, root, identity_path, config)
 
     report.add("version", "ok", __version__)
 
     info = terminal if terminal is not None else probe_terminal(env)
     report.add("terminal", info.tier, f"{info.width}x{info.height}")
 
-    home_path = Path(home) if home is not None else config_home()
-    config = _config_check(report, home_path)
     _journal_check(report, home_path)
     _provider_check(report, config, env)
 
     return report
+
+
+def _identity_check(
+    report: Report, root: Path, identity_path: Path | None, config: Config | None
+) -> None:
+    """Report the identity the engine would actually read.
+
+    With a config, that is `agent.identity_file` resolved against the config's
+    directory -- the same resolution `identity_for` performs for a turn. A
+    doctor that looked at `cwd/IDENTITY.md` instead would report `ok` for a
+    file the model never sees, and `none` while a configured identity sits in
+    the Kraken home.
+    """
+    path = identity_path
+    loaded = None
+    try:
+        if path is not None:
+            loaded = load_identity(path)
+        elif config is not None:
+            loaded = identity_for(config)
+        else:
+            path = root / "IDENTITY.md"
+            loaded = load_identity(path)
+    except IdentityError as error:
+        report.add("identity", "missing", str(error))
+        return
+
+    if loaded.present:
+        report.add("identity", "ok", f"{loaded.path} pin={numbered_pin(loaded.pin)}")
+    else:
+        # Absence is not an error. Without an identity file the model falls back
+        # to default behaviour, and the doctor's job is to make that visible.
+        report.add("identity", "none", f"{loaded.path} not found")
 
 
 def _config_check(report: Report, home: Path) -> Config | None:
@@ -235,7 +262,11 @@ def _journal_check(report: Report, home: Path) -> None:
         report.add("journal", "none", f"no sessions in {sessions}")
         return
     for path in journals:
-        intact, broken = Journal(path, SystemClock(), session=path.stem).verify()
+        try:
+            intact, broken = Journal(path, SystemClock(), session=path.stem).verify()
+        except OSError as error:
+            report.add("journal", "missing", f"{path.stem} unreadable: {error}")
+            return
         if not intact:
             report.add("journal", "missing", f"{path.stem} broken at record {broken}")
             return

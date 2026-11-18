@@ -17,6 +17,7 @@ import pytest
 from kraken import cli
 from kraken.clock import FixedClock
 from kraken.journal import Journal
+from tests._helpers import config_home
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -223,3 +224,72 @@ def test_every_subcommand_in_the_plan_exists() -> None:
         "replay",
         "run",
     }
+
+
+def truncate_last_line(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text[:-40], encoding="utf-8")
+
+
+def test_verify_reports_a_truncated_line_instead_of_crashing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    journal.append("turn.end", {"turn": "t1", "answer": "hi"})
+    truncate_last_line(journal.path)
+
+    code = cli.main(["--home", str(tmp_path), "verify"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "BROKEN" in out
+    # The second line is the one that was cut: index 1, not a traceback.
+    assert "record 1" in out
+
+
+def test_sessions_lists_a_broken_journal_instead_of_taking_the_list_down(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = make_journal(tmp_path, session="good")
+    good.append("turn.start", {"turn": "t1", "parent_turn": None})
+    broken = make_journal(tmp_path, session="broken")
+    broken.append("turn.start", {"turn": "t2", "parent_turn": None})
+    truncate_last_line(broken.path)
+
+    code = cli.main(["--home", str(tmp_path), "sessions", "--json"])
+    rows = json.loads(capsys.readouterr().out)
+    assert code == 1
+    by_id = {row["id"]: row for row in rows}
+    assert by_id["good"]["broken"] == -1
+    assert by_id["broken"]["broken"] == 0
+
+
+def test_config_reads_the_home_flag_when_the_environment_names_no_home(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = config_home(tmp_path)
+    monkeypatch.delenv("KRAKEN_HOME", raising=False)
+    code = cli.main(["--home", str(home), "config", "--json"])
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["provider.model"] == "test-model"
+
+
+def test_identity_reads_the_home_flag_not_the_environment(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = config_home(tmp_path)
+    (home / "IDENTITY.md").write_text("act directly\n", encoding="utf-8")
+    text = (home / "config.yaml").read_text(encoding="utf-8")
+    (home / "config.yaml").write_text(
+        text.replace("identity_file: absent-IDENTITY.md", "identity_file: IDENTITY.md"),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("KRAKEN_HOME", raising=False)
+
+    code = cli.main(["--home", str(home), "identity", "--json"])
+    parsed = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert parsed["ok"] is True
+    assert parsed["path"] == str(home / "IDENTITY.md")
+

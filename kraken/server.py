@@ -8,24 +8,34 @@ Design notes that are decisions, not preferences:
 - A fatal error stops the loop and the reason is written whole. A truncated
   fatal message is how an operator learns nothing at the moment they need it.
 - EOF on stdin stops the loop. The client dying must not leave an orphan.
+- Approval is asked over the wire and answered over the wire. The reader that
+  waits for the answer is the same iterator that feeds the request loop, so an
+  approval cannot be overtaken by a later prompt.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
-from typing import IO, Iterable
 from pathlib import Path
+from typing import IO, Iterable
 
 from kraken import wire
 from kraken.clock import SystemClock
-from kraken.config import ConfigError, load_config
+from kraken.config import Config, ConfigError, config_home, load_config
+from kraken.harness import approval
 from kraken.identity import load_identity
-from kraken.journal import new_id
+from kraken.journal import JournalError, new_id
 from kraken.knowledge import KnowledgeStore
+from kraken.loop import Loop
 from kraken.prompt import identity_for
+from kraken.provider import Provider, ProviderError, build_provider
 from kraken.replay import summarize
-from kraken.session import SESSION_ID, SessionStore
+from kraken.session import Session, SessionStore
+from kraken.tools import CATALOG, ToolSpec
+
+CATALOG_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in CATALOG}
 
 
 class StdioServer:
@@ -37,18 +47,139 @@ class StdioServer:
         model: str = "",
         version: str = "0.0.0",
         home: Path | None = None,
+        provider: Provider | None = None,
+        config: Config | None = None,
     ) -> None:
         self.session = session
         self.store = store
         self.out = out
         self.model = model
         self.version = version
-        self.home = home
+        self.home = Path(home) if home is not None else None
+        self.provider = provider
+        self.config = config
         self.stopped = False
+        self._loop: Loop | None = None
+        self._journal = None
+        self._session: Session | None = None
+        self._reader: Iterable[str] | None = None
+        self._turn = ""
+        self._config_error = ""
+        self._provider_error = ""
 
     def emit(self, evt: wire.Event) -> None:
         self.out.write(evt.to_json() + "\n")
         self.out.flush()
+
+    def _prepare(self) -> None:
+        """Load the config and provider once, before `ready` names the model.
+
+        A config or provider failure is announced, not raised: the session can
+        still be inspected through slash commands, and the doctor's advice is
+        more useful than a traceback on a pipe.
+        """
+        try:
+            self.config = self.config or load_config(
+                (self.home / "config.yaml") if self.home is not None else None
+            )
+        except ConfigError as error:
+            self._config_error = str(error)
+            return
+        self.model = str(self.config.get("provider.model") or "")
+        if self.provider is None:
+            try:
+                self.provider = build_provider(self.config, dict(os.environ))
+            except ProviderError as error:
+                self._provider_error = str(error)
+                return
+        home = self.home if self.home is not None else config_home()
+        from kraken.runner import build_loop
+
+        try:
+            self._session = self.store.ensure(self.session, cwd=os.getcwd())
+            self._loop, self._journal = build_loop(
+                self.config,
+                home,
+                self.provider,
+                approver=self._ask,
+                env=dict(os.environ),
+                session=self._session,
+            )
+        except Exception as error:  # noqa: BLE001 - reported, never swallowed
+            # A broken identity, config or session journal blocks the turn; it
+            # must not take the whole wire session down before `ready` is even
+            # written.
+            self._config_error = str(error)
+            return
+        base = self._loop.execute
+
+        def execute(call):
+            spec = CATALOG_BY_NAME.get(call.name)
+            risk = spec.risk if spec is not None else "unknown"
+            summary = (
+                approval.Request(call.id, spec, call.arguments).summary()
+                if spec is not None
+                else f"{call.name}: {json.dumps(call.arguments, sort_keys=True)}"
+            )
+            self.emit(wire.tool_call(self._turn, call.id, call.name, summary, risk))
+            outcome = base(call)
+            self.emit(wire.tool_result(call.id, outcome.ok, outcome.text, outcome.ms))
+            return outcome
+
+        self._loop.execute = execute
+
+    def _ask(self, request: approval.Request, summary: str) -> str | None:
+        """Ask the client and wait for the answer for this call only.
+
+        EOF while waiting is silence, and silence is not consent: the same rule
+        the harness applies in-process. Requests that are not the answer are
+        refused with a reason instead of being silently queued.
+        """
+        if self._reader is None:
+            return None
+        self.emit(
+            wire.approval_request(
+                request.call_id, summary, f"{request.tool.risk} needs a person"
+            )
+        )
+        for line in self._reader:
+            if self.stopped:
+                return None
+            try:
+                answer = wire.parse_request(line)
+            except wire.WireError as error:
+                self.emit(wire.error("wire", str(error), fatal=False))
+                continue
+            if answer.t == "shutdown":
+                self.stopped = True
+                return None
+            if answer.t == "cancel":
+                return "deny"
+            if answer.t == "approval":
+                if answer.fields.get("call_id") != request.call_id:
+                    self.emit(
+                        wire.error(
+                            "harness",
+                            "approval does not answer the pending call",
+                            f"pending call_id={request.call_id}",
+                        )
+                    )
+                    continue
+                intent = answer.fields.get("intent")
+                if intent == "approve":
+                    return "approve"
+                if intent == "deny":
+                    return "deny"
+                self.emit(wire.error("wire", f"unknown approval intent {intent!r}"))
+                return None
+            self.emit(
+                wire.error(
+                    "harness",
+                    "an approval is pending",
+                    f"answer call_id={request.call_id} before sending {answer.t}",
+                )
+            )
+        return None
 
     def handle(self, request: wire.Request) -> None:
         if request.t == "shutdown":
@@ -59,19 +190,7 @@ class StdioServer:
             if not isinstance(text, str):
                 self.emit(wire.error("wire", "prompt without text"))
                 return
-            turn = new_id(SystemClock().now_ms())
-            self.emit(wire.turn_start(turn, text))
-            # A turn needs a provider. Without one the honest answer is that the
-            # engine is not wired, not a fabricated reply.
-            self.emit(
-                wire.error(
-                    "engine",
-                    "no provider configured for the stdio server",
-                    "set provider.base_url and provider.api_key_env, or use the "
-                    "in-process runner",
-                )
-            )
-            self.emit(wire.turn_end(turn, "", 0))
+            self._prompt(text)
             return
         if request.t == "slash":
             command = request.fields.get("command")
@@ -79,7 +198,10 @@ class StdioServer:
                 self.emit(wire.error("wire", "slash without command"))
                 return
             args = request.fields.get("args")
-            self._slash(command, args if isinstance(args, str) else "")
+            try:
+                self._slash(command, args if isinstance(args, str) else "")
+            except Exception as error:  # noqa: BLE001 - one bad panel must not end the session
+                self.emit(wire.error("slash", str(error), fatal=False))
             return
         if request.t == "approval":
             self.emit(
@@ -94,6 +216,63 @@ class StdioServer:
             self.emit(wire.error("engine", "nothing to cancel"))
             return
 
+    def _prompt(self, text: str) -> None:
+        turn = new_id(SystemClock().now_ms())
+        self.emit(wire.turn_start(turn, text))
+        if self._loop is None or self.provider is None:
+            # A turn needs a provider. Without one the honest answer is that the
+            # engine is not wired, not a fabricated reply. The provider's own
+            # words are the detail: naming the variable to set is the fix.
+            self.emit(
+                wire.error(
+                    "engine",
+                    "no provider configured for the stdio server",
+                    self._provider_error
+                    or self._config_error
+                    or "set provider.base_url and provider.api_key_env, or use the "
+                    "in-process runner",
+                )
+            )
+            self.emit(wire.turn_end(turn, "", 0))
+            return
+        if self._session is not None and not self._session.title:
+            try:
+                self.store.set_title(self.session, text.strip().splitlines()[0][:80])
+                self._session = self.store.load(self.session)
+            except (KeyError, IndexError, OSError):
+                # A title is a convenience; an empty prompt is not a reason to
+                # lose the turn.
+                pass
+
+        self._turn = turn
+        started = SystemClock().now_ms()
+        try:
+            result = self._loop.run(text, turn=turn)
+        except Exception as error:
+            self.emit(wire.error("engine", str(error), fatal=True))
+            self.emit(wire.turn_end(turn, "", SystemClock().now_ms() - started))
+            self.stopped = True
+            return
+        elapsed = SystemClock().now_ms() - started
+        if result.reason == "provider_error":
+            self.emit(wire.error("provider", result.answer, fatal=False))
+            self.emit(wire.turn_end(turn, "", elapsed))
+            return
+        if result.reason == "budget":
+            kind = result.budget_kind or "tokens"
+            if kind == "tool_calls":
+                used = result.tool_calls
+                limit = self._loop.budget.max_tool_calls
+            elif kind == "wall_s":
+                used = elapsed // 1000
+                limit = self._loop.budget.max_wall_s
+            else:
+                kind = "tokens"
+                used = result.tokens
+                limit = self._loop.budget.max_tokens
+            self.emit(wire.budget(kind, used, limit))
+        self.emit(wire.turn_end(turn, result.answer, elapsed))
+
     def _slash(self, command: str, args: str) -> None:
         """The panel fetches (docs/08-tui.md): data on open, over the wire.
 
@@ -102,8 +281,11 @@ class StdioServer:
         command this server cannot answer keeps the honest error.
         """
         if command == "sessions":
-            ids = [session.id for session in self.store.all()]
-            self.emit(wire.slash_result(True, 0, stdout=json.dumps(ids)))
+            # Ids only, and no journal parsing: listing is the command a person
+            # runs when a session is corrupt, so one broken chain must not take
+            # the panel down. `sessions` in the CLI reports the record; the
+            # panel still has to open.
+            self.emit(wire.slash_result(True, 0, stdout=json.dumps(self.store.session_ids())))
             return
         if command == "knowledge":
             if self.home is None:
@@ -123,7 +305,11 @@ class StdioServer:
             self.emit(wire.slash_result(True, 0, stdout=json.dumps(lines)))
             return
         if command == "replay":
-            records = self.store.journal_for(self.session).read_all()
+            try:
+                records = self.store.journal_for(self.session).read_all()
+            except JournalError as error:
+                self.emit(wire.slash_result(False, 1, stdout="", stderr=str(error)))
+                return
             summary = summarize(records)
             text = "\n".join(
                 f"{key}: {summary[key]}" for key in ("records", "turns", "tool_calls", "failures")
@@ -136,25 +322,23 @@ class StdioServer:
 
     def _identity(self):
         try:
-            return identity_for(load_config())
+            config = self.config or load_config(
+                (self.home / "config.yaml") if self.home is not None else None
+            )
+            return identity_for(config)
         except ConfigError:
             home = self.home if self.home is not None else Path(".")
             return load_identity(home / "IDENTITY.md")
 
     def serve(self, lines: Iterable[str]) -> int:
-        config_error = None
-        try:
-            config = load_config()
-            self.model = str(config.get("provider.model") or "")
-        except ConfigError as exc:
-            config_error = str(exc)
-
+        self._reader = iter(lines)
+        self._prepare()
         self.emit(wire.ready(self.version, self.model, self.session))
-        if config_error is not None:
+        if self._config_error:
             # Announced once, non-fatally: the session can still be inspected.
-            self.emit(wire.error("config", config_error, fatal=False))
+            self.emit(wire.error("config", self._config_error, fatal=False))
 
-        for line in lines:
+        for line in self._reader:
             if self.stopped:
                 break
             try:
@@ -168,10 +352,14 @@ class StdioServer:
 
 
 def build_for_session(session: str, home: Path, out: IO[str], version: str) -> StdioServer:
+    from kraken.session import SESSION_ID
+
     if not SESSION_ID.match(session):
         raise ValueError(f"invalid session id {session!r}")
     store = SessionStore(home / "sessions", SystemClock())
-    return StdioServer(session=session, store=store, out=out, version=version, home=home)
+    return StdioServer(
+        session=session, store=store, out=out, version=version, home=home
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -179,11 +367,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args = list(sys.argv[1:] if argv is None else argv)
     session = "stdio"
+    home = config_home()
     for index, value in enumerate(args):
         if value == "--session" and index + 1 < len(args):
             session = args[index + 1]
+        if value == "--home" and index + 1 < len(args):
+            home = Path(args[index + 1])
 
     from kraken import __version__
 
-    server = build_for_session(session, config_home(), sys.stdout, __version__)
+    server = build_for_session(session, home, sys.stdout, __version__)
     return server.serve(sys.stdin)

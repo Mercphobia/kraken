@@ -111,3 +111,10 @@ def test_an_event_never_contains_a_newline_even_with_embedded_text() -> None:
     line = wire.tool_result("c1", True, "line one\nline two", 5).to_json()
     assert "\n" not in line
     assert json.loads(line)["text"] == "line one\nline two"
+
+
+def test_budget_event_names_the_ceiling_it_reached() -> None:
+    # `event()` takes `kind` as its own parameter, so building this event
+    # through it raised TypeError at the moment a turn went over budget.
+    parsed = roundtrip(wire.budget("tool_calls", 3, 3))
+    assert parsed == {"t": "budget", "kind": "tool_calls", "count": 3, "limit": 3}

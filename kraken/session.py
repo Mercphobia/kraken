@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kraken.clock import Clock
-from kraken.journal import Journal, Payload, new_id
+from kraken.journal import Journal, JournalError, Payload, new_id
 
 # Session ids become file names, so anything that could escape the directory is
 # refused at construction rather than sanitized into something else.
@@ -130,10 +130,68 @@ class SessionStore:
             raise KeyError(f"unknown session {session_id!r}")
         return self.load(session_id)
 
+    def ensure(self, session_id: str, cwd: str, name: str = "") -> Session:
+        """Load a fixed session id, creating its first record when absent.
+
+        The wire server is spawned with the session id already chosen, so it
+        cannot use `create()` (which generates one). The id is still checked
+        against the same pattern, because it becomes a file name.
+        """
+        if not SESSION_ID.match(session_id):
+            raise ValueError(f"invalid session id {session_id!r}")
+        path = self.root / f"{session_id}.ndjson"
+        if not path.exists():
+            self.journal_for(session_id).append(
+                "session.created", {"cwd": cwd, "name": name}
+            )
+        return self.load(session_id)
+
     def all(self) -> list[Session]:
         # Deleted sessions stay listed behind the flag; the caller decides
         # whether to render them. Filtering here would make `--all` a lie.
         return [self.load(session_id) for session_id in self.session_ids()]
+
+    def rows(self, include_deleted: bool = False) -> list[dict[str, object]]:
+        """One row per session, with a broken journal reported instead of raised.
+
+        Listing sessions is the command a person runs *because* something is
+        wrong. One unreadable journal must not take the other sessions down
+        with it, and it must not disappear from the list either: the row says
+        which record broke.
+        """
+        rows: list[dict[str, object]] = []
+        for session_id in self.session_ids():
+            try:
+                session = self.load(session_id)
+            except JournalError as error:
+                rows.append(
+                    {
+                        "id": session_id,
+                        "label": session_id,
+                        "cwd": "",
+                        "created": 0,
+                        "turns": 0,
+                        "deleted": False,
+                        "broken": max(0, (error.line or 1) - 1),
+                        "error": str(error),
+                    }
+                )
+                continue
+            if session.deleted and not include_deleted:
+                continue
+            rows.append(
+                {
+                    "id": session.id,
+                    "label": session.label,
+                    "cwd": session.cwd,
+                    "created": session.created,
+                    "turns": len(session.turns),
+                    "deleted": session.deleted,
+                    "broken": -1,
+                    "error": "",
+                }
+            )
+        return rows
 
     def rename(self, session_id: str, name: str) -> Session:
         # The record is the state: the returned session is replayed from the
