@@ -146,3 +146,103 @@ def test_every_line_the_server_writes_is_valid_json(tmp_path: Path, monkeypatch:
 def test_build_for_session_refuses_a_path_shaped_session_id(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         server.build_for_session("../../x", tmp_path, Sink(), "0.1.0")
+
+
+def test_a_slash_that_raises_still_releases_the_pending_panel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The TUI pops its pending-panel queue on `slash.result`; an `error` here
+    # left the panel pending and the next reply filled the wrong one.
+    monkeypatch.setenv("KRAKEN_HOME", str(tmp_path / "empty"))
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=server.SessionStore(tmp_path / "sessions", server.SystemClock()),
+        out=sink,
+        version="0.1.0",
+    )
+
+    def broken(*_args: object) -> None:
+        raise ValueError("knowledge store is unreadable")
+
+    monkeypatch.setattr(srv, "_slash", broken)
+    assert srv.serve(iter([json.dumps({"t": "slash", "command": "knowledge"})])) == 0
+
+    results = [event for event in sink.events() if event["t"] == "slash.result"]
+    assert len(results) == 1
+    assert results[0]["ok"] is False
+    assert results[0]["code"] == 1
+    assert "unreadable" in str(results[0]["stderr"])
+
+
+def test_a_handler_crash_is_a_fatal_event_not_a_bare_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KRAKEN_HOME", str(tmp_path / "empty"))
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=server.SessionStore(tmp_path / "sessions", server.SystemClock()),
+        out=sink,
+        version="0.1.0",
+    )
+
+    def broken(_request: object) -> None:
+        raise RuntimeError("handler exploded")
+
+    monkeypatch.setattr(srv, "handle", broken)
+    assert srv.serve(iter([json.dumps({"t": "slash", "command": "sessions"})])) == 0
+
+    fatal = [event for event in sink.events() if event["t"] == "error" and event["fatal"]]
+    assert fatal, "a crashing handler must still produce one wire event"
+    assert "handler exploded" in str(fatal[0]["message"])
+    assert srv.stopped is True
+
+
+def test_a_broken_engine_names_the_engine_not_the_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kraken.provider import EchoProvider
+
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        "provider:\n"
+        "  base_url: https://example.test/v1\n"
+        "  model: test-model\n"
+        "  api_key_env: KRAKEN_API_KEY\n"
+        "  timeout_s: 300\n"
+        "  stream: false\n"
+        "budget:\n"
+        "  max_tokens_per_turn: 1000\n"
+        "  max_tool_calls_per_turn: 10\n"
+        "  max_wall_s_per_turn: 60\n"
+        "harness:\n"
+        "  approval: ask\n"
+        "  sandbox: false\n"
+        "  journal_fsync: true\n"
+        "tui:\n"
+        "  theme: dark\n",
+        encoding="utf-8",
+    )
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("context store is unreadable")
+
+    monkeypatch.setattr("kraken.runner.build_loop", broken)
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=server.SessionStore(home / "sessions", server.SystemClock()),
+        out=sink,
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(),
+    )
+    assert srv.serve(iter([json.dumps({"t": "prompt", "text": "hi"})])) == 0
+
+    errors = [event for event in sink.events() if event["t"] == "error"]
+    engine = [event for event in errors if event["where"] == "engine"]
+    assert engine, errors
+    assert engine[0]["message"] == "engine not wired"
+    assert "unreadable" in str(engine[0]["detail"])

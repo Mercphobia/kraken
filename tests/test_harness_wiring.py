@@ -146,6 +146,28 @@ def test_a_symlink_that_lands_outside_is_outside(tmp_path: Path) -> None:
     assert outside_workspace(workspace, "write", {"path": str(workspace / "ok.txt")}) is None
 
 
+def test_a_path_that_cannot_be_resolved_is_outside(tmp_path: Path) -> None:
+    # `expanduser()` raises RuntimeError for a user that does not exist, and
+    # that escaped the guard: one model-supplied path ended the session.
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    assert outside_workspace(
+        workspace, "write", {"path": "~kraken-no-such-user/file.txt"}
+    )
+
+    tools, journal = make_tools(tmp_path, workspace=workspace, confine=True)
+    outcome = tools(
+        ToolCall(
+            id="c-unknown-user",
+            name="write",
+            arguments={"path": "~kraken-no-such-user/file.txt", "content": "x"},
+        )
+    )
+    assert outcome.ok is False
+    assert "sandbox:" in str(journal.read_all()[0].payload["reason"])
+
+
 def test_no_workspace_keeps_the_callers_own_notion(tmp_path: Path) -> None:
     # A harness handed no project root must not invent one: tests inject their
     # own `inside_workspace`, and a fake root here would override that.

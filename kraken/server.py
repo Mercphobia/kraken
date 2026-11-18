@@ -201,7 +201,10 @@ class StdioServer:
             try:
                 self._slash(command, args if isinstance(args, str) else "")
             except Exception as error:  # noqa: BLE001 - one bad panel must not end the session
-                self.emit(wire.error("slash", str(error), fatal=False))
+                # A `slash.result` is also how the client's pending-panel queue
+                # advances. An `error` here left the panel pending forever and
+                # the next reply filled the wrong panel.
+                self.emit(wire.slash_result(False, 1, stdout="", stderr=str(error)))
             return
         if request.t == "approval":
             self.emit(
@@ -222,26 +225,30 @@ class StdioServer:
         if self._loop is None or self.provider is None:
             # A turn needs a provider. Without one the honest answer is that the
             # engine is not wired, not a fabricated reply. The provider's own
-            # words are the detail: naming the variable to set is the fix.
-            self.emit(
-                wire.error(
-                    "engine",
-                    "no provider configured for the stdio server",
+            # words are the detail: naming the variable to set is the fix. A
+            # provider that exists but whose loop failed names that cause
+            # instead of blaming a provider that is already configured.
+            if self.provider is None:
+                message = "no provider configured for the stdio server"
+                detail = (
                     self._provider_error
                     or self._config_error
                     or "set provider.base_url and provider.api_key_env, or use the "
-                    "in-process runner",
+                    "in-process runner"
                 )
-            )
+            else:
+                message = "engine not wired"
+                detail = self._config_error or "the loop could not be built"
+            self.emit(wire.error("engine", message, detail))
             self.emit(wire.turn_end(turn, "", 0))
             return
         if self._session is not None and not self._session.title:
             try:
                 self.store.set_title(self.session, text.strip().splitlines()[0][:80])
                 self._session = self.store.load(self.session)
-            except (KeyError, IndexError, OSError):
-                # A title is a convenience; an empty prompt is not a reason to
-                # lose the turn.
+            except (KeyError, IndexError, OSError, JournalError):
+                # A title is a convenience; an empty prompt or a journal that
+                # went bad between turns is not a reason to lose the turn.
                 pass
 
         self._turn = turn
@@ -346,7 +353,21 @@ class StdioServer:
             except wire.WireError as exc:
                 self.emit(wire.error("wire", str(exc), fatal=False))
                 continue
-            self.handle(request)
+            try:
+                self.handle(request)
+            except Exception as error:  # noqa: BLE001 - a bare traceback over the pipe is no event
+                # One bad request must still produce a wire event: a traceback
+                # on stderr is invisible to a client reading stdout, and it
+                # leaves the turn looking alive after the engine is gone.
+                self.emit(
+                    wire.error(
+                        "engine",
+                        str(error),
+                        type(error).__name__,
+                        fatal=True,
+                    )
+                )
+                self.stopped = True
 
         return 0
 

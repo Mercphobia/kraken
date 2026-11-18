@@ -213,6 +213,19 @@ def test_a_line_that_is_not_utf8_is_a_broken_record_not_a_traceback(
     assert "broken at record 1" in str(append_error.value)
 
 
+def test_a_blank_line_does_not_move_the_broken_record_index(tmp_path: Path) -> None:
+    # `verify` returns an index into the records, not into the file's lines.
+    # A blank line before the bad record used to add one to the report, so
+    # "record 3" named a record that does not exist in a two-record journal.
+    journal = make_journal(tmp_path)
+    journal.append("a", {"i": 0})
+    journal.append("b", {"i": 1})
+    with journal.path.open("ab") as handle:
+        handle.write(b"\n[]\n")
+
+    assert Journal(journal.path, clock=FixedClock(1)).verify() == (False, 2)
+
+
 def test_a_record_that_is_not_a_json_object_is_reported_at_its_line(
     tmp_path: Path,
 ) -> None:

@@ -211,13 +211,25 @@ fn collect(pipe: Receiver<String>, grace: Duration) -> String {
 /// Kill the process group this call started, without a libc dependency.
 #[cfg(unix)]
 fn kill_group(pid: u32) {
-    let _ = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(format!("kill -KILL -{pid} 2>/dev/null"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    // Resolve the shell instead of assuming /bin/sh: a Termux image that keeps
+    // its shell at /system/bin/sh would otherwise skip the kill silently, and
+    // the call would return without having stopped the tree. `kill -s` avoids
+    // the `-KILL` form some BusyBox builds reject; `pkill -P` is the fallback
+    // for a shell with no job-control kill at all.
+    for shell in ["/bin/sh", "/system/bin/sh"] {
+        let status = Command::new(shell)
+            .arg("-c")
+            .arg("kill -s KILL -- -\"$1\" 2>/dev/null || pkill -KILL -P \"$1\" 2>/dev/null")
+            .arg("sh")
+            .arg(pid.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if matches!(status, Ok(status) if status.success()) {
+            return;
+        }
+    }
 }
 
 #[cfg(not(unix))]

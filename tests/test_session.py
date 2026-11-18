@@ -101,6 +101,15 @@ def test_session_id_with_a_slash_is_refused(tmp_path: Path) -> None:
         sessions.journal_for("../../etc/passwd")
 
 
+def test_ensure_refuses_a_path_shaped_id_before_touching_the_disk(tmp_path: Path) -> None:
+    sessions, _clock = store_at(tmp_path)
+    with pytest.raises(ValueError):
+        sessions.ensure("../../etc/passwd", cwd=str(tmp_path))
+    assert not (tmp_path / "sessions").exists() or not list(
+        (tmp_path / "sessions").iterdir()
+    )
+
+
 def run_turn(tmp_path: Path, journal: Journal, clock: FixedClock, parent: str | None) -> str:
     loop = Loop(
         journal=journal,

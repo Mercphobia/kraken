@@ -44,7 +44,11 @@ def outside_workspace(
             continue
         try:
             sandbox.resolve_inside(workspace, value)
-        except sandbox.SandboxError:
+        except (RuntimeError, OSError):
+            # `expanduser()` raises RuntimeError for an unknown user and a
+            # broken symlink can raise OSError. A path the sandbox cannot
+            # resolve is outside by definition: failing closed keeps one
+            # model-supplied string from taking the session down.
             return value
     return None
 

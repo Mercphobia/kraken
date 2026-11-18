@@ -302,6 +302,17 @@ mod regex_lite {
                     ));
                 }
             }
+            // A bare `*` is not `.*`. Accepting `a*` as the literal two bytes
+            // would answer "no match" for a pattern that means something else.
+            for (index, character) in source.char_indices() {
+                if character == '*' && source[..index].chars().next_back() != Some('.') {
+                    return Err(
+                        "the fallback matcher supports '*' only in '.*'; \
+                         install ripgrep for full regular expressions"
+                            .to_string(),
+                    );
+                }
+            }
             let anchored_start = source.starts_with('^');
             let anchored_end = source.ends_with('$');
             let mut body = source.to_string();
@@ -497,6 +508,8 @@ mod tests {
         assert!(Matcher::build("cat|dog", false, false).is_err());
         assert!(Matcher::build("a.c", false, false).is_err());
         assert!(Matcher::build("a+b", false, false).is_err());
+        assert!(Matcher::build("a*", false, false).is_err());
         assert!(Matcher::build("^a$", false, false).is_ok());
+        assert!(Matcher::build("^a.*z$", false, false).is_ok());
     }
 }

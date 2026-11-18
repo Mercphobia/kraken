@@ -147,6 +147,35 @@ def test_a_denied_write_does_not_reach_the_disk(tmp_path: Path) -> None:
     assert "tool.skipped" in recorded
 
 
+def test_an_approval_that_never_comes_is_not_consent(tmp_path: Path) -> None:
+    # EOF while the harness waits is silence, and silence is not an answer.
+    target = tmp_path / "eof.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c-eof",
+                    name="write",
+                    arguments={"path": str(target), "content": "must not land"},
+                )
+            ],
+        )
+    ]
+    events, home = serve(tmp_path, [prompt("write it")], script)
+
+    assert not target.exists()
+    result = next(event for event in events if event["t"] == "tool.result")
+    assert result["ok"] is False
+    records = home / "sessions" / "s1.ndjson"
+    skipped = [
+        json.loads(line)
+        for line in records.read_text(encoding="utf-8").splitlines()
+        if json.loads(line)["kind"] == "tool.skipped"
+    ]
+    assert skipped and skipped[0]["payload"]["reason"] == "no_answer"
+
+
 def test_an_approval_for_the_wrong_call_is_refused_then_the_right_one_runs(
     tmp_path: Path,
 ) -> None:

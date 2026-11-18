@@ -34,14 +34,19 @@ _counter_value = 0
 class JournalError(RuntimeError):
     """The chain cannot be read or continued without losing history.
 
-    `line` is the 1-based line the reader stopped at, when the failure came
-    from reading one. Callers that report a broken record need the index, and
-    parsing the number back out of a message is how the two drift apart.
+    `line` is the 1-based physical line the reader stopped at, when the failure
+    came from reading one. Callers that report a broken record need the index,
+    and parsing the number back out of a message is how the two drift apart.
+    `record` is that index among the non-empty records, which is what `verify`
+    returns; blank lines between records do not move it.
     """
 
-    def __init__(self, message: str, line: int | None = None) -> None:
+    def __init__(
+        self, message: str, line: int | None = None, record: int | None = None
+    ) -> None:
         super().__init__(message)
         self.line = line
+        self.record = record
 
 
 def new_id(millis: int | None = None) -> str:
@@ -134,6 +139,7 @@ class Journal:
                         f"journal {self.path}: line {number} is not valid UTF-8 "
                         f"({error.reason})",
                         line=number,
+                        record=len(lines),
                     ) from error
                 stripped = decoded.rstrip("\n")
                 if stripped:
@@ -184,19 +190,19 @@ class Journal:
         try:
             lines = self._read_lines()
         except JournalError as error:
-            return ([], False, max(0, (error.line or 1) - 1))
+            return ([], False, error.record if error.record is not None else 0)
         records: list[Record] = []
         previous = GENESIS
-        for number, line in lines:
+        for index, (number, line) in enumerate(lines):
             try:
                 record = self._parse(line, number)
             except JournalError as error:
-                return (records, False, max(0, (error.line or 1) - 1))
+                return (records, False, index)
             expected = hashlib.sha256(
                 self.canonical(record.body()).encode("utf-8")
             ).hexdigest()
             if record.hash != expected or record.prev != previous:
-                return (records, False, len(records))
+                return (records, False, index)
             records.append(record)
             previous = record.hash
         return (records, True, -1)

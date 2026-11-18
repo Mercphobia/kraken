@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from kraken import pytools, toolproc
+from kraken import pytools_fallback, toolproc
 from kraken.clock import FixedClock
 from kraken.harness import approval, audit
 from kraken.harness.execute import execute_tool
@@ -155,7 +155,7 @@ def test_an_explicit_missing_binary_stays_a_skip(
 
 
 def test_truncate_middle_never_splits_a_character() -> None:
-    text, truncated = pytools.truncate_middle("\u00e9" * 40_000, 1000)
+    text, truncated = pytools_fallback.truncate_middle("\u00e9" * 40_000, 1000)
     assert truncated is True
     assert "\ufffd" not in text
     assert "[truncated" in text
@@ -165,7 +165,7 @@ def test_truncate_middle_never_splits_a_character() -> None:
 
 
 def test_truncate_middle_leaves_short_text_alone() -> None:
-    text, truncated = pytools.truncate_middle("short", 100)
+    text, truncated = pytools_fallback.truncate_middle("short", 100)
     assert (text, truncated) == ("short", False)
 
 

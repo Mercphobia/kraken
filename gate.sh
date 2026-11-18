@@ -18,20 +18,20 @@ fi
 
 echo "== rust tools =="
 TOOLS_BIN="tools-rs/target/release/kraken-tools"
+# The release binary proves it built, not that it still behaves. Run the
+# contract tests whenever cargo exists -- a fresh clone has no target/ yet,
+# and that is exactly when a broken tool must not pass unnoticed.
+CARGO_BIN="$(command -v cargo || true)"
+if [ -z "$CARGO_BIN" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
+  CARGO_BIN="$HOME/.cargo/bin/cargo"
+fi
+if [ -n "$CARGO_BIN" ]; then
+  ( cd tools-rs && "$CARGO_BIN" test --release -q )
+else
+  echo "  skipped: cargo not on PATH, so the tool tests did not run"
+fi
 if [ -x "$TOOLS_BIN" ]; then
   "$TOOLS_BIN" --version
-  # The release binary proves it built, not that it still behaves. A Rust fix
-  # that breaks the tool contract must turn the gate red here, not in a probe
-  # after the push.
-  CARGO_BIN="$(command -v cargo || true)"
-  if [ -z "$CARGO_BIN" ] && [ -x "$HOME/.cargo/bin/cargo" ]; then
-    CARGO_BIN="$HOME/.cargo/bin/cargo"
-  fi
-  if [ -n "$CARGO_BIN" ]; then
-    ( cd tools-rs && "$CARGO_BIN" test --release -q )
-  else
-    echo "  skipped: cargo not on PATH, so the tool tests did not run"
-  fi
 else
   echo "  missing: $TOOLS_BIN (run: scripts/build-tools.sh)"
   echo "  python tests will fail on the tool contract, which is intended"
@@ -59,6 +59,15 @@ elif [ -x .venv/bin/kraken ]; then
   echo "  skipped: entry point installed but kraken/cli.py not written yet (M3)"
 else
   echo "  skipped: kraken entry point not built yet"
+fi
+
+echo "== no-filter probe =="
+# The 40 blocklisted commands go through the real harness and the real binary.
+# A test that asserts approval would not catch a scanner added later; this does.
+if [ -x .venv/bin/python ] && [ -x "$TOOLS_BIN" ]; then
+  .venv/bin/python scripts/probe_no_filter.py
+else
+  echo "  skipped: needs .venv/bin/python and $TOOLS_BIN"
 fi
 
 echo "== signatures =="
