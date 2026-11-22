@@ -66,8 +66,9 @@ test("pipe e2e against the real engine binary", { timeout: 60000 }, async () => 
   );
   assert.equal(code, 0);
   assert.ok(stdout.includes("0.1.0 |  | e2e"), stdout);
-  // The stdio server does not run turns yet; its honest error is the
-  // expected rendering until the runner is wired into it.
+  // The stdio server now runs real turns when a provider is configured; this
+  // home has only the session, so its honest "not configured" error is the
+  // expected rendering through the same client.
   assert.ok(stdout.includes("no provider configured for the stdio server"), stdout);
   assert.ok(!stdout.includes("\x1b"), "plain output must not contain escapes");
 });

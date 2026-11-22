@@ -17,16 +17,21 @@ git clone <this repo> kraken && cd kraken
 .venv/bin/kraken doctor   # verify the machine: platform, tools, config, journal, provider
 ```
 
-Nothing is installed globally. Requirements: python3 >= 3.11, node >= 20 for
+Nothing is installed globally. Requirements: python3 >= 3.11, node >= 22.18 for
 the TUI client, and cargo for the tools binary (without cargo, the tier-1
 tools run on a Python fallback and `doctor` reports the degraded state).
 Platform installers wrap the same bootstrap:
 
 ```sh
 scripts/install-linux.sh     # checks python/node/cargo, then bootstraps
-scripts/install-termux.sh    # pkg install python nodejs rust, then bootstraps
+scripts/install-termux.sh    # pkg install python nodejs rust git openssh, then bootstraps
 scripts/check-platform.sh    # read-only: what this machine is, in Kraken's terms
 ```
+
+On Termux the packages come from `pkg`, not from a system package manager; the
+installer above runs `pkg install -y` itself. A device that cannot build the
+Rust binary still runs the engine: the tier-1 tools fall back to Python and
+`doctor` reports it.
 
 Run a turn in-process, or serve one wire session on stdio for the TUI:
 

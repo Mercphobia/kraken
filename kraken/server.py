@@ -163,6 +163,11 @@ class StdioServer:
         with self._state_lock:
             self._approval_pending = True
         try:
+            # The reader may have set the flag between the loop's last check
+            # and this call. Without this check the approval would wait for an
+            # answer to a question whose turn is already cancelled.
+            if self._cancel.is_set():
+                return "deny"
             self.emit(
                 wire.approval_request(
                     request.call_id, summary, f"{request.tool.risk} needs a person"
@@ -246,6 +251,9 @@ class StdioServer:
                         with self._state_lock:
                             self._turn_pending += 1
                 self._inbox.put(request)
+        except Exception as error:  # noqa: BLE001 - a dead reader must be an event
+            self.emit(wire.error("wire", f"reading stdin failed: {error}", fatal=True))
+            self.stopped = True
         finally:
             self._inbox.put(_EOF)
 

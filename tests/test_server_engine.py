@@ -409,3 +409,49 @@ def test_a_cancel_while_an_approval_is_pending_denies_the_call(
     ]
     assert "tool.skipped" in kinds_recorded
     assert "turn.cancelled" in kinds_recorded
+
+
+def test_a_cancel_that_lands_just_before_the_approval_does_not_wait(
+    tmp_path: Path,
+) -> None:
+    # The reader can set the flag between the loop's check and the approver
+    # call. That window used to block on a question nobody would answer.
+    target = tmp_path / "racy.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    name="write",
+                    arguments={"path": str(target), "content": "must not land"},
+                )
+            ],
+        )
+    ]
+
+    class Racy(server.StdioServer):
+        def _ask(self, request, summary):
+            self._cancel.set()
+            return super()._ask(request, summary)
+
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    srv = Racy(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(script),
+        config=load_config(home / "config.yaml"),
+    )
+
+    assert srv.serve(iter([prompt("write it")])) == 0
+
+    assert not target.exists()
+    events = sink.events()
+    assert not [event for event in events if event["t"] == "approval.request"]
+    end = [event for event in events if event["t"] == "turn.end"][-1]
+    assert end["reason"] == "cancelled"

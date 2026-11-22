@@ -31,7 +31,7 @@ if [ "${1:-}" = "--tests" ]; then
     echo "== tui tests =="
     ( cd tui && node --test tests/*.test.ts )
   else
-    echo "  node not found: TUI tests skipped, the client needs node >= 20"
+    echo "  node not found: TUI tests skipped, the client needs node >= 22.18"
   fi
 fi
 

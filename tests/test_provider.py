@@ -370,6 +370,28 @@ def test_a_stream_chunk_that_is_not_json_names_the_chunk(
     assert "{not json}" in str(error.value)
 
 
+def test_a_sink_that_breaks_is_not_blamed_on_the_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A client pipe that breaks mid-stream is the client's failure. Wrapping
+    # the sink call in the transport handler would journal it as provider.error
+    # against the model; only reading the response may become a transport error.
+    lines = [
+        b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n',
+        b'data: {"choices":[{"delta":{"content":"lo"}}]}\n',
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
+        b"data: [DONE]\n",
+    ]
+    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+
+    def broken_sink(_text: str) -> None:
+        raise BrokenPipeError("client went away")
+
+    with pytest.raises(BrokenPipeError) as error:
+        provider.request([{"role": "user", "content": "hi"}], on_delta=broken_sink)
+    assert "client went away" in str(error.value)
+
+
 def test_streaming_is_not_requested_without_a_sink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -397,3 +419,19 @@ def test_streaming_is_not_requested_without_a_sink(
     reply = provider.request([{"role": "user", "content": "hi"}])
     assert captured["body"]["stream"] is False
     assert reply.text == "whole"
+
+
+def test_a_failing_delta_sink_is_not_recorded_as_a_provider_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A closed stdout is the client's failure. Wrapping it as a transport
+    # error would put the model's name on a bug it did not cause.
+    lines = [b'data: {"choices":[{"delta":{"content":"hi"}}]}\n']
+    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+
+    def closed(_text: str) -> None:
+        raise OSError("stdout closed")
+
+    with pytest.raises(OSError) as error:
+        provider.request([{"role": "user", "content": "hi"}], on_delta=closed)
+    assert "stdout closed" in str(error.value)

@@ -20,9 +20,9 @@ else
 fi
 
 if command -v node >/dev/null 2>&1; then
-  echo "node:      $(node --version) (need >= 20 for the TUI)"
+  echo "node:      $(node --version) (need >= 22.18 for the TUI)"
 else
-  echo "node:      missing (the TUI client needs node >= 20)"
+  echo "node:      missing (the TUI client needs node >= 22.18)"
 fi
 
 if command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; then

@@ -279,3 +279,27 @@ def test_a_cancel_before_the_prompt_does_not_cancel_that_prompt(
     assert starts and starts[0]["prompt"] == "hi"
     ends = [event for event in events if event["t"] == "turn.end"]
     assert ends and ends[-1]["reason"] == "error"  # no provider in this home
+
+
+def test_a_reader_that_dies_reports_a_fatal_event(tmp_path: Path) -> None:
+    # stderr is invisible to a client reading stdout; a broken input pipe
+    # must still arrive as one wire event before the server exits.
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=server.SessionStore(tmp_path / "sessions", server.SystemClock()),
+        out=sink,
+        version="0.1.0",
+    )
+
+    class Broken:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise OSError("input pipe broke")
+
+    assert srv.serve(Broken()) == 0
+    fatal = [event for event in sink.events() if event["t"] == "error" and event["fatal"]]
+    assert fatal
+    assert "input pipe broke" in str(fatal[0]["message"])

@@ -10,8 +10,13 @@ if [ ! -d /data/data/com.termux ] && [ -z "${TERMUX_VERSION:-}" ]; then
   exit 1
 fi
 
-pkg install -y python nodejs rust
+pkg install -y python nodejs rust git openssh
 
 scripts/check-platform.sh
 ./bootstrap.sh "$@"
 echo "installed: run .venv/bin/kraken doctor to verify"
+echo "next: put your provider in \$HOME/.config/kraken/config.yaml"
+echo "  mkdir -p \$HOME/.config/kraken"
+echo "  cp config.example.yaml \$HOME/.config/kraken/config.yaml"
+echo "  edit base_url/model/api_key_env, then export the key variable"
+echo "try the TUI: node tui/src/main.ts -- .venv/bin/kraken --stdio"

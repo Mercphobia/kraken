@@ -11,7 +11,7 @@ import http.client
 import json
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -55,6 +55,11 @@ class ProviderError(RuntimeError):
 # A streamed text fragment. The engine passes this down so the client sees the
 # answer as it arrives; the assembled Reply is still what the journal records.
 DeltaSink = Callable[[str], None]
+
+# Transport failures that belong in the journal as provider.error rather than a
+# traceback: a timeout, a reset, a truncated body. Named once so opening the
+# response, reading it, and reading a stream all agree on what transport is.
+_TRANSPORT_ERRORS = (TimeoutError, ConnectionError, http.client.HTTPException, OSError)
 
 
 class Provider(Protocol):
@@ -146,10 +151,7 @@ class OpenAIProvider:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
-                if streaming:
-                    return _read_stream(response, on_delta)
-                raw = response.read().decode("utf-8", errors="strict")
+            response = urllib.request.urlopen(request, timeout=self.timeout_s)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
             raise ProviderError(
@@ -157,13 +159,24 @@ class OpenAIProvider:
             ) from error
         except urllib.error.URLError as error:
             raise ProviderError(f"transport: {error.reason}") from error
-        except (TimeoutError, ConnectionError, http.client.HTTPException, OSError) as error:
+        except _TRANSPORT_ERRORS as error:
             # A timeout, a reset, a truncated body: all routine transport
             # failures. They belong in the journal as provider.error, not in a
             # traceback that loses the turn.
             raise ProviderError(f"transport: {error}") from error
-        except UnicodeDecodeError as error:
-            raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
+
+        with response:
+            if on_delta is not None and self.stream:
+                # _read_stream wraps its own transport reads. A delta-sink
+                # error is the client's failure, so the stream is consumed
+                # outside the handler above and that error passes through.
+                return _read_stream(response, on_delta)
+            try:
+                raw = response.read().decode("utf-8", errors="strict")
+            except _TRANSPORT_ERRORS as error:
+                raise ProviderError(f"transport: {error}") from error
+            except UnicodeDecodeError as error:
+                raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
 
         try:
             payload = json.loads(raw)
@@ -186,54 +199,51 @@ def _read_stream(response: Iterable[bytes], on_delta: DeltaSink) -> Reply:
     finished = False
     last_chunk = ""
 
-    try:
-        for raw_line in response:
-            try:
-                line = raw_line.decode("utf-8")
-            except UnicodeDecodeError as error:
-                raise ProviderError(f"stream is not UTF-8: {error}") from error
-            line = line.rstrip("\r\n")
-            if not line or line.startswith(":"):
-                # A blank line separates events; a colon line is a comment or
-                # keep-alive. Neither carries a choice.
-                continue
-            if not line.startswith("data:"):
-                continue
-            data = line[len("data:") :].strip()
-            if data == "[DONE]":
-                finished = True
-                break
-            last_chunk = data
-            try:
-                chunk = json.loads(data)
-            except json.JSONDecodeError as error:
-                raise ProviderError(f"stream chunk is not JSON: {data[:500]}") from error
-            if not isinstance(chunk, dict):
-                raise ProviderError(f"stream chunk is not an object: {data[:500]}")
-            if isinstance(chunk.get("usage"), dict):
-                usage = chunk["usage"]
-            choices = chunk.get("choices")
-            if not isinstance(choices, list) or not choices:
-                continue
-            first = choices[0]
-            if not isinstance(first, dict):
-                raise ProviderError(f"stream choice is not an object: {data[:500]}")
-            delta = first.get("delta")
-            if isinstance(delta, dict):
-                content = delta.get("content")
-                if isinstance(content, str) and content:
-                    text.append(content)
-                    on_delta(content)
-                fragments = delta.get("tool_calls")
-                if isinstance(fragments, list):
-                    for fragment in fragments:
-                        _merge_call_fragment(calls, fragment)
-            reason = first.get("finish_reason")
-            if isinstance(reason, str):
-                stop_reason = reason
-                finished = True
-    except (OSError, http.client.HTTPException) as error:
-        raise ProviderError(f"transport: {error}") from error
+    for raw_line in _transport_lines(response):
+        try:
+            line = raw_line.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ProviderError(f"stream is not UTF-8: {error}") from error
+        line = line.rstrip("\r\n")
+        if not line or line.startswith(":"):
+            # A blank line separates events; a colon line is a comment or
+            # keep-alive. Neither carries a choice.
+            continue
+        if not line.startswith("data:"):
+            continue
+        data = line[len("data:") :].strip()
+        if data == "[DONE]":
+            finished = True
+            break
+        last_chunk = data
+        try:
+            chunk = json.loads(data)
+        except json.JSONDecodeError as error:
+            raise ProviderError(f"stream chunk is not JSON: {data[:500]}") from error
+        if not isinstance(chunk, dict):
+            raise ProviderError(f"stream chunk is not an object: {data[:500]}")
+        if isinstance(chunk.get("usage"), dict):
+            usage = chunk["usage"]
+        choices = chunk.get("choices")
+        if not isinstance(choices, list) or not choices:
+            continue
+        first = choices[0]
+        if not isinstance(first, dict):
+            raise ProviderError(f"stream choice is not an object: {data[:500]}")
+        delta = first.get("delta")
+        if isinstance(delta, dict):
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                text.append(content)
+                on_delta(content)
+            fragments = delta.get("tool_calls")
+            if isinstance(fragments, list):
+                for fragment in fragments:
+                    _merge_call_fragment(calls, fragment)
+        reason = first.get("finish_reason")
+        if isinstance(reason, str):
+            stop_reason = reason
+            finished = True
 
     if not finished:
         # A connection that closes before the finish is a failed turn. Treating
@@ -264,6 +274,23 @@ def _read_stream(response: Iterable[bytes], on_delta: DeltaSink) -> Reply:
         "usage": usage,
     }
     return parse_completion(payload, last_chunk)
+
+
+def _transport_lines(response: Iterable[bytes]) -> Iterator[bytes]:
+    """Yield lines, turning a broken transport into a ProviderError.
+
+    Only reading the response is wrapped. An error raised by the delta sink
+    is the client's failure, not the provider's, and must not be recorded
+    against the model.
+    """
+    iterator = iter(response)
+    while True:
+        try:
+            yield next(iterator)
+        except StopIteration:
+            return
+        except _TRANSPORT_ERRORS as error:
+            raise ProviderError(f"transport: {error}") from error
 
 
 def _merge_call_fragment(calls: dict[int, dict[str, str]], fragment: object) -> None:
