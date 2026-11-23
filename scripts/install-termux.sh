@@ -10,7 +10,12 @@ if [ ! -d /data/data/com.termux ] && [ -z "${TERMUX_VERSION:-}" ]; then
   exit 1
 fi
 
-pkg install -y python nodejs rust git openssh
+pkg install -y python nodejs git openssh
+# Rust is optional: a device where the package is unavailable still runs the
+# engine, with the tier-1 tools on their Python fallback.
+if ! pkg install -y rust; then
+  echo "rust unavailable: continuing without the tools binary (Python fallback)"
+fi
 
 scripts/check-platform.sh
 ./bootstrap.sh "$@"
