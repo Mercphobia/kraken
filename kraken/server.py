@@ -101,7 +101,7 @@ class StdioServer:
         """
         try:
             self.config = self.config or load_config(
-                (self.home / "config.yaml") if self.home is not None else None
+                (self.home / "config.toml") if self.home is not None else None
             )
         except ConfigError as error:
             self._config_error = str(error)
@@ -428,7 +428,7 @@ class StdioServer:
     def _identity(self):
         try:
             config = self.config or load_config(
-                (self.home / "config.yaml") if self.home is not None else None
+                (self.home / "config.toml") if self.home is not None else None
             )
             return identity_for(config)
         except ConfigError:

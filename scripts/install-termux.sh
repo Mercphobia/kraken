@@ -20,8 +20,8 @@ fi
 scripts/check-platform.sh
 ./bootstrap.sh "$@"
 echo "installed: run .venv/bin/kraken doctor to verify"
-echo "next: put your provider in \$HOME/.config/kraken/config.yaml"
+echo "next: put your provider in \$HOME/.config/kraken/config.toml"
 echo "  mkdir -p \$HOME/.config/kraken"
-echo "  cp config.example.yaml \$HOME/.config/kraken/config.yaml"
+echo "  cp config.example.toml \$HOME/.config/kraken/config.toml"
 echo "  edit base_url/model/api_key_env, then export the key variable"
 echo "try the TUI: node tui/src/main.ts -- .venv/bin/kraken --stdio"

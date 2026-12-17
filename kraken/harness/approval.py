@@ -9,9 +9,12 @@ Silence is not consent. An unanswered request, an unrecognised answer, and an
 explicit deny all mean "do not run", and each is recorded with its own reason so
 the journal can tell them apart.
 
-`ask`, `auto` and `never` differ in what they record, not in whether they run.
-docs/14-tanpa-filter.md keeps the operator in control of the mode, never of a
-command's spelling.
+Only two modes: `ask` confirms what cannot be undone, `auto` runs it and still
+records. v1 had a third, `never`, that behaved like `auto` while recording a
+different story; two names for one behaviour is a trap (the v2 audit log).
+
+The mode is the operator's; a command's spelling is never the thing that decides
+(the no-filter plan).
 """
 
 from __future__ import annotations
@@ -28,7 +31,6 @@ SECRET_MARKERS = ("key", "token", "secret", "password", "credential")
 class Mode(str, Enum):
     ASK = "ask"
     AUTO = "auto"
-    NEVER = "never"
 
 
 class Outcome(str, Enum):
@@ -111,10 +113,10 @@ def needs_approval(request: Request, mode: Mode, inside_workspace: bool) -> bool
         exec         -> only when it cannot be undone
         destructive  -> always
 
-    `auto` and `never` both answer "no" here. They differ in what is recorded,
-    not in what runs.
+    `auto` answers "no" here for every trigger the mode covers. It differs from
+    `ask` in whether a person is asked, not in what is recorded.
     """
-    if mode in (Mode.AUTO, Mode.NEVER):
+    if mode is Mode.AUTO:
         return False
 
     risk = request.tool.risk
@@ -150,17 +152,16 @@ def approve(request: Request, answer: str | None, mode: Mode = Mode.ASK) -> Deci
     Anything that is not a clear yes is a no. Parsing leniently in the
     permissive direction would run actions nobody agreed to.
 
-    In `auto` an unanswered confirmation is approved and says so; in `never` it
-    is refused and says so. Both record which of the two happened, because
-    "ran without asking" and "someone said yes" are different journal entries.
+    In `auto` an unanswered confirmation is approved and says so, because the
+    mode already decided nobody was going to be asked. The record still says
+    "ran without asking", which is a different journal entry from "someone said
+    yes".
     """
     if answer == "approve":
         return Decision(request.call_id, True, "approved")
     if answer == "deny":
         return Decision(request.call_id, False, "denied")
     if answer is None:
-        if mode is Mode.NEVER:
-            return Decision(request.call_id, False, "refused_by_mode")
         if mode is Mode.AUTO:
             return Decision(request.call_id, True, "approved_without_answer")
         return Decision(request.call_id, False, "no_answer")

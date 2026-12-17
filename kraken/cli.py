@@ -100,7 +100,7 @@ def run_identity(args: argparse.Namespace) -> int:
     from kraken.prompt import identity_for
 
     try:
-        config = load_config(_home(args) / "config.yaml")
+        config = load_config(_home(args) / "config.toml")
         identity = identity_for(config)
     except (ConfigError, IdentityError) as exc:
         if args.json:
@@ -150,7 +150,7 @@ def run_doctor(args: argparse.Namespace) -> int:
 
 def run_config(args: argparse.Namespace) -> int:
     try:
-        config = load_config(_home(args) / "config.yaml")
+        config = load_config(_home(args) / "config.toml")
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return EXIT_FAILED

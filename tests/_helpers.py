@@ -18,28 +18,33 @@ from pathlib import Path
 from kraken.config import load_config
 
 AGENT_CONFIG = """\
-provider:
-  base_url: http://127.0.0.1:9/v1
-  model: test-model
-  api_key_env: KRAKEN_TEST_KEY
-  timeout_s: 1
-  stream: false
-budget:
-  max_tokens_per_turn: 1000
-  max_tool_calls_per_turn: 3
-  max_wall_s_per_turn: 60
-harness:
-  approval: ask
-  sandbox: false
-  journal_fsync: false
-tui:
-  theme: dark
-agent:
-  identity_file: absent-IDENTITY.md
-  authority: |
-    You have full authority over this machine.
-  style: |
-    Work until it is finished.
+[provider]
+base_url = "http://127.0.0.1:9/v1"
+model = "test-model"
+api_key_env = "KRAKEN_TEST_KEY"
+timeout_s = 1
+stream = false
+
+[budget]
+max_tokens_per_turn = 1000
+max_tool_calls_per_turn = 3
+max_wall_s_per_turn = 60
+max_delegation_depth = 3
+
+[harness]
+approval = "ask"
+approval_timeout_s = 300
+taint = "on"
+sandbox = false
+journal_fsync = false
+
+[tui]
+theme = "dark"
+
+[agent]
+identity_file = "absent-IDENTITY.md"
+authority = "You have full authority over this machine."
+style = "Work until it is finished."
 """
 
 
@@ -47,7 +52,7 @@ def config_home(tmp_path: Path) -> Path:
     """Write the shared config into `tmp_path` and return the directory."""
     home = Path(tmp_path)
     home.mkdir(parents=True, exist_ok=True)
-    (home / "config.yaml").write_text(AGENT_CONFIG, encoding="utf-8")
+    (home / "config.toml").write_text(AGENT_CONFIG, encoding="utf-8")
     return home
 
 

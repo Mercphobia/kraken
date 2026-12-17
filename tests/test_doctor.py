@@ -84,13 +84,13 @@ def test_doctor_reports_config_ok_when_the_file_loads(tmp_path: Path) -> None:
     check = report.get("config")
     assert check is not None
     assert check.status == "ok"
-    assert "config.yaml" in check.detail
+    assert "config.toml" in check.detail
 
 
 def test_doctor_reports_a_broken_config_as_a_blocker(tmp_path: Path) -> None:
     home = tmp_path / "kh"
     home.mkdir()
-    (home / "config.yaml").write_text("provider:\n  model: x\n", encoding="utf-8")
+    (home / "config.toml").write_text('[provider]\nmodel = "x"\n', encoding="utf-8")
     report = run_doctor(tmp_path, home=home)
     check = report.get("config")
     assert check is not None
@@ -180,9 +180,9 @@ def test_identity_is_resolved_from_the_config_home_not_the_working_directory(
 ) -> None:
     home = config_home(tmp_path / "kh")
     (home / "IDENTITY.md").write_text("act directly\n", encoding="utf-8")
-    text = (home / "config.yaml").read_text(encoding="utf-8")
-    (home / "config.yaml").write_text(
-        text.replace("identity_file: absent-IDENTITY.md", "identity_file: IDENTITY.md"),
+    text = (home / "config.toml").read_text(encoding="utf-8")
+    (home / "config.toml").write_text(
+        text.replace('identity_file = "absent-IDENTITY.md"', 'identity_file = "IDENTITY.md"'),
         encoding="utf-8",
     )
 

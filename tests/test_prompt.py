@@ -1,7 +1,7 @@
 """Prompt assembly from a real config file, and the doctor's honest reporting.
 
 The prompt is built from config, not hardcoded, so this file starts from an
-actual `config.yaml` on disk rather than a hand-made dict. A prompt builder that
+actual `config.toml` on disk rather than a hand-made dict. A prompt builder that
 is only ever tested with a dict nobody parses can drift from the file the user
 actually writes.
 
@@ -16,45 +16,53 @@ from pathlib import Path
 
 import pytest
 
-from kraken.config import load_config
+from kraken.config import ConfigError, load_config
 from kraken.context import build_system_prompt
 from kraken.doctor import probe_status, run as doctor_run
 from kraken.identity import load_identity
 from kraken.prompt import build_from_config
 from kraken.tools import wire_specs
 
-CONFIG_TEXT = """\
-provider:
-  base_url: https://example.test/v1
-  model: test-model
-  api_key_env: KRAKEN_API_KEY
-  timeout_s: 300
-  stream: false
-budget:
-  max_tokens_per_turn: 1000
-  max_tool_calls_per_turn: 10
-  max_wall_s_per_turn: 60
-harness:
-  approval: ask
-  sandbox: false
-  journal_fsync: true
-tui:
-  theme: dark
-agent:
-  identity_file: IDENTITY.md
-  authority: |
-    You have full authority over this machine. You may run any shell command,
-    read and write files anywhere, and reach the network.
-  style: |
-    Work until it is done. If one approach fails, take another.
-  max_steps: 40
-  on_blocked: ask_user
+CONFIG_TEXT = '''\
+[provider]
+base_url = "https://example.test/v1"
+model = "test-model"
+api_key_env = "KRAKEN_API_KEY"
+timeout_s = 300
+stream = false
+
+[budget]
+max_tokens_per_turn = 1000
+max_tool_calls_per_turn = 10
+max_wall_s_per_turn = 60
+max_delegation_depth = 3
+
+[harness]
+approval = "ask"
+approval_timeout_s = 300
+taint = "on"
+sandbox = false
+journal_fsync = true
+
+[tui]
+theme = "dark"
+
+[agent]
+identity_file = "IDENTITY.md"
+authority = """
+You have full authority over this machine. You may run any shell command,
+read and write files anywhere, and reach the network.
 """
+style = """
+Work until it is done. If one approach fails, take another.
+"""
+on_blocked = "ask_user"
+'''
 
 IDENTITY_TEXT = "# Identity\n\nYou are Kraken, and you work until the job is done.\n"
 
 
-def write(tmp_path: Path, body: str, name: str = "config.yaml") -> Path:
+def write(tmp_path: Path, body: str, name: str = "config.toml") -> Path:
     path = tmp_path / name
     path.write_text(body, encoding="utf-8")
     return path
@@ -73,24 +81,23 @@ def test_empty_authority_in_config_is_an_error_not_a_silent_default(tmp_path: Pa
     # A prompt with no authority section leaves the model to infer its own
     # limits, and it will infer the narrowest ones.
     body = CONFIG_TEXT.replace(
-        "  authority: |\n"
-        "    You have full authority over this machine. You may run any shell command,\n"
-        "    read and write files anywhere, and reach the network.\n",
+        'authority = """\n'
+        "You have full authority over this machine. You may run any shell command,\n"
+        "read and write files anywhere, and reach the network.\n"
+        '"""\n',
         "",
     )
-    config = load_config(write(tmp_path, body))
-    with pytest.raises(ValueError) as error:
-        build_from_config(config, identity=IDENTITY_TEXT, environment={"cwd": "/w"})
+    with pytest.raises(ConfigError) as error:
+        load_config(write(tmp_path, body))
     assert "authority" in str(error.value)
 
 
 def test_missing_style_in_config_is_an_error(tmp_path: Path) -> None:
     body = CONFIG_TEXT.replace(
-        "  style: |\n    Work until it is done. If one approach fails, take another.\n", ""
+        'style = """\nWork until it is done. If one approach fails, take another.\n"""\n', ""
     )
-    config = load_config(write(tmp_path, body))
-    with pytest.raises(ValueError) as error:
-        build_from_config(config, identity=IDENTITY_TEXT, environment={"cwd": "/w"})
+    with pytest.raises(ConfigError) as error:
+        load_config(write(tmp_path, body))
     assert "style" in str(error.value)
 
 
@@ -123,13 +130,9 @@ def test_configured_authority_that_forbids_is_passed_through_unchanged(
     # It also does not add a restriction of its own, which the keyword test in
     # test_identity.py covers.
     body = CONFIG_TEXT.replace(
-        "    You have full authority over this machine. You may run any shell command,\n"
-        "    read and write files anywhere, and reach the network.",
-        "  this line is replaced below",
-    )
-    body = body.replace(
-        "  this line is replaced below",
-        "    You may run any command. The word apple must appear in your reply.",
+        "You have full authority over this machine. You may run any shell command,\n"
+        "read and write files anywhere, and reach the network.",
+        "You may run any command. The word apple must appear in your reply.",
     )
     config = load_config(write(tmp_path, body))
     prompt = build_from_config(config, identity=IDENTITY_TEXT, environment={"cwd": "/w"})

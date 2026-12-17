@@ -93,8 +93,10 @@ def test_auto_mode_never_asks_but_still_records() -> None:
     assert needs_approval(request_for(spec("destructive", False)), Mode.AUTO, inside_workspace=False) is False
 
 
-def test_never_mode_never_asks() -> None:
-    assert needs_approval(request_for(spec("destructive", False)), Mode.NEVER, inside_workspace=False) is False
+def test_there_is_no_third_mode() -> None:
+    # v1 had `never`, which ran like `auto` and recorded a different story.
+    # The vocabulary is two modes, so an attribute for a third name is a bug.
+    assert [mode.value for mode in Mode] == ["ask", "auto"]
 
 
 def test_unanswered_request_does_not_run() -> None:

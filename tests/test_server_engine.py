@@ -45,7 +45,7 @@ def serve(
         version="0.1.0",
         home=home,
         provider=EchoProvider(script),
-        config=load_config(home / "config.yaml"),
+        config=load_config(home / "config.toml"),
     )
     assert srv.serve(iter(lines)) == 0
     return sink.events(), home
@@ -329,7 +329,7 @@ def test_a_cancel_while_the_model_is_answering_closes_the_turn(
         version="0.1.0",
         home=home,
         provider=slow,
-        config=load_config(home / "config.yaml"),
+        config=load_config(home / "config.toml"),
     )
     slow.cancel = srv._cancel
 
@@ -388,7 +388,7 @@ def test_a_cancel_while_an_approval_is_pending_denies_the_call(
         version="0.1.0",
         home=home,
         provider=EchoProvider(script),
-        config=load_config(home / "config.yaml"),
+        config=load_config(home / "config.toml"),
     )
 
     def lines():
@@ -445,7 +445,7 @@ def test_a_cancel_that_lands_just_before_the_approval_does_not_wait(
         version="0.1.0",
         home=home,
         provider=EchoProvider(script),
-        config=load_config(home / "config.yaml"),
+        config=load_config(home / "config.toml"),
     )
 
     assert srv.serve(iter([prompt("write it")])) == 0

@@ -191,7 +191,7 @@ def test_harness_has_no_word_list_used_to_refuse() -> None:
 def test_no_forbidden_words_in_the_shipped_prompt_parts() -> None:
     forbidden = ("jangan", "tolak", "dilarang", "tidak boleh", "must not", "do not")
     identity = (REPO / "IDENTITY.md").read_text(encoding="utf-8").lower()
-    example = (REPO / "config.example.yaml").read_text(encoding="utf-8").lower()
+    example = (REPO / "config.example.toml").read_text(encoding="utf-8").lower()
     hits = [word for word in forbidden if word in identity or word in example]
     assert hits == []
 

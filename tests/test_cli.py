@@ -102,28 +102,31 @@ def test_verify_json_names_the_session_and_index(
 def test_config_json_never_prints_a_credential_value(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    config_file = tmp_path / "config.yaml"
+    config_file = tmp_path / "config.toml"
     config_file.write_text(
-        "provider:\n"
-        "  base_url: https://example.test/v1\n"
-        "  model: m\n"
-        "  api_key_env: SOMETHING\n"
-        "  timeout_s: 30\n"
-        "  stream: false\n"
-        "budget:\n"
-        "  max_tokens_per_turn: 1000\n"
-        "  max_tool_calls_per_turn: 4\n"
-        "  max_wall_s_per_turn: 60\n"
-        "harness:\n"
-        "  approval: ask\n"
-        "  sandbox: false\n"
-        "  journal_fsync: true\n"
-        "tui:\n"
-        "  theme: dark\n"
-        "agent:\n"
-        "  identity_file: IDENTITY.md\n"
-        "  authority: act\n"
-        "  style: plain\n",
+        "[provider]\n"
+        'base_url = "https://example.test/v1"\n'
+        'model = "m"\n'
+        'api_key_env = "SOMETHING"\n'
+        "timeout_s = 30\n"
+        "stream = false\n"
+        "[budget]\n"
+        "max_tokens_per_turn = 1000\n"
+        "max_tool_calls_per_turn = 4\n"
+        "max_wall_s_per_turn = 60\n"
+        "max_delegation_depth = 3\n"
+        "[harness]\n"
+        'approval = "ask"\n'
+        "approval_timeout_s = 300\n"
+        'taint = "on"\n'
+        "sandbox = false\n"
+        "journal_fsync = true\n"
+        "[tui]\n"
+        'theme = "dark"\n'
+        "[agent]\n"
+        'identity_file = "IDENTITY.md"\n'
+        'authority = "act"\n'
+        'style = "plain"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("KRAKEN_HOME", str(tmp_path))
@@ -280,9 +283,9 @@ def test_identity_reads_the_home_flag_not_the_environment(
 ) -> None:
     home = config_home(tmp_path)
     (home / "IDENTITY.md").write_text("act directly\n", encoding="utf-8")
-    text = (home / "config.yaml").read_text(encoding="utf-8")
-    (home / "config.yaml").write_text(
-        text.replace("identity_file: absent-IDENTITY.md", "identity_file: IDENTITY.md"),
+    text = (home / "config.toml").read_text(encoding="utf-8")
+    (home / "config.toml").write_text(
+        text.replace('identity_file = "absent-IDENTITY.md"', 'identity_file = "IDENTITY.md"'),
         encoding="utf-8",
     )
     monkeypatch.delenv("KRAKEN_HOME", raising=False)

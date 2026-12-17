@@ -1,39 +1,50 @@
-"""Config: `config.yaml` under `KRAKEN_HOME` (default `~/.config/kraken`).
+"""Config: `config.toml` under `KRAKEN_HOME` (default `~/.config/kraken`).
 
-The parser is deliberately small: two-level mapping, string/int/bool, flat
-lists. Anything else is rejected with the offending key or line number, never
-guessed. A parser that silently ignores what it cannot read turns a typo into a
-default, and a default is a decision nobody made.
+Parsed with `tomllib` from the standard library. Comments, multiline strings
+and escapes come from the format instead of a parser maintained here; the six
+lines of the old hand-written YAML reader were a bug surface with no upside.
 
-Value kinds are declared per key and checked, not inferred. `timeout_s: 300s` is
-a mistake, and the only useful moment to say so is while the author is still
-looking at the file.
+Kraken never writes config, so a round-trip that drops comments is not a
+problem: the operator edits the file.
 
-The API key itself is never a config value. Only the name of the environment
-variable that holds it, so a config copied between machines carries no secret.
+Unknown keys are rejected by name. A typo (`approvall`) that silently falls back
+to a default is a decision nobody made. Missing keys stop with the path that was
+searched. The API key itself is never a config value, only the name of the
+environment variable that holds it.
 """
 
 from __future__ import annotations
 
 import os
-import re
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ConfigValue = str | int | bool | list[str]
 
-# The required key set. Sections and every key in them must be present: a
-# half-written config that starts anyway is how a wrong model name gets
-# discovered three turns later.
-SCHEMA: dict[str, tuple[str, ...]] = {
+# Sections and keys that must be present. A half-written config that starts
+# anyway is how a wrong model name gets discovered three turns later.
+REQUIRED: dict[str, tuple[str, ...]] = {
     "provider": ("base_url", "model", "api_key_env", "timeout_s", "stream"),
-    "budget": ("max_tokens_per_turn", "max_tool_calls_per_turn", "max_wall_s_per_turn"),
-    "harness": ("approval", "sandbox", "journal_fsync"),
+    "budget": (
+        "max_tokens_per_turn",
+        "max_tool_calls_per_turn",
+        "max_wall_s_per_turn",
+        "max_delegation_depth",
+    ),
+    "harness": ("approval", "approval_timeout_s", "taint", "sandbox", "journal_fsync"),
     "tui": ("theme",),
+    "agent": ("identity_file", "authority", "style"),
 }
 
-# Declared kinds for every key the engine reads. A key absent here is not read
-# by anything yet, so it is accepted as parsed; a key present here must match.
+# Keys with a default the plan states, so an old config does not have to carry
+# every list. Empty is the only default used here: an allow-list nobody wrote
+# has to be empty, not generous.
+OPTIONAL: dict[str, dict[str, ConfigValue]] = {
+    "harness": {"allow": [], "tool_env": [], "redact_env": []},
+    "agent": {"on_blocked": "ask_user"},
+}
+
 KINDS: dict[str, str] = {
     "provider.base_url": "str",
     "provider.model": "str",
@@ -43,27 +54,27 @@ KINDS: dict[str, str] = {
     "budget.max_tokens_per_turn": "posint",
     "budget.max_tool_calls_per_turn": "posint",
     "budget.max_wall_s_per_turn": "posint",
+    "budget.max_delegation_depth": "posint",
+    "harness.approval": "str",
+    "harness.approval_timeout_s": "posint",
+    "harness.taint": "str",
+    "harness.sandbox": "bool",
+    "harness.journal_fsync": "bool",
+    "harness.allow": "strlist",
+    "harness.tool_env": "strlist",
+    "harness.redact_env": "strlist",
+    "tui.theme": "str",
     "agent.identity_file": "str",
     "agent.authority": "str",
     "agent.style": "str",
-    "agent.max_steps": "posint",
     "agent.on_blocked": "str",
-    "harness.approval": "str",
-    "harness.sandbox": "bool",
-    "harness.journal_fsync": "bool",
-    "tui.theme": "str",
 }
 
-APPROVAL_MODES = ("ask", "auto", "never")
+# Only two modes: `never` behaved exactly like `auto` while recording a
+# different story, and two names for one behaviour is a trap.
+APPROVAL_MODES = ("ask", "auto")
+TAINT_MODES = ("on", "off")
 ON_BLOCKED = ("ask_user", "stop")
-
-# Two spaces is the only indentation this format has. A third level at three or
-# four spaces means the author expected more structure than exists.
-SECTION_INDENT = "  "
-
-# A comment glued to a value, or an unclosed quote, both mean the author
-# expected a parser that handles them. Guessing would ship the comment as data.
-TRAILING_COMMENT = re.compile(r"\s#")
 
 
 class ConfigError(RuntimeError):
@@ -94,154 +105,70 @@ def config_home() -> Path:
 
 
 def config_path() -> Path:
-    return config_home() / "config.yaml"
+    return config_home() / "config.toml"
 
 
 def load_config(path: Path | None = None) -> Config:
     target = Path(path) if path else config_path()
     if not target.exists():
         raise ConfigError(f"config: {target} not found (searched KRAKEN_HOME and ~/.config/kraken)")
-    values = _parse(target.read_text(encoding="utf-8"))
+    try:
+        raw = tomllib.loads(target.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"config: {target} is not valid TOML: {error}") from error
+    values = _flatten(raw, target)
+    values = _with_defaults(values)
     _validate(values)
     return Config(values=values, path=target)
 
 
-def _parse(text: str) -> dict[str, ConfigValue]:
-    values: dict[str, dict[str, ConfigValue]] = {}
-    section: str | None = None
-    list_key: str | None = None
-
-    # Manual iteration rather than `for ... enumerate`, because a `|` block
-    # consumes the lines after it and the loop has to be able to skip them.
-    lines = text.splitlines()
-    index = 0
-    while index < len(lines):
-        raw = lines[index]
-        number = index + 1
-        index += 1
-        line = raw.rstrip()
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-
-        stripped = line.strip()
-
-        if not line.startswith(" "):
-            if not stripped.endswith(":"):
-                raise ConfigError(f"config line {number}: expected 'section:' at top level")
-            section = stripped[:-1]
-            if section in values:
-                raise ConfigError(f"config line {number}: duplicate section {section}")
-            values[section] = {}
-            list_key = None
-            continue
-
-        if section is None:
-            raise ConfigError(f"config line {number}: indented key before any section")
-
-        if stripped.startswith("- "):
-            if list_key is None:
-                raise ConfigError(f"config line {number}: list item without a list key")
-            bucket = values[section][list_key]
-            if not isinstance(bucket, list):
-                raise ConfigError(f"config line {number}: {list_key} is not a list")
-            item = _inline(stripped[2:].strip(), number)
-            if not isinstance(item, str):
-                raise ConfigError(f"config line {number}: list items must be strings")
-            bucket.append(item)
-            continue
-
-        if not raw.startswith(SECTION_INDENT) or raw.startswith(SECTION_INDENT + " "):
-            raise ConfigError(f"config line {number}: nesting deeper than two levels")
-
-        if ":" not in stripped:
-            raise ConfigError(f"config line {number}: expected 'key: value'")
-
-        key, _, raw_value = stripped.partition(":")
-        key = key.strip()
-        raw_value = raw_value.strip()
-
-        if not key or " " in key or "." in key:
-            # A dot in a key would silently create a second namespace inside a
-            # section, and the flattened form could not tell the two apart.
-            raise ConfigError(f"config line {number}: invalid key {key!r}")
-
-        if raw_value == "":
-            # A bare key opens a flat list; the next indented '-' fills it. An
-            # unfilled list is rejected by the kind check for declared keys.
-            values[section][key] = []
-            list_key = key
-            continue
-
-        if raw_value.startswith("|"):
-            # A literal block: every following line indented deeper than the key
-            # belongs to it. This is the only way to write a multi-line
-            # authority or style without escaping.
-            block: list[str] = []
-            while index < len(lines):
-                candidate = lines[index]
-                if not candidate.strip():
-                    # Blank lines inside a block are kept, but a blank line at
-                    # the end of the file must not loop forever.
-                    block.append("")
-                    index += 1
-                    continue
-                if not candidate.startswith(SECTION_INDENT + " "):
-                    break
-                block.append(candidate)
-                index += 1
-            # Strip the common indentation the author used, not a fixed width,
-            # so a block written with three spaces still comes out flush.
-            widths = [len(item) - len(item.lstrip()) for item in block if item.strip()]
-            cut = min(widths) if widths else 0
-            body = [item[cut:] if item.strip() else "" for item in block]
-            while body and not body[-1].strip():
-                body.pop()
-            values[section][key] = "\n".join(body)
-            list_key = None
-            continue
-
-        values[section][key] = _inline(raw_value, number)
-        list_key = None
-
+def _flatten(raw: dict[str, object], target: Path) -> dict[str, ConfigValue]:
     flat: dict[str, ConfigValue] = {}
-    for name, entries in values.items():
+    for section, entries in raw.items():
+        if not isinstance(entries, dict):
+            # A top-level scalar has no section to live in, and guessing a
+            # section for it would hide the author's mistake.
+            raise ConfigError(f"config: {section!r} must be a section ([{section}]), not a value")
         for key, value in entries.items():
-            flat[f"{name}.{key}"] = value
+            if isinstance(value, dict):
+                raise ConfigError(f"config: {section}.{key} is nested deeper than two levels (nesting stops at two)")
+            dotted = f"{section}.{key}"
+            if not isinstance(value, (str, int, bool, list)):
+                raise ConfigError(f"config: {dotted} has unsupported type {type(value).__name__}")
+            if isinstance(value, list) and not all(isinstance(item, str) for item in value):
+                raise ConfigError(f"config: {dotted} must be a list of strings")
+            flat[dotted] = value
     return flat
 
 
-def _inline(raw: str, number: int) -> str | int | bool:
-    """Parse one inline scalar. Strings come from quoted or plain text only."""
-    quoted = raw.startswith('"') or raw.startswith("'")
-    if quoted:
-        if len(raw) < 2 or not raw.endswith(raw[0]):
-            raise ConfigError(f"config line {number}: unclosed quote in value {raw!r}")
-        return raw[1:-1]
-    if TRAILING_COMMENT.search(raw):
-        raise ConfigError(f"config line {number}: inline comment after a value is not supported")
-    if raw.startswith("[") or raw.startswith("{"):
-        raise ConfigError(f"config line {number}: inline collections are not supported")
-    if raw in ("true", "false"):
-        return raw == "true"
-    if re.fullmatch(r"-?\d+", raw):
-        return int(raw)
-    # Values that look numeric but are not (`300s`, `1.5`) stay strings here and
-    # are refused by the kind check, which can name both the key and the kind.
-    return raw
+def _with_defaults(values: dict[str, ConfigValue]) -> dict[str, ConfigValue]:
+    merged = dict(values)
+    for section, defaults in OPTIONAL.items():
+        for key, value in defaults.items():
+            merged.setdefault(f"{section}.{key}", list(value) if isinstance(value, list) else value)
+    return merged
 
 
 def _validate(values: dict[str, ConfigValue]) -> None:
-    for section, keys in SCHEMA.items():
-        if not any(key.startswith(f"{section}.") for key in values):
-            raise ConfigError(f"config: missing required section {section}")
+    known: set[str] = set()
+    for section, keys in REQUIRED.items():
+        known.update(f"{section}.{key}" for key in keys)
+        if not any(dotted.startswith(f"{section}.") for dotted in values):
+            raise ConfigError(f"config: missing required section [{section}]")
         for key in keys:
             dotted = f"{section}.{key}"
             if dotted not in values:
                 raise ConfigError(f"config: missing required key {dotted}")
+    for section, defaults in OPTIONAL.items():
+        known.update(f"{section}.{key}" for key in defaults)
 
-    # Only the secret is refused by name: it is the one value whose presence in
-    # a file that gets copied between machines is the hazard itself.
-    if values.get("provider.api_key") is not None:
+    for dotted in values:
+        if dotted not in known:
+            raise ConfigError(f"config: unknown key {dotted}")
+
+    # The secret is refused by name: a config copied between machines is exactly
+    # where a value that should have stayed in the environment leaks.
+    if "provider.api_key" in values:
         raise ConfigError("config: provider.api_key is not allowed; use provider.api_key_env")
 
     for dotted, kind in KINDS.items():
@@ -252,6 +179,12 @@ def _validate(values: dict[str, ConfigValue]) -> None:
     if mode not in APPROVAL_MODES:
         raise ConfigError(
             f"config: harness.approval must be one of {', '.join(APPROVAL_MODES)}, got {mode!r}"
+        )
+
+    taint = values.get("harness.taint")
+    if taint not in TAINT_MODES:
+        raise ConfigError(
+            f"config: harness.taint must be one of {', '.join(TAINT_MODES)}, got {taint!r}"
         )
 
     blocked = values.get("agent.on_blocked")
@@ -277,5 +210,9 @@ def _check_kind(dotted: str, value: ConfigValue, kind: str) -> None:
             raise ConfigError(f"config: {dotted} must be an integer, got {value!r}")
         if value <= 0:
             raise ConfigError(f"config: {dotted} must be positive, got {value}")
+        return
+    if kind == "strlist":
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ConfigError(f"config: {dotted} must be a list of strings, got {value!r}")
         return
     raise ConfigError(f"config: {dotted} declares unknown kind {kind!r}")

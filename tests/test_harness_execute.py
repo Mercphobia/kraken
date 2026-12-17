@@ -262,11 +262,11 @@ def test_approve_refuses_an_unrecognised_answer(tmp_path: Path) -> None:
     assert decision.reason == "unrecognised_answer"
 
 
-def test_mode_never_refuses_and_says_so(tmp_path: Path) -> None:
-    request = approval.Request(call_id="c1", tool=EXEC_SPEC, arguments={})
-    decision = approval.approve(request, None, approval.Mode.NEVER)
-    assert decision.allowed is False
-    assert decision.reason == "refused_by_mode"
+def test_mode_vocabulary_has_no_never(tmp_path: Path) -> None:
+    # v1's `never` behaved like `auto` and recorded a different story; the
+    # vocabulary is two modes now (the v2 audit log).
+    with pytest.raises(approval.ModeError):
+        approval.parse_mode("never")
 
 
 def test_mode_auto_approves_and_says_it_did_not_ask(tmp_path: Path) -> None:

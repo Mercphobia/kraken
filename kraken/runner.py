@@ -180,7 +180,7 @@ def run_once(
     credentials, and so the provider choice is visible at the call site.
     """
     environment = dict(os.environ) if env is None else env
-    config = load_config(Path(home) / "config.yaml")
+    config = load_config(Path(home) / "config.toml")
     if provider is None:
         provider = build_provider(config, environment)
     loop, journal = build_loop(config, home, provider, approver=approver, env=environment)

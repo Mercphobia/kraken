@@ -206,23 +206,30 @@ def test_a_broken_engine_names_the_engine_not_the_provider(
 
     home = tmp_path / "kh"
     home.mkdir()
-    (home / "config.yaml").write_text(
-        "provider:\n"
-        "  base_url: https://example.test/v1\n"
-        "  model: test-model\n"
-        "  api_key_env: KRAKEN_API_KEY\n"
-        "  timeout_s: 300\n"
-        "  stream: false\n"
-        "budget:\n"
-        "  max_tokens_per_turn: 1000\n"
-        "  max_tool_calls_per_turn: 10\n"
-        "  max_wall_s_per_turn: 60\n"
-        "harness:\n"
-        "  approval: ask\n"
-        "  sandbox: false\n"
-        "  journal_fsync: true\n"
-        "tui:\n"
-        "  theme: dark\n",
+    (home / "config.toml").write_text(
+        "[provider]\n"
+        'base_url = "https://example.test/v1"\n'
+        'model = "test-model"\n'
+        'api_key_env = "KRAKEN_API_KEY"\n'
+        "timeout_s = 300\n"
+        "stream = false\n"
+        "[budget]\n"
+        "max_tokens_per_turn = 1000\n"
+        "max_tool_calls_per_turn = 10\n"
+        "max_wall_s_per_turn = 60\n"
+        "max_delegation_depth = 3\n"
+        "[harness]\n"
+        'approval = "ask"\n'
+        "approval_timeout_s = 300\n"
+        'taint = "on"\n'
+        "sandbox = false\n"
+        "journal_fsync = true\n"
+        "[tui]\n"
+        'theme = "dark"\n'
+        "[agent]\n"
+        'identity_file = "IDENTITY.md"\n'
+        'authority = "act"\n'
+        'style = "plain"\n',
         encoding="utf-8",
     )
 

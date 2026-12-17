@@ -235,7 +235,7 @@ def _config_check(report: Report, home: Path) -> Config | None:
     A file that exists and does not load is `missing` -- it is the blocker,
     because the engine stops on it before anything else can run.
     """
-    path = home / "config.yaml"
+    path = home / "config.toml"
     if not path.exists():
         report.add("config", "none", f"{path} not found")
         return None

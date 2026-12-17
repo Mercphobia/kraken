@@ -154,29 +154,40 @@ def test_usage_absent_defaults_to_zero() -> None:
 
 
 def write_config(tmp_path: Path, body: str) -> Path:
-    path = tmp_path / "config.yaml"
+    path = tmp_path / "config.toml"
     path.write_text(body, encoding="utf-8")
     return path
 
 
-MINIMAL = (
-    "provider:\n"
-    "  base_url: https://example.test/v1\n"
-    "  model: test-model\n"
-    "  api_key_env: KRAKEN_API_KEY\n"
-    "  timeout_s: 300\n"
-    "  stream: false\n"
-    "budget:\n"
-    "  max_tokens_per_turn: 1000\n"
-    "  max_tool_calls_per_turn: 10\n"
-    "  max_wall_s_per_turn: 60\n"
-    "harness:\n"
-    "  approval: ask\n"
-    "  sandbox: false\n"
-    "  journal_fsync: true\n"
-    "tui:\n"
-    "  theme: dark\n"
-)
+MINIMAL = """\
+[provider]
+base_url = "https://example.test/v1"
+model = "test-model"
+api_key_env = "KRAKEN_API_KEY"
+timeout_s = 300
+stream = false
+
+[budget]
+max_tokens_per_turn = 1000
+max_tool_calls_per_turn = 10
+max_wall_s_per_turn = 60
+max_delegation_depth = 3
+
+[harness]
+approval = "ask"
+approval_timeout_s = 300
+taint = "on"
+sandbox = false
+journal_fsync = true
+
+[tui]
+theme = "dark"
+
+[agent]
+identity_file = "IDENTITY.md"
+authority = "act"
+style = "plain"
+"""
 
 
 def test_build_provider_returns_echo_when_asked_explicitly(tmp_path: Path) -> None:
@@ -270,7 +281,7 @@ def test_a_body_that_is_not_utf8_is_a_transport_error(
     assert "not UTF-8" in str(error.value)
 
 
-STREAMING = MINIMAL.replace("  stream: false\n", "  stream: true\n")
+STREAMING = MINIMAL.replace("stream = false", "stream = true")
 
 
 class StreamBody:
