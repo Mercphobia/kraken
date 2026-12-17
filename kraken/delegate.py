@@ -19,9 +19,9 @@ from kraken.journal import Journal
 from kraken.loop import Budget, Execution, Loop
 from kraken.provider import Provider
 
-# why: 8 levels is deeper than any assignment a person would draw by hand;
-# past it, the chain is a loop wearing a hierarchy's clothes.
-MAX_DEPTH = 8
+# why: the cap comes from `budget.max_delegation_depth` (default 3); past it
+# the chain is a loop wearing a hierarchy's clothes.
+MAX_DEPTH = 3
 
 
 class DelegationError(RuntimeError):
@@ -41,6 +41,7 @@ class Delegator:
         system: str,
         tools: list[dict[str, object]],
         budget_limits: tuple[int, int, int],
+        max_depth: int = MAX_DEPTH,
     ) -> None:
         self._journal = journal
         self._provider = provider
@@ -49,6 +50,7 @@ class Delegator:
         self._system = system
         self._tools = tools
         self._budget_limits = budget_limits
+        self._max_depth = max_depth
         self._depth = 0
 
     def _open_turn(self) -> str | None:
@@ -67,9 +69,9 @@ class Delegator:
         return open_turns[-1] if open_turns else None
 
     def __call__(self, prompt: str) -> str:
-        if self._depth >= MAX_DEPTH:
+        if self._depth >= self._max_depth:
             raise DelegationError(
-                f"delegate: depth cap {MAX_DEPTH} reached; the chain stops here by decision"
+                f"delegate: depth cap {self._max_depth} reached; the chain stops here by decision"
             )
         child = Loop(
             journal=self._journal,

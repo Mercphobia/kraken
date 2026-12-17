@@ -178,6 +178,7 @@ def build_loop(
         system=system,
         tools=wire_tools,
         budget_limits=budget_limits,
+        max_depth=_limit(config, "budget.max_delegation_depth", 3),
     )
     loop = Loop(
         journal=journal,
