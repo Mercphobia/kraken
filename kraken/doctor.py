@@ -190,6 +190,7 @@ def run(
 
     _journal_check(report, home_path)
     _provider_check(report, config, env)
+    _harness_check(report, config, home_path, env)
 
     return report
 
@@ -274,6 +275,33 @@ def _journal_check(report: Report, home: Path) -> None:
     report.add(
         "journal", "ok", f"{count} session{'s' if count != 1 else ''}, chains intact"
     )
+
+
+def _harness_check(
+    report: Report, config: Config | None, home: Path, env: Mapping[str, str] | None
+) -> None:
+    """What the harness promises, and whether this machine can keep it.
+
+    Every line is a real state: taint on or off, the isolation that was actually
+    found, whether an anchor exists for the newest session, and whether search
+    has a regex engine. A line that reads ok without a probe would be a claim.
+    """
+    from kraken.harness import isolation as isolation_mod
+
+    taint = str(config.get("harness.taint")) if config is not None else "on"
+    report.add("taint", taint, "origin-based; sources: web_search, web_extract, fetch, browser")
+
+    found = isolation_mod.detect(env=dict(env) if env is not None else None)
+    report.add("isolation", found.mode, isolation_mod.describe(found))
+
+    anchors = sorted((home / "anchors").glob("*.json")) if (home / "anchors").exists() else []
+    if anchors:
+        report.add("anchor", "ok", str(anchors[-1]))
+    else:
+        report.add("anchor", "unsigned-advisory", "no anchor written yet")
+
+    rg = shutil.which("rg")
+    report.add("search", "rgbinary" if rg else "literal-only", rg or "rg not found; search is literal")
 
 
 def _provider_check(
