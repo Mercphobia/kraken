@@ -57,9 +57,11 @@ def detect(env: dict[str, str] | None = None, probe_user: bool | None = None) ->
     want = source.get("KRAKEN_ISOLATION", "").strip()
     if want == "container":
         return Isolation("container", "podman run --rm")
-    if want == "user" or (want == "" and probe_user is None):
-        if want == "user" or (probe_user is None and _probe_user(AGENT_USER)):
-            return Isolation("user", f"sudo -n -u {AGENT_USER}")
+    if want == "user":
+        return Isolation("user", f"sudo -n -u {AGENT_USER}")
+    probe = _probe_user(AGENT_USER) if probe_user is None else probe_user
+    if probe:
+        return Isolation("user", f"sudo -n -u {AGENT_USER}")
     return Isolation("none", "no separate user or container runtime")
 
 
