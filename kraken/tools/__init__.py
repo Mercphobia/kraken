@@ -32,6 +32,9 @@ class ToolSpec:
     impl: Literal["rust", "python"]
     version: str = "1.0"
     tags: tuple[str, ...] = field(default_factory=tuple)
+    # True for tools that carry data written by someone else (the web). The
+    # harness marks the session tainted when one of these returns.
+    taint_origin: bool = False
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -445,6 +448,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         schema=WEB_SEARCH_SCHEMA,
         impl="python",
         tags=("tier2",),
+        taint_origin=True,
     ),
     ToolSpec(
         name="web_extract",
@@ -455,6 +459,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         schema=WEB_EXTRACT_SCHEMA,
         impl="python",
         tags=("tier2",),
+        taint_origin=True,
     ),
     ToolSpec(
         name="fetch",
@@ -465,6 +470,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         schema=FETCH_SCHEMA,
         impl="python",
         tags=("tier2",),
+        taint_origin=True,
     ),
     ToolSpec(
         name="todo",
@@ -518,6 +524,7 @@ CATALOG: tuple[ToolSpec, ...] = (
         reversible=False,
         schema=BROWSER_SCHEMA,
         impl="python",
+        taint_origin=True,
         tags=("tier4",),
     ),
 )

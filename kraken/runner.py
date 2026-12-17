@@ -29,7 +29,7 @@ from pathlib import Path
 from kraken.clock import SystemClock
 from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.delegate import Delegator
-from kraken.harness import approval, audit, wiring
+from kraken.harness import approval, audit, taint, wiring
 from kraken.journal import Journal
 from kraken.knowledge import KnowledgeStore
 from kraken.loop import Budget, Loop
@@ -122,6 +122,8 @@ def build_loop(
 
     mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
     source_env = env if env is not None else dict(os.environ)
+    taint_enabled = str(config.get("harness.taint") or "on") != "off"
+    taint_state = taint.TaintState()
     tools = wiring.AuditedTools(
         audit.Audit(journal, clock, secrets=_secrets(config, source_env)),
         mode=mode,
@@ -135,6 +137,8 @@ def build_loop(
         allow=tuple(_str_list(config, "harness.allow")),
         tool_env=tuple(_str_list(config, "harness.tool_env")),
         control_root=Path(home),
+        taint_state=taint_state,
+        taint_enabled=taint_enabled,
     )
     environment = {
         "os": sys.platform,

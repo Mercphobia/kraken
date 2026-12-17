@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from kraken.harness import approval, audit, sandbox
+from kraken.harness import approval, audit, sandbox, taint
 from kraken.harness.execute import Approver, Executed, execute_tool
 from kraken.loop import ToolOutcome
 from kraken.provider import ToolCall
@@ -77,6 +77,8 @@ class AuditedTools:
         tool_env: tuple[str, ...] = (),
         tainted: Callable[[], bool] | None = None,
         control_root: Path | None = None,
+        taint_state: taint.TaintState | None = None,
+        taint_enabled: bool = True,
     ) -> None:
         self.audit_trail = audit_trail
         self.mode = mode
@@ -96,6 +98,8 @@ class AuditedTools:
         # files the engine owns.
         self.tainted = tainted
         self.control_root = Path(control_root) if control_root is not None else None
+        self.taint_state = taint_state
+        self.taint_enabled = taint_enabled
         # Set after construction by whoever builds the loop: the delegator
         # executes through this same callable, so neither can be built
         # fully before the other exists.
@@ -137,11 +141,20 @@ class AuditedTools:
             guard=guard,
             env=environment,
             allow=self.allow,
-            tainted=bool(self.tainted()) if self.tainted is not None else False,
+            tainted=_is_tainted(self),
             control_file=_is_control_file(call, self.control_root),
+            taint_state=self.taint_state,
+            taint_enabled=self.taint_enabled,
         )
         self.executed.append(result)
         return ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+
+
+def _is_tainted(tools: AuditedTools) -> bool:
+    """Callable hook, bool, or the shared state object: any one of them may be set."""
+    if tools.tainted is not None:
+        return bool(tools.tainted()) if callable(tools.tainted) else bool(tools.tainted)
+    return tools.taint_state.on if tools.taint_state is not None else False
 
 
 def _is_control_file(call: ToolCall, root: Path | None) -> bool:

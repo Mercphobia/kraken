@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from kraken.harness import approval, audit, run
+from kraken.harness import approval, audit, run, taint
 from kraken.tools import ToolSpec
 
 
@@ -71,6 +71,8 @@ def execute_tool(
     allow: tuple[str, ...] = (),
     tainted: bool = False,
     control_file: bool = False,
+    taint_state: taint.TaintState | None = None,
+    taint_enabled: bool = True,
 ) -> Executed:
     """Run one call, or record why it did not run.
 
@@ -117,6 +119,12 @@ def execute_tool(
         return _skip(call, audit_trail, str(error))
 
     text = run.text_for_model(result)
+    if spec.taint_origin and taint_state is not None and taint_enabled:
+        # Record the origin before the model sees the text. The wrapped form is
+        # what goes into the journal too: it is what the model was given.
+        taint_state.mark()
+        audit_trail.journal.append("taint.set", {"tool": spec.name, "call_id": call.id})
+        text = taint.wrap(text, tool=spec.name, call_id=call.id, nonce=taint.new_nonce())
     audit_trail.tool_result_note(call.id, spec.name, result.ok, text)
     return Executed(text=text, ms=0, ran=True)
 
