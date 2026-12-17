@@ -15,6 +15,7 @@ silently teaches the model nothing and burns the budget anyway.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import dataclass, field
@@ -130,6 +131,8 @@ class Loop:
         # Built once, here, and reused for every request in this turn.
         system = self.prompt_builder() if self.prompt_builder is not None else self.system
         seen_calls: dict[str, int] = {}
+        seen_results: dict[str, int] = {}
+        recent_results: list[str] = []
         answer = ""
         reason = "stop"
         budget_kind = ""
@@ -192,13 +195,6 @@ class Loop:
                     signature = _signature(call)
                     count = seen_calls.get(signature, 0) + 1
                     seen_calls[signature] = count
-                    if count >= 3:
-                        self.journal.append(
-                            "tool.repeated",
-                            {"name": call.name, "count": count, "turn": turn},
-                        )
-                        reason = "loop_detected"
-                        break
 
                     self.budget.tool_calls += 1
                     # The call record belongs to the harness (docs/15-solid.md:
@@ -207,6 +203,35 @@ class Loop:
                     # for one call, and the second one lacked the risk field --
                     # so a replay could not tell which record was the real one.
                     outcome = self.execute(call)
+                    # Loop detection is keyed on (args, result hash): an
+                    # identical call that returns a different answer is
+                    # progress, and an alternating A,B,A,B is a loop even
+                    # though no single call repeats three times.
+                    result_key = signature + "\x00" + hashlib.sha256(
+                        outcome.text.encode("utf-8", "replace")
+                    ).hexdigest()
+                    same = seen_results.get(result_key, 0) + 1
+                    seen_results[result_key] = same
+                    recent_results.append(result_key)
+                    if same >= 3:
+                        self.journal.append(
+                            "tool.repeated",
+                            {"name": call.name, "count": same, "turn": turn},
+                        )
+                        reason = "loop_detected"
+                        break
+                    if (
+                        len(recent_results) >= 4
+                        and recent_results[-4] == recent_results[-2]
+                        and recent_results[-3] == recent_results[-1]
+                        and recent_results[-4] != recent_results[-3]
+                    ):
+                        self.journal.append(
+                            "tool.repeated",
+                            {"name": call.name, "turn": turn, "pattern": "abab"},
+                        )
+                        reason = "loop_detected"
+                        break
                     if count > 1:
                         outcome_text = (
                             f"{outcome.text}\n\n[repeated call: {call.name} with identical "

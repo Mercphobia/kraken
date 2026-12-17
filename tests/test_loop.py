@@ -178,7 +178,9 @@ def test_identical_call_three_times_stops_the_turn(tmp_path: Path) -> None:
     loop, journal, _provider, executed = make_loop(tmp_path, script)
     result = loop.run("loop forever")
     assert result.reason == "loop_detected"
-    assert len(executed) == 2
+    # v2 keys the detector on (args, result hash): the third call runs, its
+    # result matches the previous two, and that is when the loop is proven.
+    assert len(executed) == 3
     assert "tool.repeated" in kinds(journal)
 
 
@@ -330,3 +332,20 @@ def test_a_cancel_after_the_reply_does_not_run_the_tool(tmp_path: Path) -> None:
     assert result.reason == "cancelled"
     assert executed == [], "a cancelled turn must not start a side effect"
     assert kinds(journal) == ["turn.start", "turn.cancelled", "turn.end"]
+
+
+def test_an_alternating_abab_pattern_is_a_loop(tmp_path: Path) -> None:
+    a = ToolCall(id="c1", name="read", arguments={"path": "a"})
+    b = ToolCall(id="c2", name="read", arguments={"path": "b"})
+    script = [
+        Reply(text="", tool_calls=[a]),
+        Reply(text="", tool_calls=[b]),
+        Reply(text="", tool_calls=[ToolCall(id="c3", name="read", arguments={"path": "a"})]),
+        Reply(text="", tool_calls=[ToolCall(id="c4", name="read", arguments={"path": "b"})]),
+        Reply(text="done"),
+    ]
+    loop, journal, _provider, _executed = make_loop(tmp_path, script)
+    result = loop.run("ping pong")
+    assert result.reason == "loop_detected"
+    payloads = [record.payload for record in journal.read_all() if record.kind == "tool.repeated"]
+    assert any(payload.get("pattern") == "abab" for payload in payloads)
