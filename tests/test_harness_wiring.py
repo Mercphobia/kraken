@@ -208,12 +208,13 @@ def test_the_sandbox_cleans_the_shell_environment(
     assert "absent" in outcome.text
 
 
-def test_without_the_sandbox_the_environment_is_inherited(
+def test_without_the_sandbox_kraken_env_is_still_not_forwarded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # docs/07-harness.md: KRAKEN_* never reaches a tool process, sandbox or not.
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    monkeypatch.setenv("KRAKEN_AUDIT_SECRET", "visible-without-confinement")
+    monkeypatch.setenv("KRAKEN_AUDIT_SECRET", "hidden-value")
     tools, _ = make_tools(tmp_path, workspace=workspace, confine=False, mode=approval.Mode.AUTO)
 
     outcome = tools(
@@ -221,4 +222,4 @@ def test_without_the_sandbox_the_environment_is_inherited(
     )
 
     assert outcome.ok is True
-    assert "visible-without-confinement" in outcome.text
+    assert "hidden-value" not in outcome.text

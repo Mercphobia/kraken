@@ -8,6 +8,7 @@ same three steps is two chances for the journal to disagree with itself.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from kraken.harness import approval, audit, sandbox
@@ -72,6 +73,10 @@ class AuditedTools:
         home: Path | None = None,
         workspace: Path | None = None,
         confine: bool = False,
+        allow: tuple[str, ...] = (),
+        tool_env: tuple[str, ...] = (),
+        tainted: Callable[[], bool] | None = None,
+        control_root: Path | None = None,
     ) -> None:
         self.audit_trail = audit_trail
         self.mode = mode
@@ -84,6 +89,13 @@ class AuditedTools:
         # a harness that was handed no project root.
         self.workspace = Path(workspace) if workspace is not None else None
         self.confine = confine
+        self.allow = tuple(allow)
+        self.tool_env = tuple(tool_env)
+        # Both are hooks the engine wires once the taint state exists:
+        # a callable for "is this session tainted", and the directory whose
+        # files the engine owns.
+        self.tainted = tainted
+        self.control_root = Path(control_root) if control_root is not None else None
         # Set after construction by whoever builds the loop: the delegator
         # executes through this same callable, so neither can be built
         # fully before the other exists.
@@ -97,14 +109,14 @@ class AuditedTools:
             else None
         )
         guard = None
-        environment = None
+        # The environment is always cleaned: KRAKEN_* never reaches a tool
+        # process, sandbox or not, and `harness.tool_env` names the only extra
+        # variables that pass through.
+        environment = sandbox.clean_environment(
+            extra={name: os.environ[name] for name in self.tool_env if name in os.environ}
+        )
         if self.confine and self.workspace is not None:
             workspace = self.workspace
-            # The sandbox promise has two halves: the path cage below, and an
-            # environment that does not carry the parent's credentials. Passing
-            # a cleaned map to the binary is the half that used to be declared
-            # in docs/07 and never wired.
-            environment = sandbox.clean_environment()
 
             def guard(candidate) -> str | None:
                 blocked = outside_workspace(workspace, candidate.name, candidate.arguments)
@@ -124,9 +136,34 @@ class AuditedTools:
             inside_workspace=outside is None,
             guard=guard,
             env=environment,
+            allow=self.allow,
+            tainted=bool(self.tainted()) if self.tainted is not None else False,
+            control_file=_is_control_file(call, self.control_root),
         )
         self.executed.append(result)
         return ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+
+
+def _is_control_file(call: ToolCall, root: Path | None) -> bool:
+    """Whether a write/edit target is a file the engine owns.
+
+    Ownership is the directory the engine writes its own state into, not a list
+    of names: a file inside the config home is the engine's whether it is called
+    config.toml or anything else.
+    """
+    if root is None or call.name not in ("write", "edit"):
+        return False
+    value = call.arguments.get("path")
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        target = Path(value).expanduser()
+        if not target.is_absolute():
+            target = Path.cwd() / target
+        target.resolve().relative_to(root.expanduser().resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 __all__ = ["Approver", "AuditedTools", "Executed", "catalog_specs", "execute_tool"]

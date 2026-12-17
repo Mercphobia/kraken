@@ -20,6 +20,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import IO, Iterable
 
@@ -38,6 +39,18 @@ from kraken.session import Session, SessionStore
 from kraken.tools import CATALOG, ToolSpec
 
 CATALOG_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in CATALOG}
+
+# Fixed vocabulary for the reason a client shows next to an approval prompt.
+_RISK_REASON = {
+    "exec": "irreversible",
+    "write": "outside_workspace",
+    "destructive": "destructive",
+    "net": "internal_host",
+}
+
+
+def _reason_for_risk(risk: str) -> str:
+    return _RISK_REASON.get(risk, "irreversible")
 
 # Queue markers. EOF ends the request loop and an approval wait; CANCEL wakes
 # an approval wait so a cancelled turn cannot leave the harness blocked on a
@@ -149,6 +162,10 @@ class StdioServer:
 
         self._loop.execute = execute
 
+    def _approval_timeout(self) -> float:
+        value = self.config.get("harness.approval_timeout_s") if self.config is not None else None
+        return float(value) if isinstance(value, int) and value > 0 else 300.0
+
     def _ask(self, request: approval.Request, summary: str) -> str | None:
         """Ask the client and wait for the answer for this call only.
 
@@ -170,11 +187,19 @@ class StdioServer:
                 return "deny"
             self.emit(
                 wire.approval_request(
-                    request.call_id, summary, f"{request.tool.risk} needs a person"
+                    request.call_id, summary, _reason_for_risk(request.tool.risk)
                 )
             )
+            deadline = time.monotonic() + self._approval_timeout()
             while True:
-                item = self._inbox.get()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # Silence past the deadline is not consent (docs/07).
+                    return None
+                try:
+                    item = self._inbox.get(timeout=remaining)
+                except queue.Empty:
+                    return None
                 if item is _EOF:
                     # Put it back so the request loop also stops.
                     self._inbox.put(_EOF)

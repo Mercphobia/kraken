@@ -143,19 +143,23 @@ def test_failure_is_recorded_as_tool_error_not_result(tmp_path: Path) -> None:
     assert "permission denied" in str(error["message"])
 
 
-def test_result_records_summary_not_full_output(tmp_path: Path) -> None:
+def test_result_records_the_text_capped_and_a_summary(tmp_path: Path) -> None:
     audit, journal = make_audit(tmp_path)
     audit.tool_call(
         call_id="c1",
         name="read",
         arguments={"path": "a"},
         risk="read",
-        body=lambda: "x" * 10_000,
+        body=lambda: "x" * 40_000,
     )
     result = journal.read_all()[1].payload
-    # Journal is evidence, not a transcript.
-    assert result["bytes"] == 10_000
-    assert "text" not in result or len(str(result.get("text", ""))) <= 200
+    # Resume and replay read the text the model saw back from the journal, so it
+    # is stored -- capped at the tool contract's 32 KB. The summary stays short
+    # for clients that render one line.
+    assert result["bytes"] == 40_000
+    assert len(result["text"]) == 32_768
+    assert result["truncated_summary"] is True
+    assert len(result["summary"]) == 200
 
 
 def test_result_records_duration(tmp_path: Path) -> None:

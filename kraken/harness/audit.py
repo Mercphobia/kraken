@@ -12,7 +12,7 @@ the journal is evidence, not a transcript.
 from __future__ import annotations
 
 import time
-from typing import Callable, TypeVar, cast
+from typing import Callable, Sequence, TypeVar, cast
 
 from kraken.clock import Clock
 from kraken.journal import Journal, Payload
@@ -22,16 +22,21 @@ REDACTED = "[REDACTED]"
 # How much of a result summary is kept. Enough to recognise the output, not
 # enough to make the journal a copy of it.
 SUMMARY_LIMIT = 200
+# The full text the model saw, capped at the tool contract's 32 KB. Resume and
+# replay need exactly this, so a summary alone is not enough.
+TEXT_LIMIT = 32_768
 
 T = TypeVar("T")
 
 
-def redact(value: object) -> object:
+def redact(value: object, secrets: Sequence[str] = ()) -> object:
     """Replace credential-shaped values, walking nested dicts and lists.
 
-    Matching is on the name, case-insensitively and by substring: `API_KEY`,
-    `github_token` and `clientSecret` all qualify, because a redactor that only
-    knows exact spellings is redacting the examples in its own test.
+    Two layers. Matching by name is case-insensitive and by substring: `API_KEY`,
+    `github_token` and `clientSecret` all qualify. Matching by value replaces
+    the exact strings the operator configured as secrets wherever they appear,
+    which is the only thing that catches a token inside a shell command string
+    whose key is `cmd`.
     """
     if isinstance(value, dict):
         cleaned: dict[str, object] = {}
@@ -40,21 +45,34 @@ def redact(value: object) -> object:
             if any(marker in lowered for marker in SECRET_MARKERS):
                 cleaned[key] = REDACTED
             else:
-                cleaned[key] = redact(item)
+                cleaned[key] = redact(item, secrets)
         # Every branch above returns JSON-serialisable data by construction:
         # str for a redacted value, and the same walk for everything else.
         return cast(Payload, cleaned)
     if isinstance(value, list):
-        return [redact(item) for item in value]
+        return [redact(item, secrets) for item in value]
+    if isinstance(value, str) and secrets:
+        return scrub(value, secrets)
     return value
+
+
+def scrub(text: str, secrets: Sequence[str]) -> str:
+    """Replace every exact configured secret value inside a string."""
+    for secret in secrets:
+        if secret and secret in text:
+            text = text.replace(secret, REDACTED)
+    return text
 
 
 class Audit:
     """Every journal write the harness makes, in one place."""
 
-    def __init__(self, journal: Journal, clock: Clock) -> None:
+    def __init__(self, journal: Journal, clock: Clock, secrets: Sequence[str] = ()) -> None:
         self.journal = journal
         self.clock = clock
+        # Exact values the operator declared secret (`harness.redact_env` plus
+        # the provider's API key variable). Empty in most tests.
+        self.secrets = tuple(secret for secret in secrets if secret)
 
     def tool_call(
         self,
@@ -74,7 +92,7 @@ class Audit:
             {
                 "call_id": call_id,
                 "name": name,
-                "arguments": redact(arguments),
+                "arguments": redact(arguments, self.secrets),
                 "risk": risk,
             },
         )
@@ -97,6 +115,7 @@ class Audit:
 
         elapsed = int((time.monotonic() - started) * 1000)
         rendered = "" if text is None else str(text)
+        rendered = scrub(rendered, self.secrets)
         self.journal.append(
             "tool.result",
             {
@@ -105,6 +124,7 @@ class Audit:
                 "bytes": len(rendered.encode("utf-8")),
                 "summary": rendered[:SUMMARY_LIMIT],
                 "truncated_summary": len(rendered) > SUMMARY_LIMIT,
+                "text": rendered[:TEXT_LIMIT],
                 "ms": elapsed,
             },
         )
@@ -128,22 +148,28 @@ class Audit:
             {
                 "call_id": call_id,
                 "name": name,
-                "arguments": redact(arguments),
+                "arguments": redact(arguments, self.secrets),
                 "risk": risk,
             },
         )
 
     def tool_result_note(self, call_id: str, name: str, ok: bool, text: str) -> None:
-        """`tool.result` as a summary: the journal is evidence, not a transcript."""
+        """`tool.result` with the text the model saw, so resume and replay read it back.
+
+        `text` is capped at the tool contract's 32 KB; the summary stays as the
+        one-line form clients render.
+        """
+        clean = scrub(text, self.secrets)
         self.journal.append(
             "tool.result",
             {
                 "call_id": call_id,
                 "name": name,
                 "ok": ok,
-                "bytes": len(text.encode("utf-8")),
-                "summary": text[:SUMMARY_LIMIT],
-                "truncated_summary": len(text) > SUMMARY_LIMIT,
+                "bytes": len(clean.encode("utf-8")),
+                "summary": clean[:SUMMARY_LIMIT],
+                "truncated_summary": len(clean) > SUMMARY_LIMIT,
+                "text": clean[:TEXT_LIMIT],
             },
         )
 
@@ -154,7 +180,7 @@ class Audit:
                 "call_id": call_id,
                 # The summary reaches the client and this file, so credential
                 # values must already be gone when it gets here.
-                "summary": _redact_text(summary),
+                "summary": _redact_text(summary, self.secrets),
                 "reason": reason,
             },
         )
@@ -177,7 +203,7 @@ class Audit:
         self.journal.append("tool.repeated", {"name": name, "count": count})
 
 
-def _redact_text(text: str) -> str:
+def _redact_text(text: str, secrets: Sequence[str] = ()) -> str:
     """Best-effort redaction of a rendered string.
 
     A summary is already built from redacted arguments by the approval layer;
@@ -195,7 +221,8 @@ def _redact_text(text: str) -> str:
     # A bearer token has no key= name anywhere near it, so the named-value rule
     # above cannot see it. This one matches the credential shape instead.
     bearer = re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE)
-    return bearer.sub(lambda match: f"{match.group(1)} {REDACTED}", text)
+    text = bearer.sub(lambda match: f"{match.group(1)} {REDACTED}", text)
+    return scrub(text, secrets)
 
 
 def payload_kind(record: Payload) -> str | None:

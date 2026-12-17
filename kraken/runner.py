@@ -68,6 +68,27 @@ def _limit(config: Config, key: str, fallback: int) -> int:
     return value if isinstance(value, int) else fallback
 
 
+def _str_list(config: Config, key: str) -> list[str]:
+    value = config.get(key)
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, str)]
+    return []
+
+
+def _secrets(config: Config, env: dict[str, str]) -> tuple[str, ...]:
+    """Exact values the journal must redact wherever they appear.
+
+    `harness.redact_env` names variables; the provider's API key variable is
+    always one of them, because a bearer token inside a shell command string
+    has no `token=` name for the name-based redactor to see.
+    """
+    names = _str_list(config, "harness.redact_env")
+    key_env = config.get("provider.api_key_env")
+    if isinstance(key_env, str) and key_env and key_env not in names:
+        names.append(key_env)
+    return tuple(value for name in names if (value := env.get(name)))
+
+
 def _binary_hint() -> str:
     from kraken import toolproc
 
@@ -100,8 +121,9 @@ def build_loop(
     journal = store.journal_for(session.id)
 
     mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
+    source_env = env if env is not None else dict(os.environ)
     tools = wiring.AuditedTools(
-        audit.Audit(journal, clock),
+        audit.Audit(journal, clock, secrets=_secrets(config, source_env)),
         mode=mode,
         approver=approver,
         home=home,
@@ -110,6 +132,9 @@ def build_loop(
         # to. Without it every write counted as inside, so nothing was asked.
         workspace=Path.cwd(),
         confine=bool(config.get("harness.sandbox")),
+        allow=tuple(_str_list(config, "harness.allow")),
+        tool_env=tuple(_str_list(config, "harness.tool_env")),
+        control_root=Path(home),
     )
     environment = {
         "os": sys.platform,

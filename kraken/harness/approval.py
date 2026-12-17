@@ -22,10 +22,22 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from enum import Enum
+from typing import Sequence
 
 from kraken.tools import ToolSpec
 
 SECRET_MARKERS = ("key", "token", "secret", "password", "credential")
+
+# The fixed vocabulary for `approval.request.reason`. A client renders it, so a
+# free-form string would put a sentence there nobody agreed on.
+REASONS = (
+    "irreversible",
+    "outside_workspace",
+    "destructive",
+    "internal_host",
+    "tainted",
+    "control_file",
+)
 
 
 class Mode(str, Enum):
@@ -74,7 +86,7 @@ class Decision:
     def outcome(self) -> Outcome:
         if not self.allowed:
             return Outcome.DENIED
-        if self.reason == "approved":
+        if self.reason in ("approved", "allow_rule"):
             return Outcome.APPROVED
         return Outcome.RUN
 
@@ -102,10 +114,31 @@ def _redact(value: object) -> object:
     return value
 
 
-def needs_approval(request: Request, mode: Mode, inside_workspace: bool) -> bool:
-    """Whether this call must be confirmed before it runs.
+def matches_allow(request: Request, allow: Sequence[str]) -> bool:
+    """An exact match between an operator-written rule and the command string.
 
-    The table from docs/07-harness.md, and nothing beyond it:
+    Only `exec` calls with a string `cmd` can match. `git status; rm x` is not
+    `git status`, so it keeps asking; a rule never refuses anything, it only
+    removes the question for that exact command.
+    """
+    command = request.arguments.get("cmd")
+    if not isinstance(command, str):
+        return False
+    return command in allow
+
+
+def approval_reason(
+    request: Request,
+    mode: Mode,
+    inside_workspace: bool,
+    *,
+    tainted: bool = False,
+    control_file: bool = False,
+    allow: Sequence[str] = (),
+) -> str | None:
+    """Why a person must be asked, or None when the call may run.
+
+    The table from the harness plan, and nothing beyond it:
 
         read         -> no
         write        -> only outside the workspace
@@ -113,26 +146,58 @@ def needs_approval(request: Request, mode: Mode, inside_workspace: bool) -> bool
         exec         -> only when it cannot be undone
         destructive  -> always
 
-    `auto` answers "no" here for every trigger the mode covers. It differs from
-    `ask` in whether a person is asked, not in what is recorded.
+    `tainted` and `control_file` are not skipped by `auto`: a session that read
+    data from outside this machine, and a write to a file the engine owns, ask
+    even when the operator asked not to be.
     """
+    if tainted:
+        return "tainted"
+    if control_file:
+        return "control_file"
     if mode is Mode.AUTO:
-        return False
+        return None
 
     risk = request.tool.risk
     if risk == "read":
-        return False
+        return None
     if risk == "destructive":
-        return True
+        return "destructive"
     if risk == "write":
-        return not inside_workspace
+        return None if inside_workspace else "outside_workspace"
     if risk == "net":
-        return _targets_internal_host(request.arguments)
+        return "internal_host" if _targets_internal_host(request.arguments) else None
     if risk == "exec":
-        return not request.tool.reversible
-    # An unknown risk is a declaration bug, and running it silently would be the
-    # wrong direction to guess in.
-    return True
+        if request.tool.reversible:
+            return None
+        if matches_allow(request, allow):
+            return None
+        return "irreversible"
+    # An unknown risk is a declaration bug, and running it silently would be
+    # the wrong direction to guess in.
+    return "unknown_risk"
+
+
+def needs_approval(
+    request: Request,
+    mode: Mode,
+    inside_workspace: bool,
+    *,
+    tainted: bool = False,
+    control_file: bool = False,
+    allow: Sequence[str] = (),
+) -> bool:
+    """Whether this call must be confirmed before it runs."""
+    return (
+        approval_reason(
+            request,
+            mode,
+            inside_workspace,
+            tainted=tainted,
+            control_file=control_file,
+            allow=allow,
+        )
+        is not None
+    )
 
 
 INTERNAL_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")

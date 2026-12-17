@@ -68,6 +68,9 @@ def execute_tool(
     delegate_fn=None,  # Callable[[str], str] | None, forwarded to the tool runner
     guard: Callable[[Call], str | None] | None = None,
     env: dict[str, str] | None = None,
+    allow: tuple[str, ...] = (),
+    tainted: bool = False,
+    control_file: bool = False,
 ) -> Executed:
     """Run one call, or record why it did not run.
 
@@ -89,7 +92,16 @@ def execute_tool(
             return _skip(call, audit_trail, blocked)
 
     request = approval.Request(call_id=call.id, tool=spec, arguments=call.arguments)
-    decision = _decide(request, mode, approver, inside_workspace, audit_trail)
+    decision = _decide(
+        request,
+        mode,
+        approver,
+        inside_workspace,
+        audit_trail,
+        allow=allow,
+        tainted=tainted,
+        control_file=control_file,
+    )
     audit_trail.approval_decision(call.id, decision.allowed, decision.reason)
     if not decision.allowed:
         return _skip(call, audit_trail, decision.reason)
@@ -115,15 +127,39 @@ def _decide(
     approver: Approver | None,
     inside_workspace: bool,
     audit_trail: audit.Audit,
+    *,
+    allow: tuple[str, ...] = (),
+    tainted: bool = False,
+    control_file: bool = False,
 ) -> approval.Decision:
-    if not approval.needs_approval(request, mode, inside_workspace):
+    reason = approval.approval_reason(
+        request,
+        mode,
+        inside_workspace,
+        tainted=tainted,
+        control_file=control_file,
+        allow=allow,
+    )
+    if reason is None:
+        # An exact allow rule only removes the question; the decision still says
+        # which way it was removed (`allow-rule`), so the journal can tell an
+        # operator-written rule from a person pressing yes.
+        if (
+            mode is approval.Mode.ASK
+            and request.tool.risk == "exec"
+            and not request.tool.reversible
+            and approval.matches_allow(request, allow)
+        ):
+            return approval.Decision(request.call_id, True, "allow_rule")
         return approval.approve(request, "approve", mode)
     summary = request.summary()
-    audit_trail.approval_request(
-        request.call_id, summary, f"{request.tool.risk} needs a person"
-    )
+    audit_trail.approval_request(request.call_id, summary, reason)
     answer = approver(request, summary) if approver is not None else None
-    return approval.approve(request, answer, mode)
+    # `tainted` and `control_file` are the two triggers `auto` does not skip,
+    # so silence there is silence, not consent: the auto shortcut would approve
+    # without an answer and the trigger would mean nothing.
+    deciding_mode = approval.Mode.ASK if reason in ("tainted", "control_file") else mode
+    return approval.approve(request, answer, deciding_mode)
 
 
 def _skip(call: Call, audit_trail: audit.Audit, reason: str) -> Executed:
