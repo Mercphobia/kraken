@@ -107,3 +107,10 @@ test("a pasted line reaches the editor as one submission", () => {
   }
   assert.equal(submitted, "hello world");
 });
+
+test("the files picker sees its keys and Escape still closes it", () => {
+  const ctx = { overlay: "files" as const, dockOpen: false };
+  assert.deepEqual(routeKey(ctx, parseKey("a")), { type: "files", raw: "a" });
+  assert.deepEqual(routeKey(ctx, parseKey("\x1b[A")), { type: "files", raw: "\x1b[A" });
+  assert.deepEqual(routeKey(ctx, parseKey("\x1b")), { type: "close-panel" });
+});

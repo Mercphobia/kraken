@@ -29,6 +29,9 @@ export type Glyphs = {
   spinner: string;
   // Separator between footer facts.
   sep: string;
+  // Kraken logo, two lines of half-block pixel art (8 cells wide). Empty in
+  // ASCII: the wordmark in the startup block is the logo there.
+  logo: string[];
 };
 
 export const UNICODE_GLYPHS: Glyphs = {
@@ -44,6 +47,12 @@ export const UNICODE_GLYPHS: Glyphs = {
   v: "\u2502",
   spinner: "\u280b",
   sep: "\u00b7",
+  // A small kraken: round mantle on top, tentacles below.
+  //   ..####..
+  //   .######.
+  //   #.####.#
+  //   #.#..#.#
+  logo: [" \u2584\u2588\u2588\u2588\u2588\u2584 ", "\u2588 \u2588\u2580\u2580\u2588 \u2588"],
 };
 
 export const ASCII_GLYPHS: Glyphs = {
@@ -59,6 +68,7 @@ export const ASCII_GLYPHS: Glyphs = {
   v: "|",
   spinner: "*",
   sep: "|",
+  logo: [],
 };
 
 // A glyph table is only usable when the terminal said UTF-8 and is not the

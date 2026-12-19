@@ -16,18 +16,21 @@ import {
   createTranscript,
   type Transcript,
 } from "../message.ts";
-import { createEditor, type EditorState } from "../editor.ts";
+import { applyKey, createEditor, type EditorState } from "../editor.ts";
 import {
   closedPanel,
   failPanel,
   fillPanel,
+  fuzzyPaths,
   openPanel,
   panelRequest,
   PANEL_KINDS,
   type PanelKind,
   type PanelState,
+  type FilesState,
 } from "../panels.ts";
 import { dockFromRequest, type DockState } from "../dock.ts";
+import { ASCII_GLYPHS, type Glyphs } from "../glyphs.ts";
 import { createPicker, pickerNext, type PickerState } from "../picker.ts";
 import type { WireEvent, WireRequest } from "../wire.ts";
 
@@ -55,11 +58,18 @@ export type UiState = {
   model: string;
   // A turn is running: the frame draws a working line and Escape cancels.
   busy: boolean;
+  // The glyph table this client drew with; the startup block reads the logo
+  // from it, so the transcript reducer needs the same table the renderer has.
+  glyphs: Glyphs;
+  // The `@` file picker while it is open: the filter typed into it and the
+  // highlighted row. Null when the picker is closed.
+  files: FilesState | null;
 };
 
 export type UiEvent =
   | WireEvent
   | { t: "ui.open-panel"; panel: PanelKind }
+  | { t: "ui.files-key"; raw: string }
   | { t: "ui.close-panel" }
   | { t: "ui.cycle-picker" }
   | { t: "ui.dock-tab" }
@@ -74,7 +84,7 @@ export function withEditor(state: UiState, editor: EditorState): UiState {
   return { ...state, editor };
 }
 
-export function createUiState(): UiState {
+export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
   return {
     transcript: createTranscript(),
     editor: createEditor(),
@@ -85,6 +95,7 @@ export function createUiState(): UiState {
       identity: closedPanel("identity"),
       replay: closedPanel("replay"),
       keys: closedPanel("keys"),
+      files: closedPanel("files"),
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),
@@ -96,6 +107,8 @@ export function createUiState(): UiState {
     session: "",
     model: "",
     busy: false,
+    glyphs,
+    files: null,
   };
 }
 
@@ -130,7 +143,7 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
       state: {
         ...state,
         tainted: event.on,
-        transcript: applyTranscriptEvent(state.transcript, event),
+        transcript: applyTranscriptEvent(state.transcript, event, state.glyphs),
       },
       send: [],
     };
@@ -139,13 +152,13 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
     return {
       state: {
         ...state,
-        transcript: applyTranscriptEvent(state.transcript, event),
+        transcript: applyTranscriptEvent(state.transcript, event, state.glyphs),
         dock: dockFromRequest(event, []),
       },
       send: [],
     };
   }
-  const transcript = applyTranscriptEvent(state.transcript, event);
+  const transcript = applyTranscriptEvent(state.transcript, event, state.glyphs);
   if (event.t === "turn.start") {
     return { state: { ...state, transcript, busy: true }, send: [] };
   }
@@ -188,12 +201,49 @@ export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOu
           overlay: panel,
           panels: { ...state.panels, [panel]: openPanel(panel) },
           pendingPanels: request !== null ? [...state.pendingPanels, panel] : state.pendingPanels,
+          files: panel === "files" ? { query: "", index: 0 } : state.files,
         },
         send: request !== null ? [request] : [],
       };
     }
     case "ui.close-panel":
-      return { state: { ...state, overlay: null }, send: [] };
+      return { state: { ...state, overlay: null, files: null }, send: [] };
+    case "ui.files-key": {
+      const { raw } = event as Extract<UiEvent, { t: "ui.files-key" }>;
+      if (state.files === null) return { state, send: [] };
+      const panel = state.panels.files;
+      const filtered = fuzzyPaths(panel.rows ?? [], state.files.query);
+      if (raw === "\x1b[A") {
+        const index = Math.max(0, state.files.index - 1);
+        return { state: { ...state, files: { ...state.files, index } }, send: [] };
+      }
+      if (raw === "\x1b[B") {
+        const index = Math.min(Math.max(0, filtered.length - 1), state.files.index + 1);
+        return { state: { ...state, files: { ...state.files, index } }, send: [] };
+      }
+      if (raw === "\x7f") {
+        const query = Array.from(state.files.query).slice(0, -1).join("");
+        return { state: { ...state, files: { query, index: 0 } }, send: [] };
+      }
+      if (raw === "\r" || raw === "\n") {
+        const chosen = filtered[Math.min(state.files.index, Math.max(0, filtered.length - 1))];
+        if (chosen === undefined) return { state, send: [] };
+        // The draft already holds the "@"; the pick lands after it with a
+        // trailing space so the next word does not glue onto the path.
+        const edited = applyKey(state.editor, `${chosen} `);
+        return {
+          state: { ...withEditor(state, edited.state), overlay: null, files: null },
+          send: [],
+        };
+      }
+      if (!raw.startsWith("\x1b") && !/[\x00-\x1f]/.test(raw)) {
+        return {
+          state: { ...state, files: { query: state.files.query + raw, index: 0 } },
+          send: [],
+        };
+      }
+      return { state, send: [] };
+    }
     case "ui.cycle-picker":
       return { state: { ...state, picker: pickerNext(state.picker) }, send: [] };
     case "ui.dock-tab":

@@ -116,8 +116,9 @@ Frame layout, top to bottom (pi-style):
  stdio | approval: ask | isolation: none | tokens left: 880 | TAINTED | model
 ```
 
-- **Startup block**: version, the keys that matter first, then `[Session]`,
-  `[Model]`, `[Harness]` sections in the bracketed style.
+- **Startup block**: the kraken logo (two lines of half-block pixel art in
+  UTF-8; the wordmark alone in ASCII), version, the keys that matter first,
+  then `[Session]`, `[Model]`, `[Harness]` sections in the bracketed style.
 - **Transcript**: user prompts and tool calls/results are full-width tinted
   bands instead of prefix markers; long lines wrap to the width, and a line
   that starts with a marker (`+`, `-`, a space) wraps under its own text.
@@ -125,6 +126,13 @@ Frame layout, top to bottom (pi-style):
   drops them.
 - **Working line**: spinner, `working`, and a rule while a turn is running.
   `Esc` cancels the running turn (pi's "escape interrupt").
+- **`!command`**: a line starting with `!` runs through the engine's audited
+  shell tool -- same approval, journal, and isolation a model call gets; the
+  client never executes anything itself. The output lands in the transcript.
+- **`@` file picker**: typing `@` opens the picker on the files panel
+  (`kraken slash files` lists the workspace, skipping .git/node_modules/venv);
+  type to filter (subsequence), Up/Down to move, Enter inserts the path into
+  the draft after the `@`, Esc closes.
 - **Dock**: pending approval -- summary, reason, diff (12 lines collapsed,
   `Tab` expands), hint `Tab ... | Alt+Y approve | Alt+N reject`. Truncation
   cuts diff content, never the hint.

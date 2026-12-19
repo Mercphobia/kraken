@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createTranscript, applyEvent } from "../src/message.ts";
+import { UNICODE_GLYPHS } from "../src/glyphs.ts";
 
 test("a full turn renders ready, prompt, then the streamed answer", () => {
   let t = createTranscript();
@@ -152,4 +153,12 @@ test("a summary that already names the tool is not prefixed twice", () => {
     risk: "exec",
   });
   assert.equal(t.lines[0].text, 'shell: {"cmd": "ls"}');
+});
+
+test("the startup block opens with the logo the glyph table carries", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }, UNICODE_GLYPHS);
+  assert.equal(t.lines[0].role, "logo");
+  assert.equal(t.lines[1].role, "logo");
+  assert.equal(t.lines[2].text, "kraken v0.1.0");
 });

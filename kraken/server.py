@@ -33,12 +33,60 @@ from kraken.journal import JournalError, new_id
 from kraken.knowledge import KnowledgeStore
 from kraken.loop import Loop
 from kraken.prompt import identity_for
-from kraken.provider import Provider, ProviderError, build_provider
+from kraken.provider import Provider, ProviderError, ToolCall, build_provider
 from kraken.replay import summarize
 from kraken.session import Session, SessionStore
 from kraken.tools import CATALOG, ToolSpec
 
 CATALOG_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in CATALOG}
+
+# Directories the `files` picker never walks: dependency and VCS trees are not
+# files the user is about to reference, and walking them makes the reply slow.
+_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "target",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        "dist",
+        "build",
+        ".next",
+    }
+)
+_FILES_LIMIT = 400
+
+
+def _fuzzy(text: str, query: str) -> bool:
+    """Subsequence match, case-insensitive: the query's letters appear in order."""
+    at = 0
+    lowered = text.lower()
+    for ch in query.lower():
+        found = lowered.find(ch, at)
+        if found < 0:
+            return False
+        at = found + 1
+    return True
+
+
+def _workspace_files(query: str, root: Path | None = None) -> list[str]:
+    """Relative paths under the engine's workspace, optionally fuzzy-filtered."""
+    base = Path.cwd() if root is None else root
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(name for name in dirnames if name not in _SKIP_DIRS)
+        relative_dir = Path(dirpath).relative_to(base)
+        for name in sorted(filenames):
+            relative = name if relative_dir == Path(".") else (relative_dir / name).as_posix()
+            if query and not _fuzzy(relative, query):
+                continue
+            found.append(relative)
+            if len(found) >= _FILES_LIMIT:
+                return found
+    return found
 
 # Fixed vocabulary for the reason a client shows next to an approval prompt.
 _RISK_REASON = {
@@ -431,6 +479,31 @@ class StdioServer:
         panels that render rows, plain lines for the replay summary. A
         command this server cannot answer keeps the honest error.
         """
+        if command == "shell":
+            # `!command` from a client: run it through the same audited shell
+            # tool a model call uses -- approval, journal, isolation and all.
+            # The client never executes anything itself (docs/08).
+            if self._loop is None:
+                self.emit(wire.slash_result(False, 2, stderr="shell: engine not wired"))
+                return
+            script = args.strip()
+            if script == "":
+                self.emit(wire.slash_result(False, 2, stderr="shell: no command"))
+                return
+            call = ToolCall(id=new_id(SystemClock().now_ms()), name="shell", arguments={"cmd": script})
+            outcome = self._loop.execute(call)
+            self.emit(
+                wire.slash_result(
+                    outcome.ok,
+                    0 if outcome.ok else 1,
+                    stdout=outcome.text,
+                    stderr="" if outcome.ok else outcome.text,
+                )
+            )
+            return
+        if command == "files":
+            self.emit(wire.slash_result(True, 0, stdout=json.dumps(_workspace_files(args))))
+            return
         if command == "untaint":
             # Only the user clears taint. The model has no tool for this, and
             # the record says who did it: `taint.clear` with no tool or call.

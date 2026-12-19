@@ -107,6 +107,7 @@ export type UiAction =
   | { type: "dock-tab" }
   | { type: "dock-decide"; approved: boolean }
   | { type: "cancel" }
+  | { type: "files"; raw: string }
   | { type: "editor"; raw: string }
   | { type: "none" };
 
@@ -126,6 +127,9 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (key.name === "escape" && !key.ctrl && !key.alt && ctx.overlay !== null) {
     return { type: "close-panel" };
   }
+  // The `@` file picker sees every key while it is open: letters filter,
+  // arrows move, Enter inserts, Backspace deletes from the filter.
+  if (ctx.overlay === "files") return { type: "files", raw: key.raw };
   // A panel is modal for plain keys: they do nothing, and above all they
   // do not fall through to the editor behind the panel.
   if (ctx.overlay !== null) return { type: "none" };

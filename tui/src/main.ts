@@ -18,7 +18,7 @@ import { parseEvent, serializeRequest, type WireEvent, type WireRequest } from "
 import { applyKey } from "./editor.ts";
 import { createUiState, reduce, withEditor, type UiEvent } from "./state/ui.ts";
 import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
-import { renderPanel } from "./panels.ts";
+import { renderFiles, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
@@ -81,9 +81,16 @@ function plainLine(line: Line): string {
   return line.text;
 }
 
-function requestForLine(line: string): WireRequest | null {
+// One input line becomes one wire request. `/name args` is a slash command,
+// `!cmd` is a shell command run by the engine through its audited shell tool
+// (the client never executes anything itself), anything else is a prompt.
+export function requestForLine(line: string): WireRequest | null {
   const trimmed = line.trim();
   if (trimmed === "") return null;
+  if (trimmed.startsWith("!")) {
+    const command = trimmed.slice(1).trim();
+    return command === "" ? null : { t: "slash", command: "shell", args: command };
+  }
   if (trimmed.startsWith("/")) {
     const [command, ...rest] = trimmed.slice(1).split(/\s+/);
     return { t: "slash", command, args: rest.join(" ") };
@@ -158,7 +165,7 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     engine.onClose((code) => done(code, null));
     engine.onError((error) => done(null, error));
   });
-  let ui = createUiState();
+  let ui = createUiState(glyphs);
   let prev: ScreenBuffer | null = null;
   let stopped = false;
   let exitRequested = false;
@@ -169,7 +176,12 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       lines: ui.transcript.lines,
       input: ui.editor.text,
       cursor: ui.editor.cursor,
-      overlayLines: ui.overlay !== null ? renderPanel(ui.panels[ui.overlay]) : undefined,
+      overlayLines:
+        ui.overlay === "files"
+          ? renderFiles(ui.panels.files, ui.files)
+          : ui.overlay !== null
+            ? renderPanel(ui.panels[ui.overlay])
+            : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
       status: statusLine(ui, glyphs.sep),
       prompt: glyphs.prompt,
@@ -222,6 +234,9 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
             case "cancel":
               engine.send({ t: "cancel" });
               return;
+            case "files":
+              dispatch({ t: "ui.files-key", raw: action.raw });
+              return;
             case "none":
               return;
             case "editor": {
@@ -234,6 +249,12 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
               if (edited.exitRequested) {
                 exitRequested = true;
                 resolve();
+                return;
+              }
+              // `@` opens the file picker; the draft keeps the "@" as the
+              // anchor the chosen path is inserted after.
+              if (action.raw === "@" && ui.overlay === null) {
+                dispatch({ t: "ui.open-panel", panel: "files" });
                 return;
               }
               render();

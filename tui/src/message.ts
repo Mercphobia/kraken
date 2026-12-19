@@ -7,6 +7,8 @@
 // half-finished answer is not yet history.
 
 import type { Role } from "./themes.ts";
+import type { Glyphs } from "./glyphs.ts";
+import { ASCII_GLYPHS } from "./glyphs.ts";
 import type { WireEvent } from "./wire.ts";
 
 export type { WireEvent } from "./wire.ts";
@@ -39,7 +41,9 @@ function toolLine(name: string, summary: string): string {
   return `${name}: ${summary}`;
 }
 
-export function applyEvent(transcript: Transcript, event: WireEvent): Transcript {
+export function applyEvent(
+  transcript: Transcript, event: WireEvent, glyphs: Glyphs = ASCII_GLYPHS
+): Transcript {
   switch (event.t) {
     case "ready": {
       // A startup block instead of one line: version, the keys that matter
@@ -47,6 +51,7 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
       // session opens with). Plain mode has no footer, so approval and
       // isolation ride in the Harness section for both clients.
       const lines: Line[] = [
+        ...glyphs.logo.map((text) => ({ text, role: "logo" as const })),
         { text: `kraken v${event.version}`, role: "title" },
         { text: "escape interrupt | ctrl+c clear/exit | / commands | ctrl+p keys", role: "dim" },
         { text: "", role: "dim" },

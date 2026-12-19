@@ -89,3 +89,27 @@ def test_unknown_slash_command_still_errors(tmp_path: Path) -> None:
     result = events[-1]
     assert result["ok"] is False
     assert "unknown slash command" in result["stderr"]
+
+
+def test_files_slash_lists_workspace_paths_skipping_dependency_trees(
+    tmp_path: Path, monkeypatch
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.ts").write_text("x", encoding="utf-8")
+    (tmp_path / "README.md").write_text("r", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref", encoding="utf-8")
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+    (tmp_path / "node_modules" / "pkg" / "index.js").write_text("x", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    events = serve_one(tmp_path, slash("files", ""))
+    result = events[-1]
+    assert result["ok"] is True
+    listed = json.loads(result["stdout"])
+    assert "src/main.ts" in listed
+    assert "README.md" in listed
+    assert not any(path.startswith(".git") or path.startswith("node_modules") for path in listed)
+
+    filtered = json.loads(serve_one(tmp_path, slash("files", "rdme"))[-1]["stdout"])
+    assert filtered == ["README.md"]

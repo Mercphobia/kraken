@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createUiState, reduce } from "../src/state/ui.ts";
+import { applyKey } from "../src/editor.ts";
 
 test("a foreign event returns the identical state and sends nothing", () => {
   const state = createUiState();
@@ -178,4 +179,50 @@ test("busy is true between turn.start and turn.end", () => {
   assert.equal(state.busy, true);
   state = reduce(state, { t: "turn.end", turn: "t1", answer: "yo", ms: 1 }).state;
   assert.equal(state.busy, false);
+});
+
+test("@ opens the files picker pending, and its reply fills the list", () => {
+  let outcome = reduce(createUiState(), { t: "ui.open-panel", panel: "files" });
+  assert.equal(outcome.state.overlay, "files");
+  assert.deepEqual(outcome.state.files, { query: "", index: 0 });
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "files", args: "" }]);
+  const state = reduce(outcome.state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: JSON.stringify(["src/a.ts", "src/b.ts"]),
+    stderr: "",
+  }).state;
+  assert.deepEqual(state.panels.files.rows, ["src/a.ts", "src/b.ts"]);
+});
+
+test("typing in the picker filters, arrows move, Enter inserts the path", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "files" }).state;
+  state = reduce(state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: JSON.stringify(["src/a.ts", "src/b.ts"]),
+    stderr: "",
+  }).state;
+  // The draft holds the "@" the user typed.
+  state = { ...state, editor: applyKey(state.editor, "@").state };
+  state = reduce(state, { t: "ui.files-key", raw: "b" }).state;
+  assert.equal(state.files?.query, "b");
+  state = reduce(state, { t: "ui.files-key", raw: "\r" }).state;
+  assert.equal(state.overlay, null);
+  assert.equal(state.files, null);
+  assert.equal(state.editor.text, "@src/b.ts ");
+});
+
+test("backspace edits the filter and escape closes without inserting", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "files" }).state;
+  state = reduce(state, { t: "slash.result", ok: true, code: 0, stdout: '["x.ts"]', stderr: "" }).state;
+  state = reduce(state, { t: "ui.files-key", raw: "x" }).state;
+  state = reduce(state, { t: "ui.files-key", raw: "y" }).state;
+  state = reduce(state, { t: "ui.files-key", raw: "\x7f" }).state;
+  assert.equal(state.files?.query, "x");
+  state = reduce(state, { t: "ui.close-panel" }).state;
+  assert.equal(state.files, null);
+  assert.equal(state.overlay, null);
 });

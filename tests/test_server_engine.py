@@ -569,3 +569,62 @@ def test_a_finished_turn_reports_tokens_spent_and_left(tmp_path: Path) -> None:
     assert tokens["remaining"] == 1000
     order = kinds(events)
     assert order.index("budget") < order.index("turn.end")
+
+
+def _serve_with_approval(tmp_path: Path, lines: list[str], mode: str) -> tuple[list[dict[str, object]], Path]:
+    home = config_home(tmp_path / "kh")
+    config_path = home / "config.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            'approval = "ask"', f'approval = "{mode}"'
+        ),
+        encoding="utf-8",
+    )
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider([]),
+        config=load_config(config_path),
+    )
+    assert srv.serve(iter(lines)) == 0
+    return sink.events(), home
+
+
+def test_a_shell_slash_runs_through_the_audited_shell_tool(tmp_path: Path) -> None:
+    # `!command` from a client lands here: same shell tool, same journal,
+    # same approval path a model tool call takes. `auto` is the mode that runs
+    # an irreversible exec without asking; the journal is still written.
+    line = json.dumps({"t": "slash", "command": "shell", "args": "echo hi from bang"})
+    events, home = _serve_with_approval(tmp_path, [line], "auto")
+
+    results = [event for event in events if event["t"] == "slash.result"]
+    assert results and results[-1]["ok"] is True
+    assert "hi from bang" in results[-1]["stdout"]
+    assert any(event["t"] == "tool.call" and event["name"] == "shell" for event in events)
+    journal = SessionStore(home / "sessions", SystemClock()).journal_for("s1")
+    kinds = [record.kind for record in journal.read_all()]
+    assert "tool.call" in kinds and "tool.result" in kinds
+
+
+def test_a_shell_slash_asks_first_in_ask_mode_and_runs_nothing_unanswered(
+    tmp_path: Path,
+) -> None:
+    line = json.dumps({"t": "slash", "command": "shell", "args": "echo should not run"})
+    events, _home = serve(tmp_path, [line])
+    assert any(event["t"] == "approval.request" for event in events)
+    results = [event for event in events if event["t"] == "slash.result"]
+    assert results and results[-1]["ok"] is False
+    assert "should not run" not in results[-1]["stdout"]
+
+
+def test_a_single_bang_is_refused_not_run(tmp_path: Path) -> None:
+    line = json.dumps({"t": "slash", "command": "shell", "args": "   "})
+    events, _home = serve(tmp_path, [line])
+    results = [event for event in events if event["t"] == "slash.result"]
+    assert results[-1]["ok"] is False
+    assert "no command" in results[-1]["stderr"]

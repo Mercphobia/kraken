@@ -13,7 +13,9 @@ import {
   panelRequest,
   fillPanel,
   failPanel,
+  fuzzyPaths,
   renderPanel,
+  renderFiles,
 } from "../src/panels.ts";
 
 test("opening a data panel sets pending and renders not asked yet", () => {
@@ -70,4 +72,33 @@ test("a closed panel renders nothing beyond its absence", () => {
   const panel = closedPanel("sessions");
   assert.equal(panel.pending, false);
   assert.equal(panel.rows, null);
+});
+
+test("the files panel fetches the file list on open", () => {
+  assert.deepEqual(panelRequest("files"), { t: "slash", command: "files", args: "" });
+  assert.equal(openPanel("files").pending, true);
+});
+
+test("fuzzyPaths keeps rows whose letters appear in order", () => {
+  const rows = ["README.md", "src/main.ts", "tests/test_main.py", "docs/readme.txt"];
+  assert.deepEqual(fuzzyPaths(rows, ""), rows);
+  assert.deepEqual(fuzzyPaths(rows, "rdme"), ["README.md", "docs/readme.txt"]);
+  assert.deepEqual(fuzzyPaths(rows, "main"), ["src/main.ts", "tests/test_main.py"]);
+  assert.deepEqual(fuzzyPaths(rows, "zzz"), []);
+});
+
+test("renderFiles marks the selection, shows the filter, and keeps its hint", () => {
+  const panel = fillPanel(openPanel("files"), JSON.stringify(["a.ts", "b.ts", "c.ts"]));
+  const lines = renderFiles(panel, { query: "b", index: 0 });
+  const texts = lines.map((line) => line.text);
+  assert.ok(texts[0].startsWith("[Files] (1)"), texts.join(" | "));
+  assert.ok(texts.some((text) => text.startsWith("> b.ts")), texts.join(" | "));
+  assert.ok(texts.some((text) => text.includes("filter: b")), texts.join(" | "));
+  assert.ok(texts[texts.length - 1].includes("Enter insert"), "hint is last");
+  assert.ok(!texts.some((text) => text.includes("a.ts")), "filtered out");
+});
+
+test("renderFiles shows not asked yet until the list lands", () => {
+  const texts = renderFiles(openPanel("files"), { query: "", index: 0 }).map((line) => line.text);
+  assert.ok(texts.some((text) => text.includes("not asked yet")));
 });

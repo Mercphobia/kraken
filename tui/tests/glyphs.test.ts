@@ -39,6 +39,15 @@ test("the plain tier gets ascii even when the locale claims utf-8", () => {
 
 test("every ascii fallback is ascii", () => {
   for (const [name, value] of Object.entries(ASCII_GLYPHS)) {
-    assert.match(value, /^[\x20-\x7e]+$/, name);
+    const texts = Array.isArray(value) ? value : [value];
+    for (const text of texts) assert.match(text, /^[\x20-\x7e]*$/, name);
   }
+});
+
+test("the logo is two half-block lines in unicode and absent in ascii", () => {
+  assert.equal(UNICODE_GLYPHS.logo.length, 2);
+  assert.equal(ASCII_GLYPHS.logo.length, 0);
+  const widths = UNICODE_GLYPHS.logo.map((line) => Array.from(line).length);
+  assert.equal(widths[0], widths[1], "both lines are the same cell width");
+  assert.ok(UNICODE_GLYPHS.logo.every((line) => line.includes("\u2588")));
 });

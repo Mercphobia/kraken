@@ -11,9 +11,9 @@
 import type { Line } from "./message.ts";
 import type { WireRequest } from "./wire.ts";
 
-export type PanelKind = "sessions" | "memory" | "identity" | "replay" | "keys";
+export type PanelKind = "sessions" | "memory" | "identity" | "replay" | "keys" | "files";
 
-export const PANEL_KINDS: PanelKind[] = ["sessions", "memory", "identity", "replay", "keys"];
+export const PANEL_KINDS: PanelKind[] = ["sessions", "memory", "identity", "replay", "keys", "files"];
 
 export type PanelState = {
   kind: PanelKind;
@@ -28,7 +28,12 @@ const PANEL_TITLES: Record<PanelKind, string> = {
   identity: "Identity",
   replay: "Replay",
   keys: "Keys",
+  files: "Files",
 };
+
+// The `@` picker: the filter typed so far and the highlighted row. It rides
+// on the files panel (which owns the fetched list) and is null while closed.
+export type FilesState = { query: string; index: number };
 
 // The keys panel lists the bindings themselves; it is the one panel whose
 // content is known before any fetch, so it never pends.
@@ -37,6 +42,8 @@ const KEY_ROWS: string[] = [
   "Ctrl+M memory",
   "Ctrl+I identity",
   "Ctrl+P keys (cycle)",
+  "! command   run a shell command",
+  "@           pick a file into the draft",
   "Esc interrupt (turn running)",
   "Esc close panel",
 ];
@@ -62,9 +69,52 @@ export function panelRequest(kind: PanelKind): WireRequest | null {
       return { t: "slash", command: "identity", args: "--json" };
     case "replay":
       return { t: "slash", command: "replay", args: "--summary" };
+    case "files":
+      return { t: "slash", command: "files", args: "" };
     case "keys":
       return null;
   }
+}
+
+// Subsequence match, case-insensitive: the letters of the query appear in the
+// path in order ("rdme" finds "README.md"). Empty query keeps every row.
+export function fuzzyPaths(rows: string[], query: string): string[] {
+  const needle = query.toLowerCase();
+  if (needle === "") return rows;
+  return rows.filter((row) => {
+    const haystack = row.toLowerCase();
+    let at = 0;
+    for (const ch of needle) {
+      const found = haystack.indexOf(ch, at);
+      if (found < 0) return false;
+      at = found + 1;
+    }
+    return true;
+  });
+}
+
+export function renderFiles(panel: PanelState, files: FilesState | null): Line[] {
+  const filtered = panel.rows !== null ? fuzzyPaths(panel.rows, files?.query ?? "") : [];
+  const count = panel.rows !== null ? ` (${filtered.length})` : "";
+  const header: Line = { text: `[Files]${count}`, role: "section" };
+  const footer: Line = { text: "Enter insert | type to filter | Esc close", role: "dim" };
+  if (panel.pending) return [header, { text: "  not asked yet", role: "dim" }, footer];
+  if (panel.error !== null) return [header, { text: `  ${panel.error}`, role: "error" }, footer];
+  if (filtered.length === 0) return [header, { text: "  (no matches)", role: "dim" }, footer];
+  const index = Math.min(Math.max(files?.index ?? 0, 0), filtered.length - 1);
+  const depth = Math.max(2, Math.min(10, filtered.length));
+  // A window around the selection so a 400-file list still shows the pick.
+  const start = Math.max(0, Math.min(index - Math.floor(depth / 2), filtered.length - depth));
+  const shown = filtered.slice(start, start + depth);
+  const rows: Line[] = shown.map((path, i) => ({
+    text: `${start + i === index ? "> " : "  "}${path}`,
+    role: start + i === index ? "title" : "text",
+  }));
+  const query: Line[] =
+    files !== null && files.query !== ""
+      ? [{ text: `  filter: ${files.query}`, role: "dim" }]
+      : [];
+  return [header, ...query, ...rows, footer];
 }
 
 // A reply fills only the panel it answers. JSON replies become one row
