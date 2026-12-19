@@ -18,7 +18,7 @@ from kraken.delegate import DelegationError, Delegator
 from kraken.harness import approval, audit, run, wiring
 from kraken.journal import Journal
 from kraken.loop import Budget, Loop, ToolOutcome
-from kraken.provider import EchoProvider, Reply, ToolCall
+from kraken.provider import EchoProvider, Reply, Stop, ToolCall, ToolCallDelta
 from kraken.session import record_lineage
 from kraken.tools import by_name
 
@@ -101,15 +101,9 @@ def test_delegation_depth_is_capped(tmp_path: Path) -> None:
     journal = make_journal(tmp_path)
 
     class AlwaysDelegate:
-        def request(
-            self,
-            messages: list[dict[str, object]],
-            tools: list[dict[str, object]] | None = None,
-        ) -> Reply:
-            return Reply(
-                text="",
-                tool_calls=[ToolCall(id="c", name="delegate", arguments={"prompt": "deeper"})],
-            )
+        def stream(self, req):
+            yield ToolCallDelta(index=0, id="c", name="delegate", arguments='{"prompt": "deeper"}')
+            yield Stop("tool_calls")
 
     provider = AlwaysDelegate()
     tools = wiring.AuditedTools(

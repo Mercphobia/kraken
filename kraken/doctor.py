@@ -326,8 +326,17 @@ def _provider_check(
         return
     if isinstance(provider, EchoProvider):
         report.add("provider", "ok", "echo (scripted, no model)")
+        report.add("stream", "n/a", "echo has no wire to stream over")
     else:
         report.add("provider", "ok", f"{provider.model} at {provider.base_url}")
+        # `stream = false` is a server that cannot do SSE: events are emitted
+        # whole once the reply arrives, and the report says so rather than
+        # claiming a stream nobody is receiving.
+        report.add(
+            "stream",
+            "sse" if provider.streaming else "emulated",
+            "provider.stream = " + ("true" if provider.streaming else "false"),
+        )
 
 
 def probe_status(text: str) -> str:

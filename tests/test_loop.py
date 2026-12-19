@@ -15,7 +15,16 @@ import pytest
 from kraken.clock import FixedClock
 from kraken.journal import Journal
 from kraken.loop import Budget, Loop, ToolOutcome
-from kraken.provider import EchoProvider, ProviderError, Reply, ToolCall, Usage
+from kraken.provider import (
+    EchoProvider,
+    ProviderError,
+    Reply,
+    Stop,
+    TextDelta,
+    ToolCall,
+    ToolCallDelta,
+    Usage,
+)
 
 
 def make_loop(
@@ -154,10 +163,10 @@ def test_tool_call_budget_is_enforced(tmp_path: Path) -> None:
 def test_provider_error_is_recorded_and_turn_closed(tmp_path: Path) -> None:
     loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
 
-    def boom(_messages: list[dict[str, object]], _tools: list[dict[str, object]]) -> Reply:
+    def boom(_req: object) -> object:
         raise ProviderError("HTTP 400: your prompt was rejected by policy", status=400)
 
-    loop.provider.request = boom  # type: ignore[method-assign]
+    loop.provider.stream = boom  # type: ignore[method-assign]
     result = loop.run("hi")
     assert result.reason == "provider_error"
     records = journal.read_all()
@@ -274,11 +283,10 @@ def test_streamed_deltas_reach_the_sink_and_the_journal_keeps_one_answer(
     tmp_path: Path,
 ) -> None:
     class Streaming:
-        def request(self, messages, tools=None, on_delta=None):
-            assert on_delta is not None
-            on_delta("Hel")
-            on_delta("lo")
-            return Reply(text="Hello")
+        def stream(self, req):
+            yield TextDelta("Hel")
+            yield TextDelta("lo")
+            yield Stop("stop")
 
     loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
     loop.provider = Streaming()
@@ -316,12 +324,10 @@ def test_a_cancel_after_the_reply_does_not_run_the_tool(tmp_path: Path) -> None:
     state = {"cancelled": False}
 
     class StreamsThenCancels:
-        def request(self, messages, tools=None, on_delta=None):
+        def stream(self, req):
             state["cancelled"] = True
-            return Reply(
-                text="",
-                tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})],
-            )
+            yield ToolCallDelta(index=0, id="c1", name="read", arguments='{"path": "a"}')
+            yield Stop("tool_calls")
 
     loop, journal, _provider, executed = make_loop(tmp_path, script=[])
     loop.provider = StreamsThenCancels()

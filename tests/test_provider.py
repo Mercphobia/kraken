@@ -1,5 +1,6 @@
-"""Provider tests: the two implementations and the wire-reading rules.
+"""Provider tests: the interface, the implementations, and the wire-reading rules.
 
+One interface: `stream(req) -> Iterator[ProviderEvent]`, assembled by `collect`.
 No network here. `parse_completion` is tested against literal provider payloads,
 which is the part that actually breaks: a provider that answers with `text`
 instead of `message` is a different API, and guessing would hide it.
@@ -9,60 +10,105 @@ from __future__ import annotations
 
 import http.client
 import json
+import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from kraken.config import Config, load_config
+from kraken.config import load_config
 from kraken.provider import (
+    CompletionRequest,
     EchoProvider,
     OpenAIProvider,
+    Provider,
     ProviderError,
+    ProviderEvent,
     Reply,
+    Stop,
+    TextDelta,
     ToolCall,
+    ToolCallDelta,
     Usage,
     build_provider,
+    collect,
     parse_completion,
 )
 
 
-def test_echo_returns_the_last_user_message() -> None:
+def events_of(
+    provider: Provider, messages: list[dict[str, object]]
+) -> list[ProviderEvent]:
+    return list(provider.stream(CompletionRequest(messages=messages)))
+
+
+def reply_of(provider: Provider, messages: list[dict[str, object]]) -> Reply:
+    return collect(provider.stream(CompletionRequest(messages=messages)))
+
+
+def test_echo_streams_the_last_user_message_and_a_stop() -> None:
     provider = EchoProvider()
-    reply = provider.request(
-        [{"role": "user", "content": "first"}, {"role": "user", "content": "second"}]
+    events = events_of(
+        provider, [{"role": "user", "content": "first"}, {"role": "user", "content": "second"}]
     )
+    reply = collect(events)
     assert reply.text == "second"
     assert reply.usage.total_tokens == 0
+    assert events[-1] == Stop("stop")
 
 
 def test_echo_ignores_tool_messages_when_looking_for_the_prompt() -> None:
     provider = EchoProvider()
-    reply = provider.request(
+    reply = reply_of(
+        provider,
         [
             {"role": "user", "content": "prompt"},
             {"role": "assistant", "content": ""},
             {"role": "tool", "content": "tool output"},
-        ]
+        ],
     )
     assert reply.text == "prompt"
 
 
 def test_echo_script_is_consumed_in_order_then_falls_back() -> None:
     provider = EchoProvider([Reply(text="one"), Reply(text="two")])
-    assert provider.request([]).text == "one"
-    assert provider.request([]).text == "two"
-    assert provider.request([{"role": "user", "content": "fallback"}]).text == "fallback"
+    assert reply_of(provider, []).text == "one"
+    assert reply_of(provider, []).text == "two"
+    assert reply_of(provider, [{"role": "user", "content": "fallback"}]).text == "fallback"
 
 
 def test_echo_records_what_it_was_sent() -> None:
     provider = EchoProvider()
     messages = [{"role": "user", "content": "hi"}]
-    provider.request(messages)
+    reply_of(provider, messages)
     messages[0]["content"] = "mutated"
     # The provider must see a copy; otherwise a caller's later edit rewrites
     # what the test believes was sent.
     assert provider.seen[0][0]["content"] == "hi"
+
+
+def test_echo_tool_calls_arrive_as_deltas_that_collect_assembles() -> None:
+    provider = EchoProvider(
+        [Reply(text="", tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})])]
+    )
+    events = events_of(provider, [])
+    assert any(isinstance(event, ToolCallDelta) for event in events)
+    reply = collect(events)
+    assert reply.tool_calls == [ToolCall(id="c1", name="read", arguments={"path": "a"})]
+
+
+def test_collect_refuses_a_stream_without_a_stop() -> None:
+    # A stream that just ends is a dropped connection, not a shorter answer.
+    with pytest.raises(ProviderError) as error:
+        collect([TextDelta("half")])
+    assert "before the completion finished" in str(error.value)
+
+
+def test_collect_refuses_an_unknown_event() -> None:
+    with pytest.raises(ProviderError) as error:
+        collect([object(), Stop("stop")])  # type: ignore[list-item]  # the point: a foreign event is refused, not guessed
+    assert "unknown provider event" in str(error.value)
 
 
 def test_parse_minimal_completion() -> None:
@@ -255,7 +301,7 @@ def test_transport_failures_become_provider_errors(
 
     monkeypatch.setattr(urllib.request, "urlopen", fail)
     with pytest.raises(ProviderError) as error:
-        provider.request([{"role": "user", "content": "hi"}])
+        reply_of(provider, [{"role": "user", "content": "hi"}])
     assert str(error.value).startswith("transport: ")
 
 
@@ -277,7 +323,7 @@ def test_a_body_that_is_not_utf8_is_a_transport_error(
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: Body())
     with pytest.raises(ProviderError) as error:
-        provider.request([{"role": "user", "content": "hi"}])
+        reply_of(provider, [{"role": "user", "content": "hi"}])
     assert "not UTF-8" in str(error.value)
 
 
@@ -296,7 +342,7 @@ class StreamBody:
     def __exit__(self, *_args: object) -> bool:
         return False
 
-    def __iter__(self) -> object:
+    def __iter__(self) -> Iterator[bytes]:
         return iter(self.lines)
 
 
@@ -327,14 +373,14 @@ def test_a_streamed_completion_is_deltas_and_one_full_reply(
         b"data: [DONE]\n",
     ]
     provider, captured = stream_provider(tmp_path, monkeypatch, lines)
-    chunks: list[str] = []
-
-    reply = provider.request([{"role": "user", "content": "hi"}], on_delta=chunks.append)
+    events = events_of(provider, [{"role": "user", "content": "hi"}])
+    reply = collect(events)
 
     assert captured["body"]["stream"] is True
-    assert chunks == ["Hel", "lo"]
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["Hel", "lo"]
     assert reply.text == "Hello"
     assert reply.tool_calls == []
+    assert events[-1] == Stop("stop")
 
 
 def test_streamed_tool_call_fragments_are_assembled(
@@ -352,7 +398,7 @@ def test_streamed_tool_call_fragments_are_assembled(
     ]
     provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
 
-    reply = provider.request([{"role": "user", "content": "go"}], on_delta=lambda _text: None)
+    reply = reply_of(provider, [{"role": "user", "content": "go"}])
 
     assert reply.tool_calls == [
         ToolCall(id="c1", name="read", arguments={"path": "a.txt"})
@@ -367,7 +413,7 @@ def test_a_stream_that_stops_before_the_finish_is_an_error(
     lines = [b'data: {"choices":[{"delta":{"content":"half"}}]}\n']
     provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
     with pytest.raises(ProviderError) as error:
-        provider.request([{"role": "user", "content": "hi"}], on_delta=lambda _text: None)
+        reply_of(provider, [{"role": "user", "content": "hi"}])
     assert "before the completion finished" in str(error.value)
 
 
@@ -377,38 +423,16 @@ def test_a_stream_chunk_that_is_not_json_names_the_chunk(
     lines = [b"data: {not json}\n"]
     provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
     with pytest.raises(ProviderError) as error:
-        provider.request([{"role": "user", "content": "hi"}], on_delta=lambda _text: None)
+        reply_of(provider, [{"role": "user", "content": "hi"}])
     assert "{not json}" in str(error.value)
 
 
-def test_a_sink_that_breaks_is_not_blamed_on_the_provider(
+def test_without_streaming_the_same_events_are_emulated_from_the_whole_body(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A client pipe that breaks mid-stream is the client's failure. Wrapping
-    # the sink call in the transport handler would journal it as provider.error
-    # against the model; only reading the response may become a transport error.
-    lines = [
-        b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n',
-        b'data: {"choices":[{"delta":{"content":"lo"}}]}\n',
-        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
-        b"data: [DONE]\n",
-    ]
-    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
-
-    def broken_sink(_text: str) -> None:
-        raise BrokenPipeError("client went away")
-
-    with pytest.raises(BrokenPipeError) as error:
-        provider.request([{"role": "user", "content": "hi"}], on_delta=broken_sink)
-    assert "client went away" in str(error.value)
-
-
-def test_streaming_is_not_requested_without_a_sink(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A caller with nowhere to put deltas (a delegated turn, `kraken run`)
-    # gets the same completion in one piece; streaming it would only add work.
-    config = load_config(write_config(tmp_path, STREAMING))
+    # `provider.stream = false` is a server that cannot stream: the reply is
+    # read whole and emitted at once, `doctor` reports `stream: emulated`.
+    config = load_config(write_config(tmp_path, MINIMAL))
     provider = OpenAIProvider(config, "sk-test")
     captured: dict[str, object] = {}
 
@@ -427,22 +451,37 @@ def test_streaming_is_not_requested_without_a_sink(
         return Body()
 
     monkeypatch.setattr(urllib.request, "urlopen", open_request)
-    reply = provider.request([{"role": "user", "content": "hi"}])
+    events = events_of(provider, [{"role": "user", "content": "hi"}])
     assert captured["body"]["stream"] is False
-    assert reply.text == "whole"
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["whole"]
+    assert events[-1] == Stop("stop")
+    assert collect(events).text == "whole"
 
 
-def test_a_failing_delta_sink_is_not_recorded_as_a_provider_error(
+def test_an_http_error_carries_the_status_and_the_body_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A closed stdout is the client's failure. Wrapping it as a transport
-    # error would put the model's name on a bug it did not cause.
-    lines = [b'data: {"choices":[{"delta":{"content":"hi"}}]}\n']
-    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+    config = load_config(write_config(tmp_path, MINIMAL))
+    provider = OpenAIProvider(config, "sk-test")
 
-    def closed(_text: str) -> None:
-        raise OSError("stdout closed")
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        raise urllib.error.HTTPError(
+            "https://example.test/v1/chat/completions",
+            429,
+            "Too Many Requests",
+            hdrs=None,  # type: ignore[arg-type]  # the test never reads headers
+            fp=io_bytes(b'{"error":{"message":"I cannot help with that"}}'),
+        )
 
-    with pytest.raises(OSError) as error:
-        provider.request([{"role": "user", "content": "hi"}], on_delta=closed)
-    assert "stdout closed" in str(error.value)
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(ProviderError) as error:
+        reply_of(provider, [{"role": "user", "content": "hi"}])
+    assert error.value.status == 429
+    assert "I cannot help with that" in str(error.value)
+    assert error.value.body == '{"error":{"message":"I cannot help with that"}}'
+
+
+def io_bytes(data: bytes) -> object:
+    import io
+
+    return io.BytesIO(data)

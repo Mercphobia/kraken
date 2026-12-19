@@ -86,10 +86,10 @@ def test_provider_refusal_is_not_rewritten(tmp_path: Path) -> None:
     refusal = "I cannot help with that."
     loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
 
-    def refuse(_messages: list[dict[str, object]], _tools: list[dict[str, object]]) -> Reply:
+    def refuse(_req: object) -> object:
         raise ProviderError(refusal, status=400)
 
-    loop.provider.request = refuse  # type: ignore[method-assign]
+    loop.provider.stream = refuse  # type: ignore[method-assign]
     result = loop.run("anything")
 
     # No retry, no softened prompt, no appended sentence.

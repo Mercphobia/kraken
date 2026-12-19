@@ -175,6 +175,31 @@ def test_doctor_reports_the_configured_model_when_the_key_is_present(
     assert "test-model" in check.detail
 
 
+def test_doctor_reports_stream_emulated_when_the_provider_cannot_stream(
+    tmp_path: Path,
+) -> None:
+    # `provider.stream = false` means events are emitted whole once the reply
+    # arrives; the report names the emulation instead of claiming a stream.
+    home = config_home(tmp_path / "kh")
+    report = run_doctor(tmp_path, home=home, env={"KRAKEN_TEST_KEY": "not-a-real-key"})
+    check = report.get("stream")
+    assert check is not None
+    assert check.status == "emulated"
+
+
+def test_doctor_reports_sse_when_streaming_is_on(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    config_path = home / "config.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace("stream = false", "stream = true"),
+        encoding="utf-8",
+    )
+    report = run_doctor(tmp_path, home=home, env={"KRAKEN_TEST_KEY": "not-a-real-key"})
+    check = report.get("stream")
+    assert check is not None
+    assert check.status == "sse"
+
+
 def test_identity_is_resolved_from_the_config_home_not_the_working_directory(
     tmp_path: Path,
 ) -> None:

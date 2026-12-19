@@ -1,8 +1,12 @@
-"""Provider interface and the two implementations M1 needs.
+"""Provider interface: one stream of events, and `collect` to assemble it.
 
-One interface, because the loop must not care whether the reply came from a
-model or from a test double. EchoProvider exists so a full turn can run with no
-API key and no network, which is what makes the loop testable at all.
+The interface is `stream(req) -> Iterator[Event]` (docs/05-engine.md,
+docs/15-solid.md L). `collect` is the only place that turns events into a
+Reply, so every implementation is held to the same contract by the same
+function: a stream that never yields `Stop` is a failure, not a shorter answer.
+
+EchoProvider exists so a full turn can run with no API key and no network,
+which is what makes the loop testable at all.
 """
 
 from __future__ import annotations
@@ -11,8 +15,9 @@ import http.client
 import json
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 from kraken.config import Config
@@ -27,6 +32,8 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Usage:
+    """Token counts, both as a streamed event and as `Reply.usage`."""
+
     prompt_tokens: int = 0
     completion_tokens: int = 0
 
@@ -43,6 +50,39 @@ class Reply:
     stop_reason: str = "stop"
 
 
+@dataclass(frozen=True)
+class CompletionRequest:
+    """Everything a provider needs to know. No sink: deltas are return values."""
+
+    messages: list[dict[str, object]]
+    tools: list[dict[str, object]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class ToolCallDelta:
+    """One fragment of a tool call. Arguments are a string prefix, not JSON yet."""
+
+    index: int
+    id: str = ""
+    name: str = ""
+    arguments: str = ""
+
+
+@dataclass(frozen=True)
+class Stop:
+    """End of a completion. Every stream yields exactly one, last."""
+
+    reason: str = "stop"
+
+
+ProviderEvent = TextDelta | ToolCallDelta | Usage | Stop
+
+
 class ProviderError(RuntimeError):
     """Carries the provider's own words. Nothing is rewritten on the way out."""
 
@@ -52,10 +92,6 @@ class ProviderError(RuntimeError):
         self.body = body
 
 
-# A streamed text fragment. The engine passes this down so the client sees the
-# answer as it arrives; the assembled Reply is still what the journal records.
-DeltaSink = Callable[[str], None]
-
 # Transport failures that belong in the journal as provider.error rather than a
 # traceback: a timeout, a reset, a truncated body. Named once so opening the
 # response, reading it, and reading a stream all agree on what transport is.
@@ -63,12 +99,85 @@ _TRANSPORT_ERRORS = (TimeoutError, ConnectionError, http.client.HTTPException, O
 
 
 class Provider(Protocol):
-    def request(
-        self,
-        messages: list[dict[str, object]],
-        tools: list[dict[str, object]] = ...,
-        on_delta: DeltaSink | None = None,
-    ) -> Reply: ...
+    """Implemented by OpenAIProvider, EchoProvider, and CassetteProvider."""
+
+    def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]: ...
+
+
+def collect(events: Iterable[ProviderEvent]) -> Reply:
+    """Assemble a Reply from one stream. Pure: same events, same reply.
+
+    A stream that ends without `Stop` raises. Treating the fragment as the
+    answer would record a sentence the model never finished as history.
+    """
+    text: list[str] = []
+    calls: dict[int, dict[str, str]] = {}
+    usage = Usage()
+    stop_reason: str | None = None
+
+    for event in events:
+        if isinstance(event, TextDelta):
+            text.append(event.text)
+        elif isinstance(event, ToolCallDelta):
+            _merge_call_fragment(calls, event)
+        elif isinstance(event, Usage):
+            usage = event
+        elif isinstance(event, Stop):
+            stop_reason = event.reason
+        else:
+            raise ProviderError(f"unknown provider event: {event!r}")
+
+    if stop_reason is None:
+        partial = "".join(text)[:500]
+        raise ProviderError(f"stream ended before the completion finished: {partial}")
+    return Reply(
+        text="".join(text),
+        tool_calls=_assemble_calls(calls),
+        usage=usage,
+        stop_reason=stop_reason,
+    )
+
+
+def _merge_call_fragment(calls: dict[int, dict[str, str]], fragment: ToolCallDelta) -> None:
+    """Fold one fragment into the call it belongs to.
+
+    OpenAI sends the id and name once and splits `arguments` across chunks; the
+    call only exists as the concatenation. Index is the join key.
+    """
+    entry = calls.setdefault(fragment.index, {"id": "", "name": "", "arguments": ""})
+    if fragment.id:
+        entry["id"] = fragment.id
+    if fragment.name:
+        entry["name"] = fragment.name
+    entry["arguments"] += fragment.arguments
+
+
+def _assemble_calls(calls: dict[int, dict[str, str]]) -> list[ToolCall]:
+    assembled: list[ToolCall] = []
+    for index, entry in sorted(calls.items()):
+        assembled.append(
+            ToolCall(
+                id=entry["id"] or f"call_{index}",
+                name=entry["name"],
+                arguments=_parse_arguments(index, entry["arguments"]),
+            )
+        )
+    return assembled
+
+
+def _parse_arguments(index: int, arguments: str) -> dict[str, object]:
+    """Parse one tool's arguments string; refuse rather than run an empty dict."""
+    try:
+        parsed = json.loads(arguments) if arguments.strip() else {}
+    except json.JSONDecodeError as error:
+        # Sending back an empty dict would run the tool with arguments nobody
+        # wrote.
+        raise ProviderError(
+            f"tool call {index} arguments are not JSON: {arguments[:200]}"
+        ) from error
+    if not isinstance(parsed, dict):
+        raise ProviderError("tool call arguments are not an object")
+    return parsed
 
 
 class EchoProvider:
@@ -83,28 +192,33 @@ class EchoProvider:
         self.script: list[Reply] = list(script or [])
         self.seen: list[list[dict[str, object]]] = []
 
-    def request(
-        self,
-        messages: list[dict[str, object]],
-        tools: list[dict[str, object]] | None = None,
-        on_delta: DeltaSink | None = None,
-    ) -> Reply:
-        self.seen.append([dict(message) for message in messages])
+    def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
+        self.seen.append([dict(message) for message in req.messages])
         if self.script:
             reply = self.script.pop(0)
         else:
             last = ""
-            for message in reversed(messages):
+            for message in reversed(req.messages):
                 if message.get("role") == "user":
                     last = str(message.get("content", ""))
                     break
             reply = Reply(text=last)
-        if on_delta is not None and reply.text:
-            # The scripted provider streams in one piece. Streaming exists to
-            # prove the plumbing end to end; splitting here would only make
-            # the tests' expected chunks harder to read.
-            on_delta(reply.text)
-        return reply
+        yield from _reply_events(reply)
+
+
+def _reply_events(reply: Reply) -> Iterator[ProviderEvent]:
+    """A scripted reply as events. One piece: streaming is plumbing, not the test."""
+    if reply.text:
+        yield TextDelta(reply.text)
+    for index, call in enumerate(reply.tool_calls):
+        yield ToolCallDelta(
+            index=index,
+            id=call.id,
+            name=call.name,
+            arguments=json.dumps(call.arguments, sort_keys=True),
+        )
+    yield reply.usage
+    yield Stop(reply.stop_reason)
 
 
 class OpenAIProvider:
@@ -120,26 +234,17 @@ class OpenAIProvider:
         self.model = str(config.get("provider.model") or "")
         timeout = config.get("provider.timeout_s")
         self.timeout_s = timeout if isinstance(timeout, int) else 300
-        self.stream = bool(config.get("provider.stream"))
+        self.streaming = bool(config.get("provider.stream"))
         self.api_key = api_key
 
-    def request(
-        self,
-        messages: list[dict[str, object]],
-        tools: list[dict[str, object]] | None = None,
-        on_delta: DeltaSink | None = None,
-    ) -> Reply:
-        # Stream only when someone is listening. A delegated turn or `kraken
-        # run` has no sink, and asking for SSE there would add work without
-        # changing the reply.
-        streaming = self.stream and on_delta is not None
+    def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
         body: dict[str, object] = {
             "model": self.model,
-            "messages": messages,
-            "stream": streaming,
+            "messages": req.messages,
+            "stream": self.streaming,
         }
-        if tools:
-            body["tools"] = tools
+        if req.tools:
+            body["tools"] = req.tools
         encoded = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions",
@@ -166,11 +271,12 @@ class OpenAIProvider:
             raise ProviderError(f"transport: {error}") from error
 
         with response:
-            if on_delta is not None and self.stream:
-                # _read_stream wraps its own transport reads. A delta-sink
-                # error is the client's failure, so the stream is consumed
-                # outside the handler above and that error passes through.
-                return _read_stream(response, on_delta)
+            if self.streaming:
+                # _sse_events wraps its own transport reads. A delta-sink error
+                # is the client's failure, so the stream is consumed outside the
+                # handler above and that error passes through.
+                yield from _sse_events(response)
+                return
             try:
                 raw = response.read().decode("utf-8", errors="strict")
             except _TRANSPORT_ERRORS as error:
@@ -182,20 +288,16 @@ class OpenAIProvider:
             payload = json.loads(raw)
         except json.JSONDecodeError as error:
             raise ProviderError(f"invalid JSON from provider: {raw[:500]}") from error
-        return parse_completion(payload, raw)
+        yield from _reply_events(parse_completion(payload, raw))
 
 
-def _read_stream(response: Iterable[bytes], on_delta: DeltaSink) -> Reply:
-    """Read one SSE completion and assemble the same Reply a full body gives.
+def _sse_events(response: Iterable[bytes]) -> Iterator[ProviderEvent]:
+    """Read one SSE completion and emit its events as they arrive.
 
-    The stream is transport, not the record: text is forwarded as it arrives
-    and also accumulated, and `parse_completion` validates the assembled shape
-    so a stream and a plain reply cannot disagree about what a tool call is.
+    `finish_reason` and `[DONE]` are the only signals that a stream finished:
+    an empty delta at the end is normal and does not mean done.
     """
-    text: list[str] = []
-    calls: dict[int, dict[str, str]] = {}
-    usage: dict[str, object] = {}
-    stop_reason = "stop"
+    stop_reason: str | None = None
     finished = False
     last_chunk = ""
 
@@ -223,7 +325,7 @@ def _read_stream(response: Iterable[bytes], on_delta: DeltaSink) -> Reply:
         if not isinstance(chunk, dict):
             raise ProviderError(f"stream chunk is not an object: {data[:500]}")
         if isinstance(chunk.get("usage"), dict):
-            usage = chunk["usage"]
+            yield _usage_from(chunk["usage"])
         choices = chunk.get("choices")
         if not isinstance(choices, list) or not choices:
             continue
@@ -234,54 +336,27 @@ def _read_stream(response: Iterable[bytes], on_delta: DeltaSink) -> Reply:
         if isinstance(delta, dict):
             content = delta.get("content")
             if isinstance(content, str) and content:
-                text.append(content)
-                on_delta(content)
+                yield TextDelta(content)
             fragments = delta.get("tool_calls")
             if isinstance(fragments, list):
                 for fragment in fragments:
-                    _merge_call_fragment(calls, fragment)
+                    yield _call_fragment(fragment)
         reason = first.get("finish_reason")
         if isinstance(reason, str):
             stop_reason = reason
             finished = True
 
     if not finished:
-        # A connection that closes before the finish is a failed turn. Treating
-        # the fragment as the answer would record a sentence the model never
-        # finished as history.
         raise ProviderError(f"stream ended before the completion finished: {last_chunk[:500]}")
-
-    payload = {
-        "choices": [
-            {
-                "message": {
-                    "content": "".join(text),
-                    "tool_calls": [
-                        {
-                            "id": entry["id"],
-                            "type": "function",
-                            "function": {
-                                "name": entry["name"],
-                                "arguments": entry["arguments"],
-                            },
-                        }
-                        for _, entry in sorted(calls.items())
-                    ],
-                },
-                "finish_reason": stop_reason,
-            }
-        ],
-        "usage": usage,
-    }
-    return parse_completion(payload, last_chunk)
+    yield Stop(stop_reason if stop_reason is not None else "stop")
 
 
 def _transport_lines(response: Iterable[bytes]) -> Iterator[bytes]:
     """Yield lines, turning a broken transport into a ProviderError.
 
-    Only reading the response is wrapped. An error raised by the delta sink
-    is the client's failure, not the provider's, and must not be recorded
-    against the model.
+    Only reading the response is wrapped. An error raised by the caller while
+    consuming an event is the client's failure, not the provider's, and must not
+    be recorded against the model.
     """
     iterator = iter(response)
     while True:
@@ -293,29 +368,39 @@ def _transport_lines(response: Iterable[bytes]) -> Iterator[bytes]:
             raise ProviderError(f"transport: {error}") from error
 
 
-def _merge_call_fragment(calls: dict[int, dict[str, str]], fragment: object) -> None:
-    """Fold one tool-call fragment into the call it belongs to.
-
-    OpenAI sends the id and name once and splits `arguments` across chunks; the
-    call only exists as the concatenation. Index is the join key.
-    """
+def _call_fragment(fragment: object) -> ToolCallDelta:
+    """One streamed fragment as a ToolCallDelta, refusing a non-integer index."""
     if not isinstance(fragment, dict):
         raise ProviderError("stream tool call is not an object")
     index = fragment.get("index", 0)
     if isinstance(index, bool) or not isinstance(index, int):
         raise ProviderError("stream tool call has no integer index")
-    entry = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
     identifier = fragment.get("id")
-    if isinstance(identifier, str) and identifier:
-        entry["id"] = identifier
+    name = ""
+    arguments = ""
     function = fragment.get("function")
     if isinstance(function, dict):
-        name = function.get("name")
-        if isinstance(name, str) and name:
-            entry["name"] = name
-        arguments = function.get("arguments")
-        if isinstance(arguments, str):
-            entry["arguments"] += arguments
+        raw_name = function.get("name")
+        if isinstance(raw_name, str):
+            name = raw_name
+        raw_arguments = function.get("arguments")
+        if isinstance(raw_arguments, str):
+            arguments = raw_arguments
+    return ToolCallDelta(
+        index=index,
+        id=identifier if isinstance(identifier, str) else "",
+        name=name,
+        arguments=arguments,
+    )
+
+
+def _usage_from(raw: dict[str, object]) -> Usage:
+    prompt = raw.get("prompt_tokens")
+    completion = raw.get("completion_tokens")
+    return Usage(
+        prompt_tokens=prompt if isinstance(prompt, int) else 0,
+        completion_tokens=completion if isinstance(completion, int) else 0,
+    )
 
 
 def parse_completion(payload: object, raw: str = "") -> Reply:
@@ -353,22 +438,13 @@ def parse_completion(payload: object, raw: str = "") -> Reply:
                 raise ProviderError("tool call has no function object")
             arguments = function.get("arguments")
             if isinstance(arguments, str):
-                try:
-                    parsed = json.loads(arguments) if arguments.strip() else {}
-                except json.JSONDecodeError as error:
-                    # Sending back an empty dict would run the tool with
-                    # arguments nobody wrote.
-                    raise ProviderError(
-                        f"tool call {index} arguments are not JSON: {arguments[:200]}"
-                    ) from error
+                parsed = _parse_arguments(index, arguments)
             elif isinstance(arguments, dict):
                 parsed = arguments
             elif arguments is None:
                 parsed = {}
             else:
                 raise ProviderError("tool call arguments are neither string nor object")
-            if not isinstance(parsed, dict):
-                raise ProviderError("tool call arguments are not an object")
             calls.append(
                 ToolCall(
                     id=str(raw_call.get("id") or f"call_{index}"),
@@ -378,14 +454,7 @@ def parse_completion(payload: object, raw: str = "") -> Reply:
             )
 
     usage_raw = payload.get("usage")
-    usage = Usage()
-    if isinstance(usage_raw, dict):
-        prompt = usage_raw.get("prompt_tokens")
-        completion = usage_raw.get("completion_tokens")
-        usage = Usage(
-            prompt_tokens=prompt if isinstance(prompt, int) else 0,
-            completion_tokens=completion if isinstance(completion, int) else 0,
-        )
+    usage = _usage_from(usage_raw) if isinstance(usage_raw, dict) else Usage()
 
     stop_reason = first.get("finish_reason")
     return Reply(

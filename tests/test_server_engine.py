@@ -23,7 +23,7 @@ from _helpers import config_home
 from kraken import server
 from kraken.clock import SystemClock
 from kraken.config import load_config
-from kraken.provider import EchoProvider, Reply, ToolCall
+from kraken.provider import EchoProvider, Reply, Stop, TextDelta, ToolCall
 from kraken.session import SessionStore
 from test_server import Sink
 
@@ -308,15 +308,14 @@ def test_a_cancel_while_the_model_is_answering_closes_the_turn(
     class Slow:
         cancel: threading.Event | None = None
 
-        def request(self, messages, tools=None, on_delta=None):
+        def stream(self, req):
             entered.set()
             assert self.cancel is not None
             deadline = time.monotonic() + 5
             while not self.cancel.is_set() and time.monotonic() < deadline:
                 time.sleep(0.01)
-            if on_delta is not None:
-                on_delta("half")
-            return Reply(text="half")
+            yield TextDelta("half")
+            yield Stop("stop")
 
     home = config_home(tmp_path / "kh")
     sink = Sink()

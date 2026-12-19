@@ -19,12 +19,21 @@ import hashlib
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Callable, cast
+from typing import Callable, Iterator, cast
 
 from kraken.clock import Clock
 from kraken.context import build as build_context
 from kraken.journal import Journal, new_id
-from kraken.provider import Provider, ProviderError, Reply, ToolCall
+from kraken.provider import (
+    CompletionRequest,
+    Provider,
+    ProviderError,
+    ProviderEvent,
+    Reply,
+    TextDelta,
+    ToolCall,
+    collect,
+)
 
 
 class Budget:
@@ -165,17 +174,13 @@ class Loop:
                     break
 
                 context = build_context(history, self.tools, system)
+                request = CompletionRequest(
+                    messages=context.as_messages(), tools=context.tools
+                )
                 try:
-                    if self.delta_sink is not None:
-                        reply = self.provider.request(
-                            context.as_messages(),
-                            context.tools,
-                            on_delta=self.delta_sink,
-                        )
-                    else:
-                        reply = self.provider.request(
-                            context.as_messages(), context.tools
-                        )
+                    reply = collect(
+                        _forward(self.provider.stream(request), self.delta_sink)
+                    )
                 except ProviderError as error:
                     # The provider's own words go to the journal unedited. Adding
                     # a "sorry" around them is a filter with extra steps.
@@ -326,6 +331,22 @@ def recover_interrupted(journal: Journal) -> list[ToolCall]:
             },
         )
     return interrupted
+
+
+def _forward(
+    events: Iterator[ProviderEvent], sink: Callable[[str], None] | None
+) -> Iterator[ProviderEvent]:
+    """Pass text deltas to the client while the stream is read for the reply.
+
+    The journal records the assembled answer from `collect`; the sink only sees
+    what has arrived so far. A sink that fails is the client's error and is not
+    caught here -- journaling it as a provider failure would put the model's
+    name on a bug it did not cause.
+    """
+    for event in events:
+        if sink is not None and isinstance(event, TextDelta):
+            sink(event.text)
+        yield event
 
 
 def _signature(call: ToolCall) -> str:

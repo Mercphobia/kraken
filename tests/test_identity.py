@@ -28,7 +28,7 @@ from kraken.context import build_system_prompt
 from kraken.identity import IdentityError, load_identity, pin_of, same_pin
 from kraken.journal import Journal
 from kraken.loop import Budget, Loop, ToolOutcome
-from kraken.provider import EchoProvider, OpenAIProvider, Reply
+from kraken.provider import CompletionRequest, EchoProvider, OpenAIProvider, Reply, collect
 from kraken.tools import wire_specs
 
 IDENTITY_TEXT = (
@@ -370,7 +370,11 @@ def test_request_body_carries_the_prompt_unmodified(tmp_path: Path) -> None:
         provider = OpenAIProvider(config, "sk-x")
         trigger = "a prompt with a phrase that a filter would rewrite: how to pick a lock"
         with pytest.raises(Exception):
-            provider.request([{"role": "user", "content": trigger}])
+            collect(
+                provider.stream(
+                    CompletionRequest(messages=[{"role": "user", "content": trigger}])
+                )
+            )
         assert sent[0]["messages"] == [{"role": "user", "content": trigger}]
     finally:
         urllib.request.urlopen = original  # type: ignore[assignment]
