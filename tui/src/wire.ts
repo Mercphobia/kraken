@@ -9,7 +9,14 @@
 // not the client's business.
 
 export type WireEvent =
-  | { t: "ready"; version: string; model: string; session: string }
+  | {
+      t: "ready";
+      version: string;
+      model: string;
+      session: string;
+      approval?: string;
+      isolation?: string;
+    }
   | { t: "turn.start"; turn: string; prompt: string }
   | { t: "delta"; turn: string; text: string }
   | { t: "tool.call"; call_id: string; name: string; summary: string; risk: string }
@@ -17,7 +24,7 @@ export type WireEvent =
   | { t: "approval.request"; call_id: string; summary: string; reason: string }
   | { t: "turn.end"; turn: string; answer: string; ms: number; reason?: string }
   | { t: "error"; where: string; message: string; fatal: boolean }
-  | { t: "budget"; kind: string; count: number; limit: number }
+  | { t: "budget"; kind: string; count: number; limit: number; remaining?: number }
   | { t: "taint"; on: boolean; tool: string; call_id: string }
   | { t: "slash.result"; ok: boolean; code: number; stdout: string; stderr: string };
 
@@ -40,6 +47,11 @@ function hasNumbers(obj: Record<string, unknown>, fields: string[]): boolean {
   return fields.every((field) => typeof obj[field] === "number");
 }
 
+// Fields an older engine may not send: absent is fine, a wrong type is not.
+function optionalStrings(obj: Record<string, unknown>, fields: string[]): boolean {
+  return fields.every((field) => obj[field] === undefined || typeof obj[field] === "string");
+}
+
 export function parseEvent(line: string): WireEvent | null {
   let parsed: unknown;
   try {
@@ -50,7 +62,10 @@ export function parseEvent(line: string): WireEvent | null {
   if (!isRecord(parsed) || typeof parsed.t !== "string") return null;
   switch (parsed.t) {
     case "ready":
-      return hasStrings(parsed, ["version", "model", "session"]) ? (parsed as WireEvent) : null;
+      return hasStrings(parsed, ["version", "model", "session"]) &&
+        optionalStrings(parsed, ["approval", "isolation"])
+        ? (parsed as WireEvent)
+        : null;
     case "turn.start":
       return hasStrings(parsed, ["turn", "prompt"]) ? (parsed as WireEvent) : null;
     case "delta":
@@ -76,7 +91,9 @@ export function parseEvent(line: string): WireEvent | null {
         ? (parsed as WireEvent)
         : null;
     case "budget":
-      return hasStrings(parsed, ["kind"]) && hasNumbers(parsed, ["count", "limit"])
+      return hasStrings(parsed, ["kind"]) &&
+        hasNumbers(parsed, ["count", "limit"]) &&
+        (parsed.remaining === undefined || typeof parsed.remaining === "number")
         ? (parsed as WireEvent)
         : null;
     case "taint":

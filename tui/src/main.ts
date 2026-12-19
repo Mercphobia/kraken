@@ -22,6 +22,7 @@ import { renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
+import { statusLine } from "./status.ts";
 
 type Engine = {
   send: (request: WireRequest) => void;
@@ -161,7 +162,7 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       cursor: ui.editor.cursor,
       overlayLines: ui.overlay !== null ? renderPanel(ui.panels[ui.overlay]) : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock) : undefined,
-      status: ui.tainted ? "TAINTED" : "",
+      status: statusLine(ui),
     };
     const frame = buildFrame(frameInput, caps);
     const pos = cursorPosition(frameInput, caps);

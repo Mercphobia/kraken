@@ -141,3 +141,30 @@ test("a taint event flips the status flag and prints the reason", () => {
   assert.equal(state.tainted, false);
   assert.ok(state.transcript.lines.map((line) => line.text).includes("taint: off"));
 });
+
+test("ready carries the approval mode and isolation into the status state", () => {
+  const state = reduce(createUiState(), {
+    t: "ready",
+    version: "0.1.0",
+    model: "m",
+    session: "s1",
+    approval: "auto",
+    isolation: "none",
+  }).state;
+  assert.equal(state.approval, "auto");
+  assert.equal(state.isolation, "none");
+  assert.equal(state.tokensLeft, null);
+});
+
+test("a token budget event sets what is left; other ceilings leave it alone", () => {
+  let state = reduce(createUiState(), {
+    t: "budget",
+    kind: "tokens",
+    count: 120,
+    limit: 1000,
+    remaining: 880,
+  }).state;
+  assert.equal(state.tokensLeft, 880);
+  state = reduce(state, { t: "budget", kind: "tool_calls", count: 3, limit: 3, remaining: 0 }).state;
+  assert.equal(state.tokensLeft, 880);
+});

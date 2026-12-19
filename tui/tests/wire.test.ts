@@ -70,3 +70,30 @@ test("parseEvent accepts a taint event and refuses one without the fields", () =
   assert.equal(parseEvent('{"t":"taint","on":"yes","tool":"fetch","call_id":"c3"}'), null);
   assert.equal(parseEvent('{"t":"taint","on":true}'), null);
 });
+
+test("parseEvent reads the status-line fields and refuses a wrong type", () => {
+  const ready = parseEvent(
+    '{"t":"ready","version":"0.1.0","model":"m","session":"s1","approval":"auto","isolation":"none"}',
+  );
+  assert.deepEqual(ready, {
+    t: "ready",
+    version: "0.1.0",
+    model: "m",
+    session: "s1",
+    approval: "auto",
+    isolation: "none",
+  });
+  // Absent fields stay acceptable: an older engine is still a valid engine.
+  assert.notEqual(parseEvent('{"t":"ready","version":"0.1.0","model":"m","session":"s1"}'), null);
+  assert.equal(
+    parseEvent('{"t":"ready","version":"0.1.0","model":"m","session":"s1","approval":1}'),
+    null,
+  );
+
+  const budget = parseEvent('{"t":"budget","kind":"tokens","count":120,"limit":1000,"remaining":880}');
+  assert.deepEqual(budget, { t: "budget", kind: "tokens", count: 120, limit: 1000, remaining: 880 });
+  assert.equal(
+    parseEvent('{"t":"budget","kind":"tokens","count":120,"limit":1000,"remaining":"lots"}'),
+    null,
+  );
+});

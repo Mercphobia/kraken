@@ -45,6 +45,11 @@ export type UiState = {
   // The wire's `taint` event, kept as state because the status line has to
   // keep showing it after the event has been rendered.
   tainted: boolean;
+  // Status-line facts, each with a wire source: `ready` names the approval
+  // mode and the isolation, a `budget` event carries what is left.
+  approval: string;
+  isolation: string;
+  tokensLeft: number | null;
 };
 
 export type UiEvent =
@@ -80,6 +85,9 @@ export function createUiState(): UiState {
     picker: createPicker(PANEL_KINDS),
     pendingPanels: [],
     tainted: false,
+    approval: "",
+    isolation: "",
+    tokensLeft: null,
   };
 }
 
@@ -129,7 +137,28 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
       send: [],
     };
   }
-  return { state: { ...state, transcript: applyTranscriptEvent(state.transcript, event) }, send: [] };
+  const transcript = applyTranscriptEvent(state.transcript, event);
+  if (event.t === "ready") {
+    return {
+      state: {
+        ...state,
+        transcript,
+        approval: event.approval ?? "",
+        isolation: event.isolation ?? "",
+      },
+      send: [],
+    };
+  }
+  if (event.t === "budget") {
+    // Only the token ceiling is shown on the status line; a wall-clock or
+    // tool-call stop keeps the last token figure it knows.
+    const tokensLeft =
+      event.kind === "tokens" && typeof event.remaining === "number"
+        ? event.remaining
+        : state.tokensLeft;
+    return { state: { ...state, transcript, tokensLeft }, send: [] };
+  }
+  return { state: { ...state, transcript }, send: [] };
 }
 
 export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOutcome {
