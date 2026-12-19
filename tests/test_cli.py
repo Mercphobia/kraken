@@ -226,16 +226,21 @@ def test_every_subcommand_in_the_plan_exists() -> None:
     actions = [a for a in parser._actions if a.dest == "command"]  # noqa: SLF001
     assert actions, "no subparsers registered"
     names = set(actions[0].choices or {})
-    assert names == {
-        "anchor",
-        "sessions",
-        "verify",
-        "identity",
-        "doctor",
-        "config",
-        "replay",
+    plan = {
         "run",
+        "sessions",
+        "replay",
+        "knowledge",
+        "identity",
+        "verify",
+        "anchor",
+        "untaint",
+        "usage",
+        "doctor",
     }
+    # `config` is the one addition beyond the plan's fixed vocabulary.
+    assert names == plan | {"config"}
+    assert plan <= names
 
 
 def truncate_last_line(path: Path) -> None:
@@ -429,3 +434,142 @@ def test_verify_refuses_a_signature_that_does_not_verify(
     out = capsys.readouterr().out
     assert code == 1
     assert "ANCHOR s1 bad-signature" in out
+
+
+def make_knowledge(home: Path, *texts: str):
+    from kraken.clock import SystemClock as Clock
+    from kraken.knowledge import KnowledgeStore
+
+    store = KnowledgeStore(home / "knowledge.json", Clock())
+    return [store.add(text, source="test", session="s1") for text in texts]
+
+
+def test_knowledge_lists_live_claims_and_all_shows_retracted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept, gone = make_knowledge(tmp_path, "kept claim", "gone claim")
+    from kraken.clock import SystemClock as Clock
+    from kraken.knowledge import KnowledgeStore
+
+    KnowledgeStore(tmp_path / "knowledge.json", Clock()).retract(gone.id, "no longer true")
+
+    assert cli.main(["--home", str(tmp_path), "knowledge"]) == 0
+    out = capsys.readouterr().out
+    assert "kept claim" in out and "gone claim" not in out
+
+    assert cli.main(["--home", str(tmp_path), "knowledge", "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "gone claim" in out and "[archived]" in out
+
+    assert cli.main(["--home", str(tmp_path), "knowledge", "--json"]) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert [claim["text"] for claim in parsed] == ["kept claim"]
+    assert parsed[0]["id"] == kept.id
+
+
+def test_knowledge_retract_by_id_and_unknown_id_is_a_bad_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (claim,) = make_knowledge(tmp_path, "a claim")
+
+    code = cli.main(
+        [
+            "--home",
+            str(tmp_path),
+            "knowledge",
+            "--retract",
+            claim.id,
+            "--reason",
+            "was wrong",
+            "--json",
+        ]
+    )
+    assert code == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["state"] == "archived"
+    assert parsed["reason"] == "was wrong"
+
+    code = cli.main(["--home", str(tmp_path), "knowledge", "--retract", "nope"])
+    assert code == 2
+    assert "unknown claim" in capsys.readouterr().err
+
+
+def test_untaint_appends_a_clear_record_to_the_named_session(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("taint.set", {"tool": "fetch", "call_id": "c1"})
+    code = cli.main(["--home", str(tmp_path), "untaint", "s1"])
+    assert code == 0
+    assert "taint: off (s1)" in capsys.readouterr().out
+    kinds = [record.kind for record in journal.read_all()]
+    assert kinds == ["taint.set", "taint.clear"]
+    assert journal.verify() == (True, -1)
+
+
+def test_untaint_defaults_to_the_newest_session_and_names_a_broken_chain(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kraken.clock import SystemClock as Clock
+    from kraken.journal import Journal as JournalCls
+    from kraken.session import SessionStore
+
+    home = config_home(tmp_path)
+    store = SessionStore(home / "sessions", Clock())
+    older = store.create(cwd="/old")
+    newer = store.create(cwd="/new")
+    store.journal_for(older.id).append("taint.set", {"tool": "fetch", "call_id": "c1"})
+    store.journal_for(newer.id).append("taint.set", {"tool": "fetch", "call_id": "c1"})
+
+    code = cli.main(["--home", str(home), "untaint"])
+    assert code == 0
+    assert f"({newer.id})" in capsys.readouterr().out
+    assert JournalCls(
+        home / "sessions" / f"{newer.id}.ndjson", Clock(), session=newer.id
+    ).read_all()[-1].kind == "taint.clear"
+    # The older session is untouched: untaint is one session's decision.
+    assert store.journal_for(older.id).read_all()[-1].kind == "taint.set"
+
+    store.journal_for(newer.id).path.write_text("not json\n", encoding="utf-8")
+    code = cli.main(["--home", str(home), "untaint", newer.id])
+    assert code == 1
+    assert "refusing to extend a broken chain" in capsys.readouterr().err
+
+
+def test_usage_sums_tokens_and_tool_calls_from_turn_end(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path, "s1")
+    journal.append("turn.end", {"turn": "t1", "answer": "a", "tokens": 120, "tool_calls": 2})
+    journal.append("turn.end", {"turn": "t2", "answer": "b", "tokens": 30, "tool_calls": 0})
+    journal.append("turn.start", {"turn": "t3", "parent_turn": None})
+
+    code = cli.main(["--home", str(tmp_path), "usage"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "s1  tokens=150  turns=2  tool_calls=2" in out
+    assert "total  tokens=150  turns=2  tool_calls=2" in out
+
+    code = cli.main(["--home", str(tmp_path), "usage", "--json", "--session", "s1"])
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed["sessions"] == [
+        {"session": "s1", "tokens": 150, "turns": 2, "tool_calls": 2}
+    ]
+    assert parsed["total"] == {"tokens": 150, "turns": 2, "tool_calls": 2}
+
+
+def test_usage_refuses_a_bad_session_id_and_names_a_broken_journal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path, "s1")
+    journal.append("turn.end", {"turn": "t1", "answer": "a", "tokens": 10, "tool_calls": 0})
+    journal.path.write_text("not json\n", encoding="utf-8")
+
+    code = cli.main(["--home", str(tmp_path), "usage"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "BROKEN s1 at record 0" in out
+
+    code = cli.main(["--home", str(tmp_path), "usage", "--session", "../evil"])
+    assert code == 2
+    assert "invalid session id" in capsys.readouterr().err

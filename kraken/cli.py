@@ -20,7 +20,7 @@ from typing import Sequence
 from kraken import __version__, wire
 from kraken.clock import SystemClock
 from kraken.config import ConfigError, config_home, load_config
-from kraken.journal import GENESIS, Journal
+from kraken.journal import GENESIS, Journal, JournalError
 from kraken.session import SESSION_ID, SessionStore
 
 EXIT_OK = 0
@@ -207,6 +207,149 @@ def run_doctor(args: argparse.Namespace) -> int:
     return EXIT_FAILED if report.fatal else EXIT_OK
 
 
+def run_knowledge(args: argparse.Namespace) -> int:
+    """List live claims, or retract one by id. The store is the same file the
+    engine reads at prompt time, so a retracted claim stops reaching the model."""
+    from kraken.knowledge import KnowledgeStore
+
+    store = KnowledgeStore(_home(args) / "knowledge.json", SystemClock())
+    if args.retract is not None:
+        try:
+            claim = store.retract(args.retract, args.reason or "")
+        except KeyError as error:
+            print(str(error), file=sys.stderr)
+            return EXIT_BAD_CALL
+        if args.json:
+            print(json.dumps(claim.to_dict(), ensure_ascii=False))
+        else:
+            print(f"retracted {claim.id}")
+        return EXIT_OK
+
+    claims = store.all_claims() if args.all else store.query()
+    if args.json:
+        print(json.dumps([claim.to_dict() for claim in claims], ensure_ascii=False))
+        return EXIT_OK
+    if not claims:
+        print("no claims")
+        return EXIT_OK
+    for claim in claims:
+        suffix = "" if claim.state == "live" else f"  [{claim.state}]"
+        print(f"{claim.id}  {claim.text}{suffix}")
+    return EXIT_OK
+
+
+def run_untaint(args: argparse.Namespace) -> int:
+    """Clear the taint flag for a session by appending `taint.clear`.
+
+    The running client clears the flag through the wire; this is the same
+    decision made offline, for a session whose engine is not running. The
+    record is the whole point: the next engine start rebuilds taint from the
+    journal, so a clear that is not written down did not happen.
+    """
+    home = _home(args)
+    root = sessions_root(home)
+    store = SessionStore(root, SystemClock())
+    session = args.session
+    if session is None:
+        ids = store.session_ids()
+        if not ids:
+            print("untaint: no sessions", file=sys.stderr)
+            return EXIT_FAILED
+        session = ids[-1]
+    if not SESSION_ID.match(session):
+        print(f"untaint: invalid session id {session!r}", file=sys.stderr)
+        return EXIT_BAD_CALL
+    path = root / f"{session}.ndjson"
+    if not path.exists():
+        print(f"untaint: no journal for {session}", file=sys.stderr)
+        return EXIT_FAILED
+    journal = Journal(path, SystemClock(), session=session)
+    try:
+        journal.append("taint.clear", {})
+    except JournalError as error:
+        print(f"untaint: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    if args.json:
+        print(json.dumps({"session": session, "tainted": False}))
+    else:
+        print(f"taint: off ({session})")
+    return EXIT_OK
+
+
+def _usage_row(path: Path) -> dict[str, object]:
+    """Token and tool-call totals from one journal's turn.end records."""
+    journal = Journal(path, SystemClock(), session=path.stem)
+    intact, broken = journal.verify()
+    if not intact:
+        return {"session": path.stem, "broken": broken}
+    tokens = 0
+    turns = 0
+    tool_calls = 0
+    for record in journal.read_all():
+        if record.kind != "turn.end":
+            continue
+        turns += 1
+        for key, total in (("tokens", "tokens"), ("tool_calls", "tool_calls")):
+            value = record.payload.get(key)
+            # bool is an int in Python; a true/false here is a malformed record,
+            # not a count of one.
+            if isinstance(value, int) and not isinstance(value, bool):
+                if total == "tokens":
+                    tokens += value
+                else:
+                    tool_calls += value
+    return {"session": path.stem, "tokens": tokens, "turns": turns, "tool_calls": tool_calls}
+
+
+def run_usage(args: argparse.Namespace) -> int:
+    home = _home(args)
+    root = sessions_root(home)
+    if args.session is not None:
+        if not SESSION_ID.match(args.session):
+            print(f"usage: invalid session id {args.session!r}", file=sys.stderr)
+            return EXIT_BAD_CALL
+        paths = [root / f"{args.session}.ndjson"]
+    else:
+        paths = sorted(root.glob("*.ndjson")) if root.exists() else []
+
+    rows: list[dict[str, object]] = []
+    for path in paths:
+        if not path.exists():
+            rows.append({"session": path.stem, "missing": True})
+            continue
+        rows.append(_usage_row(path))
+
+    total = {"tokens": 0, "turns": 0, "tool_calls": 0}
+    for row in rows:
+        for key in total:
+            value = row.get(key)
+            if isinstance(value, int):
+                total[key] += value
+
+    if args.json:
+        print(json.dumps({"sessions": rows, "total": total}, ensure_ascii=False))
+    elif not rows:
+        print("no sessions")
+    else:
+        for row in rows:
+            if "broken" in row:
+                print(f"BROKEN {row['session']} at record {row['broken']}")
+            elif "missing" in row:
+                print(f"missing {row['session']}")
+            else:
+                print(
+                    f"{row['session']}  tokens={row['tokens']}  turns={row['turns']}  "
+                    f"tool_calls={row['tool_calls']}"
+                )
+        print(
+            f"total  tokens={total['tokens']}  turns={total['turns']}  "
+            f"tool_calls={total['tool_calls']}"
+        )
+
+    failed = any("broken" in row or "missing" in row for row in rows)
+    return EXIT_FAILED if failed else EXIT_OK
+
+
 def run_config(args: argparse.Namespace) -> int:
     try:
         config = load_config(_home(args) / "config.toml")
@@ -261,6 +404,23 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--json", action="store_true")
     doctor.set_defaults(func=run_doctor)
 
+    knowledge = sub.add_parser("knowledge", help="list or retract learned claims")
+    knowledge.add_argument("--json", action="store_true")
+    knowledge.add_argument("--all", action="store_true", help="include retracted claims")
+    knowledge.add_argument("--retract", default=None, metavar="ID")
+    knowledge.add_argument("--reason", default="", metavar="TEXT")
+    knowledge.set_defaults(func=run_knowledge)
+
+    untaint = sub.add_parser("untaint", help="clear the taint flag for a session")
+    untaint.add_argument("session", nargs="?", default=None)
+    untaint.add_argument("--json", action="store_true")
+    untaint.set_defaults(func=run_untaint)
+
+    usage = sub.add_parser("usage", help="token and tool-call totals from turn records")
+    usage.add_argument("--json", action="store_true")
+    usage.add_argument("--session", default=None)
+    usage.set_defaults(func=run_usage)
+
     config = sub.add_parser("config", help="print resolved config")
     config.add_argument("--json", action="store_true")
     config.set_defaults(func=run_config)
@@ -293,7 +453,7 @@ def run_anchor(args) -> int:
     """Sign the current head of a session journal, or check an existing anchor."""
     from kraken.anchor import Anchor, read_anchor, sign, verify, write_anchor
     from kraken.clock import SystemClock
-    from kraken.journal import GENESIS, Journal
+    from kraken.journal import GENESIS, Journal, JournalError
 
     home = _home(args)
     path = home / "sessions" / f"{args.session}.ndjson"
