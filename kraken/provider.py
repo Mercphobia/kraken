@@ -97,6 +97,11 @@ class ProviderError(RuntimeError):
 # response, reading it, and reading a stream all agree on what transport is.
 _TRANSPORT_ERRORS = (TimeoutError, ConnectionError, http.client.HTTPException, OSError)
 
+# KRAKEN_RECORD=<path> wraps the real provider so each HTTP exchange lands in a
+# cassette file; KRAKEN_CASSETTE=<path> replays it with no network and no key.
+RECORD_ENV = "KRAKEN_RECORD"
+CASSETTE_ENV = "KRAKEN_CASSETTE"
+
 
 class Provider(Protocol):
     """Implemented by OpenAIProvider, EchoProvider, and CassetteProvider."""
@@ -229,13 +234,14 @@ class OpenAIProvider:
     no rewriting, no refusal repair.
     """
 
-    def __init__(self, config: Config, api_key: str) -> None:
+    def __init__(self, config: Config, api_key: str, record: Path | None = None) -> None:
         self.base_url = str(config.get("provider.base_url") or "").rstrip("/")
         self.model = str(config.get("provider.model") or "")
         timeout = config.get("provider.timeout_s")
         self.timeout_s = timeout if isinstance(timeout, int) else 300
         self.streaming = bool(config.get("provider.stream"))
         self.api_key = api_key
+        self.record = record
 
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
         body: dict[str, object] = {
@@ -255,10 +261,14 @@ class OpenAIProvider:
             },
             method="POST",
         )
+        recorder = Recorder(self.record, body, self.api_key) if self.record is not None else None
         try:
             response = urllib.request.urlopen(request, timeout=self.timeout_s)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
+            if recorder is not None:
+                recorder.set_error(error.code, detail)
+                recorder.write()
             raise ProviderError(
                 f"HTTP {error.code}: {detail}", status=error.code, body=detail
             ) from error
@@ -275,7 +285,16 @@ class OpenAIProvider:
                 # _sse_events wraps its own transport reads. A delta-sink error
                 # is the client's failure, so the stream is consumed outside the
                 # handler above and that error passes through.
-                yield from _sse_events(response)
+                try:
+                    yield from _sse_events(_feed(response, recorder))
+                except ProviderError:
+                    # A stream that broke mid-way is still the bytes that came
+                    # over the wire; recording it lets the failure be replayed.
+                    if recorder is not None:
+                        recorder.write()
+                    raise
+                if recorder is not None:
+                    recorder.write()
                 return
             try:
                 raw = response.read().decode("utf-8", errors="strict")
@@ -284,11 +303,142 @@ class OpenAIProvider:
             except UnicodeDecodeError as error:
                 raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
 
+        if recorder is not None:
+            recorder.set_body(raw)
+            recorder.write()
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError as error:
             raise ProviderError(f"invalid JSON from provider: {raw[:500]}") from error
         yield from _reply_events(parse_completion(payload, raw))
+
+
+def _feed(response: Iterable[bytes], recorder: "Recorder | None") -> Iterator[bytes]:
+    """Yield response lines unchanged, noting each one the recorder sees."""
+    iterator = iter(response)
+    while True:
+        try:
+            raw = next(iterator)
+        except StopIteration:
+            return
+        if recorder is not None:
+            recorder.add_line(raw)
+        yield raw
+
+
+class Recorder:
+    """One redacted HTTP exchange on its way to a cassette file.
+
+    The Authorization header is never written; the exact API key value is
+    replaced by [REDACTED] wherever it appears, request body included. A
+    cassette that leaks the key is worse than no cassette.
+    """
+
+    def __init__(self, path: Path, request: dict[str, object], secret: str) -> None:
+        self.path = Path(path)
+        self.request = request
+        self.secret = secret
+        self.lines: list[str] = []
+        self.body: str | None = None
+        self.error: tuple[int, str] | None = None
+
+    def _clean(self, text: str) -> str:
+        return text.replace(self.secret, "[REDACTED]") if self.secret else text
+
+    def add_line(self, raw: bytes) -> None:
+        self.lines.append(self._clean(raw.decode("utf-8", errors="replace")))
+
+    def set_body(self, raw: str) -> None:
+        self.body = self._clean(raw)
+
+    def set_error(self, status: int, body: str) -> None:
+        self.error = (status, self._clean(body))
+
+    def write(self) -> None:
+        exchange: dict[str, object] = {"request": {"body": _redact(self.request, self.secret)}}
+        if self.error is not None:
+            exchange["error"] = {"status": self.error[0], "body": self.error[1]}
+        elif self.body is not None:
+            exchange["streaming"] = False
+            exchange["body"] = self.body
+        else:
+            exchange["streaming"] = True
+            exchange["lines"] = list(self.lines)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(exchange, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _redact(value: object, secret: str) -> object:
+    """Replace the known secret in every string inside a JSON-shaped tree."""
+    if isinstance(value, str):
+        return value.replace(secret, "[REDACTED]") if secret else value
+    if isinstance(value, list):
+        return [_redact(item, secret) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _redact(item, secret) for key, item in value.items()}
+    return value
+
+
+class CassetteProvider:
+    """Replay recorded HTTP exchanges through the real parser.
+
+    The cassette stores the response lines the SSE reader saw, so replaying it
+    runs `_sse_events` and `parse_completion` on the same bytes the live
+    provider produced. A vendor quirk that breaks live breaks here too, and an
+    HTTP error replayed from the cassette raises the same ProviderError.
+    """
+
+    def __init__(self, exchanges: list[dict[str, object]]) -> None:
+        self._exchanges = list(exchanges)
+        self._next = 0
+        self.seen: list[dict[str, object]] = []
+
+    @classmethod
+    def from_path(cls, path: Path) -> "CassetteProvider":
+        exchanges: list[dict[str, object]] = []
+        text = Path(path).read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                parsed = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ProviderError(
+                    f"cassette {path} line {number} is not JSON: {error}"
+                ) from error
+            if not isinstance(parsed, dict):
+                raise ProviderError(f"cassette {path} line {number} is not an object")
+            exchanges.append(parsed)
+        return cls(exchanges)
+
+    def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
+        self.seen.append({"messages": req.messages, "tools": req.tools})
+        if self._next >= len(self._exchanges):
+            raise ProviderError(f"cassette exhausted after {self._next} exchange(s)")
+        exchange = self._exchanges[self._next]
+        self._next += 1
+        error = exchange.get("error")
+        if isinstance(error, dict):
+            raw_status = error.get("status")
+            raw_body = error.get("body")
+            status = raw_status if isinstance(raw_status, int) else 0
+            body_text = raw_body if isinstance(raw_body, str) else ""
+            raise ProviderError(f"HTTP {status}: {body_text}", status=status, body=body_text)
+        if exchange.get("streaming"):
+            lines = exchange.get("lines")
+            if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+                raise ProviderError("cassette exchange has no lines list")
+            yield from _sse_events([line.encode("utf-8") for line in lines])
+            return
+        body = exchange.get("body")
+        if not isinstance(body, str):
+            raise ProviderError("cassette exchange has neither lines nor a body")
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError as error:
+            raise ProviderError(f"invalid JSON from cassette: {body[:500]}") from error
+        yield from _reply_events(parse_completion(payload, body))
 
 
 def _sse_events(response: Iterable[bytes]) -> Iterator[ProviderEvent]:
@@ -474,6 +624,9 @@ def build_provider(config: Config, env: dict[str, str]) -> Provider:
     """
     if env.get("KRAKEN_PROVIDER", "") == "echo":
         return EchoProvider()
+    cassette = env.get(CASSETTE_ENV, "")
+    if cassette:
+        return CassetteProvider.from_path(Path(cassette))
     env_name = str(config.get("provider.api_key_env") or "KRAKEN_API_KEY")
     api_key = env.get(env_name, "")
     if not api_key:
@@ -481,4 +634,5 @@ def build_provider(config: Config, env: dict[str, str]) -> Provider:
             f"provider needs {env_name} in the environment; "
             "set it, or set KRAKEN_PROVIDER=echo for a scripted provider"
         )
-    return OpenAIProvider(config, api_key)
+    record = env.get(RECORD_ENV, "")
+    return OpenAIProvider(config, api_key, record=Path(record) if record else None)

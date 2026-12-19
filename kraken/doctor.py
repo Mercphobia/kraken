@@ -28,7 +28,12 @@ from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.identity import IdentityError, load_identity, numbered_pin
 from kraken.journal import Journal, JournalError
 from kraken.prompt import identity_for
-from kraken.provider import EchoProvider, ProviderError, build_provider
+from kraken.provider import (
+    CassetteProvider,
+    EchoProvider,
+    ProviderError,
+    build_provider,
+)
 
 
 @dataclass
@@ -324,7 +329,10 @@ def _provider_check(
     except ProviderError as error:
         report.add("provider", "missing", str(error))
         return
-    if isinstance(provider, EchoProvider):
+    if isinstance(provider, CassetteProvider):
+        report.add("provider", "ok", "cassette (recorded, no network)")
+        report.add("stream", "n/a", "cassette replay has no live stream")
+    elif isinstance(provider, EchoProvider):
         report.add("provider", "ok", "echo (scripted, no model)")
         report.add("stream", "n/a", "echo has no wire to stream over")
     else:
