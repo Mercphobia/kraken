@@ -42,6 +42,9 @@ export type UiState = {
   // the order the panels asked. A single slot lost every earlier question the
   // moment a second panel opened.
   pendingPanels: PanelKind[];
+  // The wire's `taint` event, kept as state because the status line has to
+  // keep showing it after the event has been rendered.
+  tainted: boolean;
 };
 
 export type UiEvent =
@@ -76,6 +79,7 @@ export function createUiState(): UiState {
     dock: null,
     picker: createPicker(PANEL_KINDS),
     pendingPanels: [],
+    tainted: false,
   };
 }
 
@@ -89,6 +93,7 @@ const WIRE_KINDS = new Set([
   "turn.end",
   "error",
   "budget",
+  "taint",
   "slash.result",
 ]);
 
@@ -101,6 +106,16 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
       : failPanel(panel, event.stderr !== "" ? event.stderr : event.stdout);
     return {
       state: { ...state, panels: { ...state.panels, [kind]: filled }, pendingPanels: rest },
+      send: [],
+    };
+  }
+  if (event.t === "taint") {
+    return {
+      state: {
+        ...state,
+        tainted: event.on,
+        transcript: applyTranscriptEvent(state.transcript, event),
+      },
       send: [],
     };
   }

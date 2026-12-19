@@ -84,6 +84,12 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
         ...transcript,
         lines: pushLines(transcript, `budget ${event.kind}: ${event.count}/${event.limit}`, "dim"),
       };
+    case "taint": {
+      // The status line shows the flag; the transcript keeps the reason it
+      // flipped, so "why is this session tainted" is answerable.
+      const text = event.on ? `taint: on via ${event.tool}` : "taint: off";
+      return { ...transcript, lines: pushLines(transcript, text, "accent") };
+    }
     case "slash.result": {
       const withOut = { ...transcript, lines: pushLines(transcript, event.stdout, "text") };
       return { ...withOut, lines: pushLines(withOut, event.stderr, "error") };

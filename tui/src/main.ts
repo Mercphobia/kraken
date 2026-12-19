@@ -161,6 +161,7 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       cursor: ui.editor.cursor,
       overlayLines: ui.overlay !== null ? renderPanel(ui.panels[ui.overlay]) : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock) : undefined,
+      status: ui.tainted ? "TAINTED" : "",
     };
     const frame = buildFrame(frameInput, caps);
     const pos = cursorPosition(frameInput, caps);

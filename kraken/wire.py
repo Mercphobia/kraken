@@ -87,6 +87,11 @@ def approval_request(call_id: str, summary: str, reason: str) -> Event:
     return event("approval.request", call_id=call_id, summary=summary, reason=reason)
 
 
+def taint(on: bool, tool: str = "", call_id: str = "") -> Event:
+    """The session's taint flag changed. `on` false is the user's untaint."""
+    return event("taint", on=on, tool=tool, call_id=call_id)
+
+
 def slash_result(ok: bool, code: int, stdout: str = "", stderr: str = "") -> Event:
     """A slash command's result carries text, never a parsed object.
 

@@ -127,3 +127,12 @@ def test_turn_end_carries_the_reason_that_stopped_it() -> None:
     assert default["reason"] == "stop"
     cancelled = json.loads(wire.turn_end("t1", "", 12, reason="cancelled").to_json())
     assert cancelled["reason"] == "cancelled"
+
+
+def test_taint_event_names_the_tool_and_the_clear_carries_no_tool() -> None:
+    tainted = json.loads(wire.taint(True, "fetch", "c3").to_json())
+    assert tainted == {"t": "taint", "on": True, "tool": "fetch", "call_id": "c3"}
+    cleared = json.loads(wire.taint(False).to_json())
+    assert cleared["on"] is False
+    assert cleared["tool"] == ""
+    assert cleared["call_id"] == ""

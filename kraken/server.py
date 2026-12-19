@@ -97,6 +97,8 @@ class StdioServer:
         self._turn = ""
         self._config_error = ""
         self._provider_error = ""
+        # Shared with the audited tools; the only handle that can clear taint.
+        self._taint_state = None
 
     def emit(self, evt: wire.Event) -> None:
         # The reader thread emits wire errors while a turn holds the loop, so
@@ -146,6 +148,7 @@ class StdioServer:
             self._config_error = str(error)
             return
         base = self._loop.execute
+        self._taint_state = getattr(base, "taint_state", None)
 
         def execute(call):
             spec = CATALOG_BY_NAME.get(call.name)
@@ -156,7 +159,12 @@ class StdioServer:
                 else f"{call.name}: {json.dumps(call.arguments, sort_keys=True)}"
             )
             self.emit(wire.tool_call(self._turn, call.id, call.name, summary, risk))
+            was_tainted = bool(self._taint_state.on) if self._taint_state is not None else False
             outcome = base(call)
+            if self._taint_state is not None and self._taint_state.on and not was_tainted:
+                # One event when the flag flips, not per tainted tool: the
+                # status line changes once and the transcript says why.
+                self.emit(wire.taint(True, call.name, call.id))
             self.emit(wire.tool_result(call.id, outcome.ok, outcome.text, outcome.ms))
             return outcome
 
@@ -410,6 +418,20 @@ class StdioServer:
         panels that render rows, plain lines for the replay summary. A
         command this server cannot answer keeps the honest error.
         """
+        if command == "untaint":
+            # Only the user clears taint. The model has no tool for this, and
+            # the record says who did it: `taint.clear` with no tool or call.
+            if self._taint_state is None:
+                self.emit(
+                    wire.slash_result(False, 2, stderr="untaint: no taint state in this session")
+                )
+                return
+            self._taint_state.clear()
+            if self._journal is not None:
+                self._journal.append("taint.clear", {})
+            self.emit(wire.taint(False))
+            self.emit(wire.slash_result(True, 0, stdout="taint: off"))
+            return
         if command == "sessions":
             # Ids only, and no journal parsing: listing is the command a person
             # runs when a session is corrupt, so one broken chain must not take

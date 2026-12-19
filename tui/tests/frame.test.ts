@@ -55,3 +55,22 @@ test("cursor position counts columns, including wide characters", () => {
   assert.deepEqual(cursorPosition({ lines: [], input: "あ", cursor: 1 }, caps), { x: 4, y: 4 });
   assert.deepEqual(cursorPosition({ lines: [], input: "ab", cursor: 0 }, caps), { x: 2, y: 4 });
 });
+
+test("a status line takes one row above the editor and leaves the rest to the transcript", () => {
+  const frame = buildFrame(
+    { lines: lines("a", "b", "c", "d"), input: "", cursor: 0, status: "TAINTED" },
+    caps,
+  );
+  // height 5: rows 0-2 transcript (newest lines win), row 3 status, row 4 editor.
+  assert.equal(frame.line(0).trimEnd(), "b");
+  assert.equal(frame.line(1).trimEnd(), "c");
+  assert.equal(frame.line(2).trimEnd(), "d");
+  assert.equal(frame.line(3).trimEnd(), "TAINTED");
+  assert.equal(frame.line(4).trimEnd(), ">");
+});
+
+test("no status means no row is spent on it", () => {
+  const frame = buildFrame({ lines: lines("a", "b"), input: "", cursor: 0 }, caps);
+  assert.equal(frame.line(3).trimEnd(), "");
+  assert.equal(frame.line(4).trimEnd(), ">");
+});

@@ -63,3 +63,10 @@ test("serializeRequest emits one NDJSON object per request kind", () => {
   assert.deepEqual(JSON.parse(serializeRequest({ t: "cancel" })), { t: "cancel" });
   assert.deepEqual(JSON.parse(serializeRequest({ t: "shutdown" })), { t: "shutdown" });
 });
+
+test("parseEvent accepts a taint event and refuses one without the fields", () => {
+  const tainted = parseEvent('{"t":"taint","on":true,"tool":"fetch","call_id":"c3"}');
+  assert.deepEqual(tainted, { t: "taint", on: true, tool: "fetch", call_id: "c3" });
+  assert.equal(parseEvent('{"t":"taint","on":"yes","tool":"fetch","call_id":"c3"}'), null);
+  assert.equal(parseEvent('{"t":"taint","on":true}'), null);
+});

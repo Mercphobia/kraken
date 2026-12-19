@@ -129,3 +129,15 @@ test("replies fill the panels in the order they were asked", () => {
   }).state;
   assert.deepEqual(state.panels.memory.rows, ["claim-1"]);
 });
+
+test("a taint event flips the status flag and prints the reason", () => {
+  let state = createUiState();
+  assert.equal(state.tainted, false);
+  state = reduce(state, { t: "taint", on: true, tool: "fetch", call_id: "c3" }).state;
+  assert.equal(state.tainted, true);
+  const lines = state.transcript.lines.map((line) => line.text);
+  assert.ok(lines.includes("taint: on via fetch"));
+  state = reduce(state, { t: "taint", on: false, tool: "", call_id: "" }).state;
+  assert.equal(state.tainted, false);
+  assert.ok(state.transcript.lines.map((line) => line.text).includes("taint: off"));
+});

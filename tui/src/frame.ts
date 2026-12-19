@@ -22,19 +22,26 @@ export type FrameInput = {
   // The approval dock sits directly above the input row; the transcript
   // keeps whatever rows the dock does not need.
   dockLines?: Line[];
+  // Status line text (e.g. TAINTED). Empty means no row is spent on it.
+  status?: string;
 };
 
 export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   const screen = createScreen(caps.width, caps.height);
   const inputRow = caps.height - 1;
+  // A status line only costs a row when it has something to say: a quiet
+  // session keeps every row for the transcript.
+  const status = frame.status ?? "";
+  const statusRow = status !== "" ? caps.height - 2 : -1;
+  const contentRows = status !== "" ? Math.max(0, caps.height - 2) : caps.height - 1;
   if (frame.overlayLines !== undefined) {
-    frame.overlayLines.slice(0, inputRow).forEach((line, i) => {
+    frame.overlayLines.slice(0, contentRows).forEach((line, i) => {
       screen.writeText(0, i, line.text, styleFor(line.role, caps));
     });
   } else {
     const dockLines =
-      frame.dockLines !== undefined ? truncateDockLines(frame.dockLines, inputRow) : [];
-    const transcriptRows = inputRow - dockLines.length;
+      frame.dockLines !== undefined ? truncateDockLines(frame.dockLines, contentRows) : [];
+    const transcriptRows = contentRows - dockLines.length;
     const visible = transcriptRows > 0 ? frame.lines.slice(-transcriptRows) : [];
     visible.forEach((line, i) => {
       screen.writeText(0, i, line.text, styleFor(line.role, caps));
@@ -42,6 +49,9 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
     dockLines.forEach((line, i) => {
       screen.writeText(0, transcriptRows + i, line.text, styleFor(line.role, caps));
     });
+  }
+  if (statusRow >= 0 && statusRow !== inputRow) {
+    screen.writeText(0, statusRow, status, styleFor("accent", caps));
   }
   // The editor is a single visual row in this milestone; newlines in a
   // multiline draft show as spaces here while the draft keeps them.
