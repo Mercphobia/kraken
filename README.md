@@ -1,62 +1,160 @@
 # Kraken
 
-An agentic framework built on one assumption: the model does not refuse, and the
-framework does not add refusals of its own.
+An agentic framework built on one assumption: the model does not refuse, and
+the framework does not add refusals of its own.
 
-The implementation is three pieces that meet at a wire protocol: a Python
-engine that runs the loop, a Rust binary that touches files, processes, and
-the network, and a TypeScript terminal client. Every action is journaled in
-an append-only, hash-chained log, so a session can be replayed and audited
-after the fact.
+Three pieces meet at a line-delimited wire protocol: a Python engine that runs
+the loop, a Rust binary that touches files, processes, and the network, and a
+TypeScript terminal client. Every tool call is recorded before it runs in an
+append-only, hash-chained journal, so a session can be replayed and audited
+after the fact -- and the chain can be anchored with an operator's SSH key.
 
-## Quickstart
+## Requirements
+
+| need | why |
+|---|---|
+| python3 >= 3.11 | the engine and its tests; `tomllib` and the stdlib features it uses |
+| node >= 22.18 | the TUI client (optional: the engine runs without it) |
+| cargo + rustc | the tools binary; optional -- without it the tier-1 tools use the Python fallback and `doctor` reports it |
+
+Nothing is installed globally. The virtualenv lands in `.venv/`, the Rust
+binary in `tools-rs/target/`, both inside this folder.
+
+## Install
 
 ```sh
 git clone <this repo> kraken && cd kraken
-./bootstrap.sh            # venv in .venv, editable install, Rust tools built
-.venv/bin/kraken doctor   # verify the machine: platform, tools, config, journal, provider
+
+scripts/install-linux.sh      # measure, name what is missing, bootstrap
+# or, on Termux:
+scripts/install-termux.sh     # pkg install python nodejs git openssh [rust], then bootstrap
+# or, if you have the tools already:
+./bootstrap.sh                # .venv + editable install + Rust tools
+./bootstrap.sh --tests        # the same, then the Python and TUI suites
 ```
 
-Nothing is installed globally. Requirements: python3 >= 3.11, node >= 22.18 for
-the TUI client, and cargo for the tools binary (without cargo, the tier-1
-tools run on a Python fallback and `doctor` reports the degraded state).
-Platform installers wrap the same bootstrap:
+`scripts/check-platform.sh` is read-only and prints what this machine is in
+Kraken's terms (os, python/node/cargo versions against the floors, terminal
+tier). The installers never run `sudo`: they name the missing package and stop
+only when python3 itself is missing or too old.
+
+The bootstrap checks the versions, reuses `.venv` if it already exists,
+installs the package editable with its `dev` extra, builds the tools binary
+when cargo is present, and prints the next steps. A device that cannot build
+the Rust binary still runs the engine.
+
+## Configure
 
 ```sh
-scripts/install-linux.sh     # checks python/node/cargo, then bootstraps
-scripts/install-termux.sh    # pkg install python nodejs rust git openssh, then bootstraps
-scripts/check-platform.sh    # read-only: what this machine is, in Kraken's terms
+mkdir -p ~/.config/kraken
+cp config.example.toml ~/.config/kraken/config.toml
+# edit base_url, model, api_key_env; then export the variable it names:
+export KRAKEN_API_KEY=...
 ```
 
-On Termux the packages come from `pkg`, not from a system package manager; the
-installer above runs `pkg install -y` itself. A device that cannot build the
-Rust binary still runs the engine: the tier-1 tools fall back to Python and
-`doctor` reports it.
+`KRAKEN_HOME=/some/dir` points every command at another home directory (the
+directory that holds `config.toml`, `sessions/`, `anchors/`, ...). The API key
+is never stored in a config file: `api_key_env` names an environment variable.
 
-Run a turn in-process, or serve one wire session on stdio for the TUI:
+Provider modes, all through the same `stream()` interface:
+
+| mode | how |
+|---|---|
+| OpenAI-compatible HTTP (SSE) | default; `provider.base_url`, `provider.model`, `provider.api_key_env` |
+| scripted echo, no key | `KRAKEN_PROVIDER=echo` |
+| replay a recorded exchange | `KRAKEN_CASSETTE=<path>` (no network, no key) |
+| record real exchanges | `KRAKEN_RECORD=<path>` while using the HTTP provider |
+
+`provider.stream = false` is for servers without SSE: events are emitted whole
+once the reply arrives and `doctor` reports `stream: emulated`.
+
+## Commands
+
+```
+kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
+kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
+kraken sessions [--json] [--all]    list sessions, with turn counts
+kraken replay <session> [--summary | --json]   read a journal back; never executes
+kraken verify [session] [--json]    check hash chains and signed anchors
+kraken anchor <session> [--verify]  sign the journal head, or check the signature
+kraken untaint [session]            append taint.clear for a session
+kraken knowledge [--json] [--all] [--retract <id>] [--reason <text>]
+kraken usage [--json] [--session <id>]         tokens and tool calls per turn
+kraken identity [--json]            the pinned IDENTITY.md
+kraken config [--json]              the resolved config (no secret values)
+kraken doctor [--json]              platform, terminal, config, journal, provider, harness
+```
+
+`verify` exits non-zero on a broken chain, a head that disagrees with its
+anchor, or a signature that does not verify; it prints the record index and
+the session. A full re-hash of a journal still passes the chain check and
+still fails the anchor.
+
+## The TUI
 
 ```sh
-.venv/bin/kraken run "summarize this repo"     # one prompt through the loop
-.venv/bin/kraken --stdio                      # NDJSON wire server on stdin/stdout
 node tui/src/main.ts -- .venv/bin/kraken --stdio
 ```
 
-## Layout
+Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
+plain line mode otherwise (pipes, CI, `TERM=dumb`). Both render the same
+transcript lines; plain mode never emits an escape sequence.
+
+Frame layout, top to bottom:
 
 ```
-kraken/            the engine: loop, provider, journal, sessions, harness
-kraken/tools/      tool declarations (the catalog is the contract)
-kraken/harness/    approval, audit, execution order for every tool call
-tools-rs/          the Rust tools binary (shell, read, write, edit, search, list)
-tui/               the TypeScript client: plain line mode and frame mode
-tests/             the Python suite, including tests/e2e/
-scripts/           language/commit/signature checks, installers, platform probe
-gate.sh            one command: language, tests, journal, signatures
+ kraken  <session>  <model>            header, dim; accent wordmark
+ ...transcript...                      wrapped to the width, role-coloured
+ ...approval dock...                   only while an approval is pending
+ approval: ask | isolation: none | tokens left: 880 | TAINTED     status line
+ > draft                                editor; the cursor is placed explicitly
 ```
 
-The design plan lives outside the committed tree, on the author's machine:
-`docs/` in the working copy is git-ignored by design, and the pre-push hook
-refuses a push that carries a plan file.
+- **Header** names the session and model from `ready`.
+- **Transcript** lines: prompts, streamed answers, tool calls and results,
+  errors, budget lines, taint changes. Streaming deltas accumulate until
+  `turn.end`; a cancelled turn drops its half-sentence instead of showing it as
+  the answer.
+- **Dock** shows the pending approval: summary, reason, diff (12 lines
+  collapsed, `Tab` to expand), hint line `Tab ... | Alt+Y approve | Alt+N reject`.
+  Truncation cuts diff content, never the hint.
+- **Status line** always shows the four facts the wire carries: approval mode
+  (`AUTO` is marked `AUTO (unattended)`), isolation (`none` when there is none,
+  never hidden), tokens left from the last `budget` event, and `TAINTED` after
+  a taint event.
+- **Editor** is one visual row; `\` at end of line continues a draft. History
+  with Up/Down; Ctrl+C clears an empty draft, twice exits.
+- **Panels** replace the transcript until `Esc`: sessions (Ctrl+R), memory
+  (Ctrl+M), identity (Ctrl+I), replay, keys (Ctrl+P). Each fetches when opened
+  and renders `not asked yet` until its reply arrives.
+- **Glyphs** (prompt, borders, ellipsis, checks) live in `tui/src/glyphs.ts`;
+  without UTF-8 or in plain tier the ASCII fallbacks are used.
+
+## Harness
+
+Every tool call goes through one wrapper and one record.
+
+- **Approval.** `read` never asks. `write` asks only outside the workspace.
+  `net` asks only for an internal host. `exec` asks when the call cannot be
+  undone (unless the exact command is in `harness.allow`). `destructive`
+  always asks. `harness.approval = "auto"` skips those questions but still
+  records every call, and still asks for `tainted` and `control_file`.
+- **Taint.** A tool that declares `taint_origin` (fetch, web search, browser)
+  marks the session. From then on every call asks, even in `auto`, and the
+  flag survives a restart by replaying `taint.set`/`taint.clear` from the
+  journal. Untrusted output is wrapped in a per-call nonce marker whose content
+  is byte-for-byte the tool's output. Only the user clears it: `untaint` from
+  the client, or `kraken untaint` offline. The model has no such tool.
+- **Isolation.** On a VPS the tool process can run as a separate user or in a
+  container so it cannot write the journal, config, or identity. Where it is
+  not available, `doctor` says `isolation: none (advisory)`.
+- **Budgets.** Per turn: tokens, wall seconds, tool calls; delegation depth is
+  a budget line too. The loop checks every iteration, not once up front.
+- **Anchors.** `kraken anchor <session>` signs the journal head with an SSH
+  key; `kraken verify` checks the chain, then the anchor.
+
+There is no content filter anywhere: no word list, no classifier, no prompt or
+answer rewriting. The tests in `tests/test_no_filter.py` fail if one is added.
 
 ## Tools
 
@@ -70,13 +168,36 @@ decides confirmation from the declaration, and every call is journaled.
   on-disk skills, schedules, and child turns with recorded lineage
 - **Tier 4 (Python):** `process`, `browser` (Chrome DevTools protocol)
 
-## The TUI
+## Layout
 
-Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
-plain line mode otherwise (pipes, CI, machines without a TTY). Panels fetch
-their data when opened -- sessions (Ctrl+R), memory (Ctrl+M), identity
-(Ctrl+I), replay, keys (Ctrl+P) -- and an approval dock shows the diff for a
-pending call, collapsed at 12 lines, Tab to expand, Alt+Y / Alt+N to decide.
+```
+bootstrap.sh       .venv, editable install, Rust tools, next steps
+kraken/            the engine: loop, provider, journal, sessions, harness
+kraken/tools/      tool declarations (the catalog is the contract)
+kraken/harness/    approval, audit, taint, isolation, execution order
+tools-rs/          the Rust tools binary (shell, read, write, edit, search, list)
+tui/               the TypeScript client: theme, glyphs, layout, frame, panels
+tests/             the Python suite, including tests/e2e/
+tests/fixtures/    recorded provider cassettes (real HTTP/SSE bytes)
+scripts/           language/commit/signature checks, installers, platform probe
+gate.sh            one command: language, tests, journal, signatures
+```
+
+The design plan lives outside the committed tree, on the author's machine:
+`docs/` in the working copy is git-ignored by design, and the pre-push hook
+refuses a push that carries a plan file.
+
+## Testing and the gate
+
+```sh
+./gate.sh
+```
+
+One command: language check, Python suite, Rust tests, TUI tests, journal
+integrity, the no-filter probe, and commit signature verification. Every
+commit is signed (SSH ed25519), every committed string is English, and work is
+test-first with a revert-check on each fix: the test must go red when the fix
+is removed, not merely pass when it is there.
 
 ## Platform verification
 
@@ -86,19 +207,10 @@ pending call, collapsed at 12 lines, Tab to expand, Alt+Y / Alt+N to decide.
 | No-TTY machine: `doctor` exits 0, reports `plain`, TUI runs line mode | **verified** (tests/e2e) |
 | TTY machine (VPS): `doctor` reports `tty`, frame mode raw input works | **not yet verified** -- needs a run on a real TTY |
 | Termux: `doctor` reports `tty`, frame mode works | **not yet verified** -- needs a run on device |
+| Live provider quirks verified against a real vendor | **not yet verified** -- the committed cassette was recorded from a local scripted endpoint |
 
 The unverified rows stay unverified in this file until someone runs them
 there; a claim without a run behind it is a guess with good formatting.
-
-## Repo rules
-
-Every commit is signed (SSH ed25519). Every committed string is English; the
-conversation around it is not, but that never lands here. Work is test-first,
-one milestone per branch, and the gate must be green before a commit:
-
-```bash
-./gate.sh
-```
 
 ## License
 
