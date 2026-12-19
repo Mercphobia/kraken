@@ -96,7 +96,15 @@ def test_verify_json_names_the_session_and_index(
     code = cli.main(["--home", str(tmp_path), "verify", "--json"])
     assert code == 0
     parsed = json.loads(capsys.readouterr().out)
-    assert parsed == [{"session": "abc", "intact": True, "broken": -1}]
+    assert parsed == [
+        {
+            "session": "abc",
+            "intact": True,
+            "broken": -1,
+            "anchor": "none",
+            "anchor_detail": "no anchor written",
+        }
+    ]
 
 
 def test_config_json_never_prints_a_credential_value(
@@ -297,3 +305,127 @@ def test_identity_reads_the_home_flag_not_the_environment(
     assert parsed["ok"] is True
     assert parsed["path"] == str(home / "IDENTITY.md")
 
+
+
+def make_signing_key(tmp_path: Path) -> tuple[Path, Path]:
+    """A throwaway SSH key and an allowed_signers listing it as principal `op`."""
+    import subprocess
+
+    key = tmp_path / "id_ed25519"
+    subprocess.run(
+        ["ssh-keygen", "-t", "ed25519", "-f", str(key), "-N", "", "-q"], check=True
+    )
+    signers = tmp_path / "allowed_signers"
+    signers.write_text(
+        f"op {key.with_suffix('.pub').read_text(encoding='utf-8').strip()}\n",
+        encoding="utf-8",
+    )
+    return key, signers
+
+
+def anchor_journal(home: Path, session: str, key: Path) -> None:
+    from kraken.anchor import Anchor, sign, write_anchor
+    from kraken.journal import Journal as JournalCls
+
+    journal = JournalCls(home / "sessions" / f"{session}.ndjson", FixedClock(1_700_000_000_000))
+    records = journal.read_all()
+    unsigned = Anchor(session=session, count=len(records), head=journal.head, signature="")
+    write_anchor(
+        home,
+        Anchor(
+            session=unsigned.session,
+            count=unsigned.count,
+            head=unsigned.head,
+            signature=sign(unsigned, key),
+        ),
+    )
+
+
+def rehash_every_record(path: Path) -> None:
+    """Rewrite the whole chain with one payload changed and every hash recomputed."""
+    import hashlib
+
+    from kraken.journal import GENESIS
+
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rewritten: list[dict[str, object]] = []
+    prev = GENESIS
+    for line in lines:
+        record = json.loads(line)
+        body: dict[str, object] = {
+            "id": record["id"],
+            "kind": record["kind"],
+            "session": record["session"],
+            "time": record["time"],
+            "seq": record["seq"],
+            "payload": {**record["payload"], "rewritten": True},
+            "prev": prev,
+        }
+        digest = hashlib.sha256(
+            json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        rewritten.append({**body, "hash": digest})
+        prev = digest
+    path.write_text(
+        "\n".join(json.dumps(record, sort_keys=True, separators=(",", ":")) for record in rewritten)
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_verify_reports_an_anchor_that_matches_the_chain(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    key, signers = make_signing_key(tmp_path)
+    anchor_journal(tmp_path, "s1", key)
+    code = cli.main(
+        ["--home", str(tmp_path), "verify", "--signers", str(signers), "--principal", "op"]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "anchor=ok" in out
+
+
+def test_verify_catches_a_full_rehash_that_the_chain_check_accepts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    journal.append("turn.end", {"turn": "t1", "answer": "hi"})
+    key, signers = make_signing_key(tmp_path)
+    anchor_journal(tmp_path, "s1", key)
+
+    rehash_every_record(journal.path)
+    # The chain check alone is fooled by a complete re-hash; that is the hole
+    # the anchor exists to close.
+    assert Journal(journal.path, FixedClock(1_700_000_000_000), session="s1").verify() == (
+        True,
+        -1,
+    )
+
+    code = cli.main(
+        ["--home", str(tmp_path), "verify", "--signers", str(signers), "--principal", "op"]
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "ANCHOR s1 head-mismatch" in out
+
+
+def test_verify_refuses_a_signature_that_does_not_verify(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = make_journal(tmp_path)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    key, signers = make_signing_key(tmp_path)
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    other_key, _ = make_signing_key(other_dir)
+    anchor_journal(tmp_path, "s1", other_key)
+    code = cli.main(
+        ["--home", str(tmp_path), "verify", "--signers", str(signers), "--principal", "op"]
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "ANCHOR s1 bad-signature" in out

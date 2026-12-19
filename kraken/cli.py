@@ -20,7 +20,7 @@ from typing import Sequence
 from kraken import __version__, wire
 from kraken.clock import SystemClock
 from kraken.config import ConfigError, config_home, load_config
-from kraken.journal import Journal
+from kraken.journal import GENESIS, Journal
 from kraken.session import SESSION_ID, SessionStore
 
 EXIT_OK = 0
@@ -62,22 +62,69 @@ def run_sessions(args: argparse.Namespace) -> int:
     return EXIT_FAILED if any(row["broken"] != -1 for row in rows) else EXIT_OK
 
 
+def _anchor_state(
+    home: Path, session: str, records: list, signers: Path, principal: str
+) -> tuple[str, str]:
+    """Compare a written anchor with the chain, then check its signature.
+
+    The head comparison is what catches a full re-hash: the chain itself
+    verifies after every record is rewritten, and only the signed head that
+    was written earlier disagrees with it.
+    """
+    from kraken.anchor import AnchorError, read_anchor, verify as verify_anchor
+
+    try:
+        anchor = read_anchor(home, session)
+    except AnchorError as error:
+        return ("unreadable", str(error))
+    if anchor is None:
+        return ("none", "no anchor written")
+    if anchor.count > len(records):
+        return (
+            "head-mismatch",
+            f"anchor count {anchor.count} exceeds {len(records)} record(s)",
+        )
+    written = records[anchor.count - 1].hash if anchor.count else GENESIS
+    if written != anchor.head:
+        return (
+            "head-mismatch",
+            f"record {anchor.count - 1} ends at {written[:12]}, anchor says {anchor.head[:12]}",
+        )
+    if not signers.exists():
+        # Without the signer list the head still matches; the signature cannot
+        # be checked, and saying "ok" would claim it was.
+        return ("ok", f"signature unverified: no allowed_signers at {signers}")
+    if not verify_anchor(anchor, signers, principal=principal):
+        return ("bad-signature", f"signature does not verify against {signers}")
+    return ("ok", f"count={anchor.count} head={anchor.head[:12]}")
+
+
 def run_verify(args: argparse.Namespace) -> int:
-    root = sessions_root(_home(args))
+    home = _home(args)
+    root = sessions_root(home)
     target = args.session
     if target is None:
         journals = sorted(root.glob("*.ndjson")) if root.exists() else []
     else:
         journals = [root / f"{target}.ndjson"]
+    signers = Path(args.signers).expanduser()
+    principal = args.principal
 
     results: list[dict[str, object]] = []
     for path in journals:
         if not path.exists():
-            results.append({"session": path.stem, "intact": False, "broken": -1})
+            results.append(
+                {"session": path.stem, "intact": False, "broken": -1, "anchor": "none"}
+            )
             continue
         journal = Journal(path, SystemClock(), session=path.stem)
         intact, broken = journal.verify()
-        results.append({"session": path.stem, "intact": intact, "broken": broken})
+        row: dict[str, object] = {"session": path.stem, "intact": intact, "broken": broken}
+        if intact:
+            state, detail = _anchor_state(home, path.stem, journal.read_all(), signers, principal)
+            row["anchor"] = state
+            row["anchor_detail"] = detail
+        results.append(row)
 
     if args.json:
         print(json.dumps(results, ensure_ascii=False))
@@ -85,14 +132,26 @@ def run_verify(args: argparse.Namespace) -> int:
         if not results:
             print("no journals")
         for row in results:
-            if row["intact"]:
-                print(f"ok    {row['session']}")
-            else:
+            if not row["intact"]:
                 # The broken index is the point. "corrupt" with no number sends
                 # the reader hunting through the file by hand.
                 print(f"BROKEN {row['session']} at record {row['broken']}")
+                continue
+            state = str(row.get("anchor", "none"))
+            detail = str(row.get("anchor_detail", ""))
+            if state == "none":
+                print(f"ok    {row['session']}")
+            elif state == "ok":
+                print(f"ok    {row['session']}  anchor=ok ({detail})")
+            else:
+                print(f"ANCHOR {row['session']} {state}: {detail}")
 
-    return EXIT_OK if all(row["intact"] for row in results) else EXIT_FAILED
+    failed = any(not row["intact"] for row in results)
+    failed = failed or any(
+        str(row.get("anchor", "none")) in {"head-mismatch", "bad-signature", "unreadable"}
+        for row in results
+    )
+    return EXIT_FAILED if failed else EXIT_OK
 
 
 def run_identity(args: argparse.Namespace) -> int:
@@ -187,9 +246,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sessions.set_defaults(func=run_sessions)
 
-    verify = sub.add_parser("verify", help="check journal hash chains")
+    verify = sub.add_parser("verify", help="check journal hash chains and anchors")
     verify.add_argument("session", nargs="?", default=None)
     verify.add_argument("--json", action="store_true")
+    verify.add_argument("--signers", default="~/.ssh/allowed_signers")
+    verify.add_argument("--principal", default="op")
     verify.set_defaults(func=run_verify)
 
     identity = sub.add_parser("identity", help="show the pinned identity")
@@ -232,7 +293,7 @@ def run_anchor(args) -> int:
     """Sign the current head of a session journal, or check an existing anchor."""
     from kraken.anchor import Anchor, read_anchor, sign, verify, write_anchor
     from kraken.clock import SystemClock
-    from kraken.journal import Journal
+    from kraken.journal import GENESIS, Journal
 
     home = _home(args)
     path = home / "sessions" / f"{args.session}.ndjson"
