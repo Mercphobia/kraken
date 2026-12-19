@@ -49,6 +49,7 @@ pub struct ShellArgs {
 
 pub fn run(raw: &Value) -> (Out, i32) {
     let started = Instant::now();
+    let externally_grouped = std::env::var_os("KRAKEN_TOOL_PROCESS_GROUP").is_some();
     let args: ShellArgs = match crate::contract_args(raw) {
         Ok(args) => args,
         Err(reason) => return (Out::err(reason, 0), crate::err::BAD_CALL),
@@ -64,7 +65,8 @@ pub fn run(raw: &Value) -> (Out, i32) {
         .arg(&args.cmd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .env_remove("KRAKEN_TOOL_PROCESS_GROUP");
 
     if let Some(cwd) = &args.cwd {
         command.current_dir(cwd);
@@ -75,11 +77,11 @@ pub fn run(raw: &Value) -> (Out, i32) {
         }
     }
 
-    // The shell leads its own process group, so a timeout can stop the whole
-    // tree. Killing only the direct child left `sleep 5 & wait` holding the
-    // pipes and the call still returned after five seconds.
+    // The shell leads its own process group when invoked directly, so a timeout
+    // can stop the whole tree. The engine already owns the outer group; making
+    // another one here would hide the command from the engine's cancellation.
     #[cfg(unix)]
-    {
+    if !externally_grouped {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
@@ -115,7 +117,8 @@ pub fn run(raw: &Value) -> (Out, i32) {
             }
         }
         if started.elapsed() > timeout {
-            kill_group(child.id());
+            let group = if externally_grouped { std::process::id() } else { child.id() };
+            kill_group(group);
             let _ = child.kill();
             let _ = child.wait();
             break None;

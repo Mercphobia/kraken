@@ -19,7 +19,7 @@ import hashlib
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, cast
 
 from kraken.clock import Clock
 from kraken.context import build as build_context
@@ -119,7 +119,21 @@ class Loop:
         started_ms = self.clock.now_ms()
         self.budget.start(started_ms)
         turn = turn or new_id(started_ms)
+        interrupted = recover_interrupted(self.journal)
         history: list[dict[str, object]] = [dict(message) for message in (messages or [])]
+        if interrupted:
+            history.append(_assistant_message(Reply(text="", tool_calls=interrupted)))
+            history.extend(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": (
+                        "[error: interrupted] previous tool outcome is unknown; "
+                        "inspect side effects before retrying"
+                    ),
+                }
+                for call in interrupted
+            )
         history.append({"role": "user", "content": prompt})
 
         self.journal.append(
@@ -279,6 +293,39 @@ class Loop:
             tokens=self.budget.tokens,
             budget_kind=budget_kind,
         )
+
+
+def recover_interrupted(journal: Journal) -> list[ToolCall]:
+    """Close calls whose outcome was lost with the process that ran them."""
+    pending: dict[str, ToolCall] = {}
+    for record in journal.read_all():
+        call_id = record.payload.get("call_id")
+        if not isinstance(call_id, str):
+            continue
+        if record.kind == "tool.call":
+            name = record.payload.get("name")
+            arguments = record.payload.get("arguments")
+            pending[call_id] = ToolCall(
+                id=call_id,
+                name=name if isinstance(name, str) else "unknown",
+                arguments=cast(dict[str, object], arguments)
+                if isinstance(arguments, dict)
+                else {},
+            )
+        elif record.kind in {"tool.result", "tool.error", "tool.skipped"}:
+            pending.pop(call_id, None)
+    interrupted = list(pending.values())
+    for call in interrupted:
+        journal.append(
+            "tool.error",
+            {
+                "call_id": call.id,
+                "name": call.name,
+                "class": "interrupted",
+                "error": "interrupted",
+            },
+        )
+    return interrupted
 
 
 def _signature(call: ToolCall) -> str:

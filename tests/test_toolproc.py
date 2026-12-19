@@ -10,8 +10,13 @@ boundary with a marker naming how much was dropped.
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import shutil
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -155,6 +160,71 @@ def test_missing_binary_names_the_paths_it_tried(tmp_path: Path) -> None:
 
 def test_version_through_the_engine_matches_the_binary() -> None:
     assert toolproc.version(BINARY) == run("--version").stdout.strip()
+
+
+def process_is_running(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()[2]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return state != "Z"
+
+
+def test_cancel_escalates_to_sigkill_and_reaches_shell_descendants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "ignore_term.py"
+    pids_file = tmp_path / "pids"
+    script.write_text(
+        "import os, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "child = subprocess.Popen([sys.executable, '-c', "
+        "'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+        "with open(sys.argv[1], 'w') as out:\n"
+        "    out.write(f'{os.getpid()} {child.pid}')\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(toolproc, "CANCEL_GRACE_S", 0.1, raising=False)
+    cancel = threading.Event()
+    completed: list[toolproc.ToolResult] = []
+    failures: list[BaseException] = []
+
+    def invoke() -> None:
+        try:
+            completed.append(
+                toolproc.call(
+                    "shell",
+                    {"cmd": f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} {shlex.quote(str(pids_file))}"},
+                    binary=BINARY,
+                    timeout_s=30,
+                    cancelled=cancel.is_set,
+                )
+            )
+        except BaseException as error:
+            failures.append(error)
+
+    worker = threading.Thread(target=invoke)
+    worker.start()
+    deadline = time.monotonic() + 5
+    while worker.is_alive() and not pids_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not failures, str(failures[0]) if failures else ""
+    assert pids_file.exists(), "the shell command did not start"
+
+    parent, child = [int(value) for value in pids_file.read_text(encoding="utf-8").split()]
+    cancel.set()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive(), "cancel did not unblock the tool call"
+    assert not failures, str(failures[0]) if failures else ""
+    assert completed[0].ok is False
+    assert completed[0].error == "cancelled"
+    deadline = time.monotonic() + 3
+    while (process_is_running(parent) or process_is_running(child)) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not process_is_running(parent)
+    assert not process_is_running(child)
 
 
 def test_no_forbidden_crates_in_the_tree() -> None:

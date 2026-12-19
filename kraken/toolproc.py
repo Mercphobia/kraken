@@ -9,7 +9,11 @@ the tool answered when nothing ran.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +23,11 @@ BINARY_NAME = "kraken-tools"
 EXIT_OK = 0
 EXIT_TOOL_FAILED = 1
 EXIT_BAD_CALL = 2
+# why: the engine plan gives a cancelled process five seconds to exit cleanly.
+CANCEL_GRACE_S = 5.0
+# A short poll keeps cancel responsive without turning wait into a busy loop.
+POLL_S = 0.1
+PROCESS_GROUP_ENV = "KRAKEN_TOOL_PROCESS_GROUP"
 
 
 class ToolProcessError(RuntimeError):
@@ -56,6 +65,7 @@ def call(
     binary: Path | None = None,
     timeout_s: int = 120,
     env: dict[str, str] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ToolResult:
     """Run one tool call. Malformed calls raise; tool failures return a result.
 
@@ -64,14 +74,54 @@ def call(
     a bare `kraken-tools` invocation still behaves like a normal command.
     """
     path = binary or find_binary()
-    completed = subprocess.run(
+    environment = dict(os.environ) if env is None else dict(env)
+    if os.name == "posix":
+        # The shell tool inherits this group instead of creating a second one.
+        # It removes the marker before spawning the user's command.
+        environment[PROCESS_GROUP_ENV] = "1"
+    process = subprocess.Popen(
         [str(path), tool, json.dumps(arguments)],
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=timeout_s,
-        check=False,
-        env=env,
+        env=environment,
+        start_new_session=os.name == "posix",
     )
+    deadline = time.monotonic() + timeout_s
+    was_cancelled = False
+    while True:
+        if cancelled is not None and cancelled():
+            was_cancelled = True
+            _signal_group(process, signal.SIGTERM)
+            # The grace period is about the group, not the leader: the direct
+            # child dying from SIGTERM closes its pipes and `communicate` would
+            # return while grandchildren are still running, so the SIGKILL
+            # never happened. Wait for the group to empty, then escalate.
+            grace = time.monotonic() + CANCEL_GRACE_S
+            while time.monotonic() < grace and _group_alive(process):
+                time.sleep(POLL_S)
+            if _group_alive(process):
+                _signal_group(process, signal.SIGKILL)
+            stdout, stderr = process.communicate()
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _signal_group(process, signal.SIGKILL)
+            stdout, stderr = process.communicate()
+            raise subprocess.TimeoutExpired(
+                process.args, timeout_s, output=stdout, stderr=stderr
+            )
+        try:
+            stdout, stderr = process.communicate(timeout=min(POLL_S, remaining))
+        except subprocess.TimeoutExpired:
+            continue
+        break
+
+    if was_cancelled:
+        return ToolResult(
+            ok=False, text=stdout, meta={"cancelled": True}, error="cancelled"
+        )
+    completed = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
     if completed.returncode == EXIT_BAD_CALL:
         # The engine built this call, so a 2 means the engine is wrong. It is a
@@ -111,6 +161,33 @@ def call(
         raise ToolProcessError(f"{tool}: exit 1 but result says ok: true")
 
     return ToolResult(ok=ok, text=text, meta=meta, error=error_text)
+
+
+def _group_alive(process: subprocess.Popen[str]) -> bool:
+    """Whether any process in the tool's own group still exists."""
+    if os.name != "posix":
+        return process.poll() is None
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _signal_group(process: subprocess.Popen[str], sig: signal.Signals) -> None:
+    """Signal the tool's own group, without touching the engine's group."""
+    if os.name != "posix":
+        if sig == signal.SIGKILL:
+            process.kill()
+        else:
+            process.terminate()
+        return
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
 
 
 def version(binary: Path | None = None) -> str:
