@@ -107,3 +107,43 @@ test("the editor prompt mark is a parameter and the cursor counts its width", ()
     { x: 3, y: 4 },
   );
 });
+
+test("a long panel row wraps and the footer stays on the last row", () => {
+  const overlay: Line[] = [
+    { text: "── Sessions ───────────────", role: "title" },
+    {
+      text: "  001A28DB21B8  a_very_long_session_label_that_will_not_fit_on_one_20_column_row",
+      role: "text",
+    },
+    { text: "Esc close", role: "dim" },
+  ];
+  const frame = buildFrame({ lines: [], input: "", cursor: 0, overlayLines: overlay }, caps);
+  const rows = [0, 1, 2, 3].map((y) => frame.line(y).trimEnd());
+  assert.ok(rows[0].includes("Sessions"), rows.join(" | "));
+  assert.ok(rows[3] === "Esc close", `footer pinned to the last content row: ${rows.join(" | ")}`);
+  assert.ok(rows[1].length <= 20, "body row wrapped to the width");
+});
+
+test("a long dock diff line wraps and the hint survives the cut", () => {
+  const wide: Caps = { ...caps, width: 60, height: 7 };
+  const dock: Line[] = [
+    { text: "approval: edit big.txt (risk)", role: "warn" },
+    {
+      text:
+        "+ a_diff_line_that_is_much_longer_than_sixty_columns_so_it_must_wrap_somewhere_here" +
+        "_and_keep_going_a_bit_more",
+      role: "ok",
+    },
+    { text: "Tab full diff | Alt+Y approve | Alt+N reject", role: "dim" },
+  ];
+  const frame = buildFrame({ lines: [], input: "", cursor: 0, dockLines: dock }, wide);
+  const last = wide.height - 1;
+  const rows = [0, 1, 2, 3, 4].map((y) => frame.line(y).trimEnd());
+  assert.ok(rows.some((row) => row.includes("approval: edit big.txt")), rows.join(" | "));
+  assert.ok(
+    frame.line(last - 1).trimEnd().includes("Tab full diff"),
+    `hint must survive the cut: ${rows.join(" | ")}`,
+  );
+  for (const row of rows) assert.ok(row.length <= 60, `no row past the edge: ${row}`);
+  assert.ok(rows.some((row) => row.startsWith("+ a_diff")), "diff content wrapped, not clipped");
+});

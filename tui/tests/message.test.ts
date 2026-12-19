@@ -107,3 +107,19 @@ test("a provider failure drops the partial stream too", () => {
     ["> q"],
   );
 });
+
+test("the ready line names approval and isolation when the engine sent them", () => {
+  let t = createTranscript();
+  t = applyEvent(t, {
+    t: "ready",
+    version: "0.1.0",
+    model: "echo",
+    session: "s1",
+    approval: "auto",
+    isolation: "none",
+  });
+  assert.deepEqual(
+    t.lines.map((line) => line.text),
+    ["0.1.0 | echo | s1 | approval: auto | isolation: none"],
+  );
+});

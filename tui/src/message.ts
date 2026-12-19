@@ -26,11 +26,20 @@ function pushLines(transcript: Transcript, text: string, role: Role): Line[] {
 
 export function applyEvent(transcript: Transcript, event: WireEvent): Transcript {
   switch (event.t) {
-    case "ready":
-      return {
-        ...transcript,
-        lines: pushLines(transcript, `${event.version} | ${event.model} | ${event.session}`, "dim"),
-      };
+    case "ready": {
+      // The plain client has no status line, so the two modes the frame shows
+      // on its status row (approval, isolation) ride on the ready line here.
+      const marks: string[] = [];
+      if (event.approval !== undefined && event.approval !== "") {
+        marks.push(`approval: ${event.approval}`);
+      }
+      if (event.isolation !== undefined && event.isolation !== "") {
+        marks.push(`isolation: ${event.isolation}`);
+      }
+      const base = `${event.version} | ${event.model} | ${event.session}`;
+      const line = [base, ...marks].join(" | ");
+      return { ...transcript, lines: pushLines(transcript, line, "dim") };
+    }
     case "turn.start":
       // A new turn starts with an empty stream. Without this, a turn that died
       // halfway leaves its fragment in `streaming`, and the next turn's answer
