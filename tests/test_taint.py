@@ -183,3 +183,53 @@ def test_taint_decides_by_origin_not_by_content(
     )
     assert benign_state.on is True
     assert hostile_state.on is True
+
+
+def test_taint_survives_a_restart_and_a_clear_is_what_ends_it() -> None:
+    from kraken.journal import Journal as JournalCls
+    from kraken.journal import Record
+
+    def record(kind: str) -> Record:
+        return Record(
+            id="id",
+            kind=kind,
+            session="s",
+            time="t",
+            seq=0,
+            payload={},
+            prev="",
+            hash="",
+        )
+
+    assert taint.TaintState.from_records([record("turn.start")]).on is False
+    assert taint.TaintState.from_records([record("taint.set")]).on is True
+    # The clear comes after the set: the last word wins.
+    assert taint.TaintState.from_records(
+        [record("taint.set"), record("taint.clear")]
+    ).on is False
+    assert taint.TaintState.from_records(
+        [record("taint.set"), record("taint.clear"), record("taint.set")]
+    ).on is True
+    assert JournalCls is not None  # the import is only for the Record type above
+
+
+def test_a_reopened_session_remembers_it_was_tainted(tmp_path: Path) -> None:
+    from _helpers import config_home
+    from kraken.config import load_config
+    from kraken.provider import EchoProvider
+    from kraken.runner import build_loop
+    from kraken.session import SessionStore
+
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", FixedClock(1_700_000_000_000))
+    session = store.create(cwd=str(tmp_path))
+    store.journal_for(session.id).append("taint.set", {"tool": "fetch", "call_id": "c1"})
+
+    loop, _journal = build_loop(
+        load_config(home / "config.toml"),
+        home,
+        EchoProvider(),
+        env={"KRAKEN_PROVIDER": "echo", "KRAKEN_TEST_KEY": "k"},
+        session=session,
+    )
+    assert loop.execute.taint_state.on is True

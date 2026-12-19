@@ -13,6 +13,7 @@ marker and escape the label.
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -46,3 +47,20 @@ class TaintState:
 
     def clear(self) -> None:
         self.active = False
+
+    @classmethod
+    def from_records(cls, records: Iterable[object]) -> "TaintState":
+        """The flag as the journal last left it.
+
+        Taint is sticky until the user clears it, and a restart is not a clear:
+        replaying taint.set / taint.clear in order is what makes a resumed
+        session remember that it once read data from outside this machine.
+        """
+        state = cls()
+        for record in records:
+            kind = getattr(record, "kind", "")
+            if kind == "taint.set":
+                state.mark()
+            elif kind == "taint.clear":
+                state.clear()
+        return state

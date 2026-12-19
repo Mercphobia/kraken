@@ -30,7 +30,7 @@ from kraken.clock import SystemClock
 from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.delegate import Delegator
 from kraken.harness import approval, audit, taint, wiring
-from kraken.journal import Journal
+from kraken.journal import Journal, JournalError
 from kraken.knowledge import KnowledgeStore
 from kraken.loop import Budget, Loop
 from kraken.memory import MemoryStore
@@ -123,7 +123,13 @@ def build_loop(
     mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
     source_env = env if env is not None else dict(os.environ)
     taint_enabled = str(config.get("harness.taint") or "on") != "off"
-    taint_state = taint.TaintState()
+    try:
+        journal_records = journal.read_all()
+    except JournalError:
+        # A chain this bad cannot be appended to either; the session load
+        # will report it. Starting untainted is the honest default here.
+        journal_records = []
+    taint_state = taint.TaintState.from_records(journal_records)
     tools = wiring.AuditedTools(
         audit.Audit(journal, clock, secrets=_secrets(config, source_env)),
         mode=mode,
