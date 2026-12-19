@@ -1,20 +1,60 @@
 #!/usr/bin/env bash
-# Install Kraken on a Linux machine: check the platform, then bootstrap.
-# System packages are the user's to install; this script names what is
-# missing instead of reaching for sudo on its own.
+# Install Kraken on a Linux machine.
+#
+# System packages are the user's to install; this script measures first, names
+# what is missing, and only stops for something it cannot work without. It
+# never reaches for sudo on its own.
+#
+#   scripts/install-linux.sh [--tests]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/lib.sh
 
-scripts/check-platform.sh
+usage() {
+  cat <<'USAGE'
+Install Kraken on a Linux machine: measure, name what is missing, bootstrap.
+Never runs sudo; system packages are yours to install.
 
-missing=0
-command -v python3 >/dev/null 2>&1 || { echo "install python3 (>= 3.11) with your package manager"; missing=1; }
-command -v node >/dev/null 2>&1 || { echo "install node (>= 22.18) for the TUI client"; missing=1; }
-if ! command -v cargo >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
-  echo "cargo not found: install rustup (https://rustup.rs) for the tools binary, or continue without it"
+  scripts/install-linux.sh           set up .venv and the tools binary
+  scripts/install-linux.sh --tests   set up, then run the Python and TUI suites
+  scripts/install-linux.sh --help    this text
+USAGE
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+esac
+
+step "platform"
+scripts/check-platform.sh || true
+
+step "requirements"
+py="$(python_version || true)"
+if [ -z "$py" ] || ! version_at_least "$py" "3.11"; then
+  fail "python3 >= 3.11 is required${py:+ (found $py)}: install it with your package manager, then re-run"
+  exit 1
 fi
-[ "$missing" -eq 0 ] || exit 1
+note "python3 $py  ok"
 
+node="$(node_version || true)"
+if [ -z "$node" ]; then
+  warn "node not found: the TUI client needs node >= 22.18 (the engine works without it)"
+elif ! version_at_least "$node" "22.18"; then
+  warn "node $node is older than 22.18: the TUI client will not run"
+else
+  note "node $node  ok"
+fi
+
+if ! cargo_bin >/dev/null; then
+  note "cargo not found: the tools binary will be skipped, tier-1 tools fall back to Python"
+  note "for the Rust tools: curl https://sh.rustup.rs -sSf | sh, then re-run"
+fi
+
+step "bootstrap"
 ./bootstrap.sh "$@"
+
 echo "installed: run .venv/bin/kraken doctor to verify"

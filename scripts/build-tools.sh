@@ -7,7 +7,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/lib.sh"
+
+# rustup puts cargo in ~/.cargo/bin, which non-login shells do not have on PATH.
 export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v cargo >/dev/null 2>&1; then
+  fail "cargo not found: install rustup (https://rustup.rs) or skip the tools binary"
+  exit 1
+fi
 
 TARGET="$(rustc -vV | awk '/^host:/ {print $2}')"
 HASH="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -21,4 +28,4 @@ export KRAKEN_BUILD_HASH="$HASH"
 cargo build --release --manifest-path "$ROOT/tools-rs/Cargo.toml" "$@"
 
 BINARY="$ROOT/tools-rs/target/release/kraken-tools"
-echo "built: $("$BINARY" --version)"
+echo "built: $("$BINARY" --version) ($TARGET, $HASH)"

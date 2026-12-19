@@ -1,38 +1,59 @@
 #!/usr/bin/env bash
 # Report what this machine is, in the terms Kraken's tiers care about.
-# Read-only: it changes nothing, it only measures.
+#
+# Read-only: it changes nothing, it only measures. The exit status is non-zero
+# only when a hard requirement is missing -- python >= 3.11. node and cargo are
+# reported in place, with the consequence of not having them, and never turn a
+# report into a failure.
 set -euo pipefail
 
-echo "os:        $(uname -s) $(uname -r)"
-echo "arch:      $(uname -m)"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+PY_NEED="3.11"
+NODE_NEED="22.18"
+hard=0
+
+printf 'os:        %s %s\n' "$(uname -s)" "$(uname -r)"
+printf 'arch:      %s\n' "$(uname -m)"
+
 if [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]; then
-  echo "platform:  termux"
+  printf 'platform:  termux\n'
 elif [ -f /.dockerenv ] || grep -qa container /proc/1/cgroup 2>/dev/null; then
-  echo "platform:  container"
+  printf 'platform:  container\n'
 else
-  echo "platform:  posix"
+  printf 'platform:  posix\n'
 fi
 
-if command -v python3 >/dev/null 2>&1; then
-  echo "python3:   $(python3 --version 2>&1) (need >= 3.11)"
+py="$(python_version || true)"
+if [ -z "$py" ]; then
+  printf 'python3:   MISSING (need >= %s)\n' "$PY_NEED"
+  hard=1
+elif version_at_least "$py" "$PY_NEED"; then
+  printf 'python3:   %s  ok (need >= %s)\n' "$py" "$PY_NEED"
 else
-  echo "python3:   MISSING (need >= 3.11)"
+  printf 'python3:   %s  TOO OLD (need >= %s)\n' "$py" "$PY_NEED"
+  hard=1
 fi
 
-if command -v node >/dev/null 2>&1; then
-  echo "node:      $(node --version) (need >= 22.18 for the TUI)"
+node="$(node_version || true)"
+if [ -z "$node" ]; then
+  printf 'node:      missing (the TUI client needs node >= %s)\n' "$NODE_NEED"
+elif version_at_least "$node" "$NODE_NEED"; then
+  printf 'node:      %s  ok (need >= %s for the TUI)\n' "$node" "$NODE_NEED"
 else
-  echo "node:      missing (the TUI client needs node >= 22.18)"
+  printf 'node:      %s  TOO OLD (need >= %s for the TUI)\n' "$node" "$NODE_NEED"
 fi
 
-if command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ]; then
-  echo "cargo:     present (tools binary can be built)"
+if cargo_bin >/dev/null; then
+  printf 'cargo:     present (tools binary can be built)\n'
 else
-  echo "cargo:     missing (tier-1 tools will use the Python fallback)"
+  printf 'cargo:     missing (tier-1 tools will use the Python fallback)\n'
 fi
 
 if [ -t 0 ] && [ -t 1 ]; then
-  echo "terminal:  tty (frame mode available)"
+  printf 'terminal:  tty (frame mode available)\n'
 else
-  echo "terminal:  plain (line mode; no TTY on stdin/stdout)"
+  printf 'terminal:  plain (line mode; no TTY on stdin/stdout)\n'
 fi
+
+exit "$hard"
