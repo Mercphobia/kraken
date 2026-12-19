@@ -12,13 +12,23 @@ import type { Caps } from "./platform.ts";
 export type Glyphs = {
   // Editor prompt mark.
   prompt: string;
-  // Horizontal rule used to frame panel headers.
+  // Horizontal rule used to frame panel headers and the working line.
   rule: string;
   // Continuation mark for hidden lines.
   ellipsis: string;
   // Verdict marks (pin match / pin differs).
   check: string;
   cross: string;
+  // Box corners and edges for the editor frame.
+  tl: string;
+  tr: string;
+  bl: string;
+  br: string;
+  v: string;
+  // Spinner mark for the working line.
+  spinner: string;
+  // Separator between footer facts.
+  sep: string;
 };
 
 export const UNICODE_GLYPHS: Glyphs = {
@@ -27,6 +37,13 @@ export const UNICODE_GLYPHS: Glyphs = {
   ellipsis: "\u2026",
   check: "\u2713",
   cross: "\u2717",
+  tl: "\u256d",
+  tr: "\u256e",
+  bl: "\u2570",
+  br: "\u256f",
+  v: "\u2502",
+  spinner: "\u280b",
+  sep: "\u00b7",
 };
 
 export const ASCII_GLYPHS: Glyphs = {
@@ -35,6 +52,13 @@ export const ASCII_GLYPHS: Glyphs = {
   ellipsis: "...",
   check: "ok",
   cross: "x",
+  tl: "+",
+  tr: "+",
+  bl: "+",
+  br: "+",
+  v: "|",
+  spinner: "*",
+  sep: "|",
 };
 
 // A glyph table is only usable when the terminal said UTF-8 and is not the

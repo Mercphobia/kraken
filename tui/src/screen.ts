@@ -16,13 +16,17 @@ import type { Caps } from "./platform.ts";
 
 export type { Caps } from "./platform.ts";
 
-// fg is a 256-palette index; the renderer reduces it to the depth Caps
-// allows. Attributes are limited to the three the plan names.
+// fg and bg are 256-palette indexes; the renderer reduces them to the depth
+// Caps allows. Attributes are limited to the ones the plan names; italic is
+// here for the working/streaming line, which the plan draws dim in Pi's
+// style of "in progress, not yet history".
 export type Style = {
   fg?: number;
+  bg?: number;
   bold?: boolean;
   dim?: boolean;
   underline?: boolean;
+  italic?: boolean;
 };
 
 export type Cell = { ch: string; style: Style };
@@ -78,9 +82,11 @@ export function createScreen(width: number, height: number): ScreenBuffer {
 function stylesEqual(a: Style, b: Style): boolean {
   return (
     a.fg === b.fg &&
+    a.bg === b.bg &&
     Boolean(a.bold) === Boolean(b.bold) &&
     Boolean(a.dim) === Boolean(b.dim) &&
-    Boolean(a.underline) === Boolean(b.underline)
+    Boolean(a.underline) === Boolean(b.underline) &&
+    Boolean(a.italic) === Boolean(b.italic)
   );
 }
 
@@ -98,9 +104,18 @@ function sgr(style: Style, colors: number): string {
       codes.push(basic < 8 ? `${30 + basic}` : `${90 + (basic - 8)}`);
     }
   }
+  if (style.bg !== undefined && colors > 0) {
+    if (colors >= 256) {
+      codes.push(`48;5;${style.bg}`);
+    } else {
+      const basic = toBasic16(style.bg);
+      codes.push(basic < 8 ? `${40 + basic}` : `${100 + (basic - 8)}`);
+    }
+  }
   if (style.bold) codes.push("1");
   if (style.dim) codes.push("2");
   if (style.underline) codes.push("4");
+  if (style.italic) codes.push("3");
   return codes.length > 0 ? `\x1b[${codes.join(";")}m` : "";
 }
 

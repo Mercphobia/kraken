@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildFrame, cursorPosition } from "../src/frame.ts";
+import { ASCII_GLYPHS } from "../src/glyphs.ts";
 import type { Caps } from "../src/platform.ts";
 import type { Line } from "../src/message.ts";
 
@@ -56,34 +57,23 @@ test("cursor position counts columns, including wide characters", () => {
   assert.deepEqual(cursorPosition({ lines: [], input: "ab", cursor: 0 }, caps), { x: 2, y: 4 });
 });
 
-test("a status line takes one row above the editor and leaves the rest to the transcript", () => {
+test("the footer is the last row and the editor sits above it", () => {
   const frame = buildFrame(
     { lines: lines("a", "b", "c", "d"), input: "", cursor: 0, status: "TAINTED" },
     caps,
   );
-  // height 5: rows 0-2 transcript (newest lines win), row 3 status, row 4 editor.
+  // height 5 (compact editor): rows 0-2 transcript (newest lines win),
+  // row 3 editor, row 4 footer.
   assert.equal(frame.line(0).trimEnd(), "b");
   assert.equal(frame.line(1).trimEnd(), "c");
   assert.equal(frame.line(2).trimEnd(), "d");
-  assert.equal(frame.line(3).trimEnd(), "TAINTED");
-  assert.equal(frame.line(4).trimEnd(), ">");
+  assert.equal(frame.line(3).trimEnd(), ">");
+  assert.equal(frame.line(4).trimEnd(), "TAINTED");
 });
 
 test("no status means no row is spent on it", () => {
   const frame = buildFrame({ lines: lines("a", "b"), input: "", cursor: 0 }, caps);
   assert.equal(frame.line(3).trimEnd(), "");
-  assert.equal(frame.line(4).trimEnd(), ">");
-});
-
-test("a header takes the top row and the transcript keeps the rest", () => {
-  const frame = buildFrame(
-    { lines: lines("a", "b", "c"), input: "", cursor: 0, header: "kraken  s1  echo" },
-    caps,
-  );
-  assert.equal(frame.line(0).trimEnd(), "kraken  s1  echo");
-  // rows 1-3 hold the newest transcript lines, row 4 is the editor.
-  assert.equal(frame.line(2).trimEnd(), "b");
-  assert.equal(frame.line(3).trimEnd(), "c");
   assert.equal(frame.line(4).trimEnd(), ">");
 });
 
@@ -146,4 +136,57 @@ test("a long dock diff line wraps and the hint survives the cut", () => {
   );
   for (const row of rows) assert.ok(row.length <= 60, `no row past the edge: ${row}`);
   assert.ok(rows.some((row) => row.startsWith("+ a_diff")), "diff content wrapped, not clipped");
+});
+
+test("a user or tool line is a full-width band, text inset one column", () => {
+  const band: Line[] = [
+    { text: "write a greeting", role: "user", band: true },
+    { text: "plain answer", role: "text" },
+  ];
+  const frame = buildFrame({ lines: band, input: "", cursor: 0 }, caps);
+  // The transcript starts at the top; row 0 is the prompt band, row 1 its answer.
+  const y = 0;
+  assert.equal(frame.line(y), " write a greeting".padEnd(20));
+  for (let x = 0; x < caps.width; x++) {
+    assert.equal(frame.cellAt(x, y).style.bg, 237, `cell ${x} of the band is tinted`);
+  }
+  assert.equal(frame.cellAt(0, y).ch, " ");
+  assert.equal(frame.cellAt(1, y).ch, "w");
+  // the plain line below carries no background
+  assert.equal(frame.cellAt(0, 1).style.bg, undefined);
+});
+
+test("the working line is a spinner, the word, and a rule", () => {
+  const tall: Caps = { ...caps, height: 10 };
+  const frame = buildFrame(
+    { lines: [], input: "", cursor: 0, working: "working", glyphs: ASCII_GLYPHS },
+    tall,
+  );
+  // height 10: box rows 7-9, working row 6.
+  const text = frame.line(6);
+  assert.ok(text.startsWith("* working "), text);
+  assert.ok(text.endsWith("-"), "the rule fills the row");
+  assert.equal(frame.cellAt(2, 6).style.italic, true);
+});
+
+test("a streaming fragment is drawn dim italic above the editor", () => {
+  const frame = buildFrame(
+    { lines: [], input: "", cursor: 0, streaming: "half an answer" },
+    caps,
+  );
+  assert.equal(frame.line(0).trimEnd(), "half an answer");
+  assert.equal(frame.cellAt(0, 0).style.italic, true);
+});
+
+test("on a tall terminal the editor is a rounded box with a padded cursor", () => {
+  const tall: Caps = { ...caps, height: 10, width: 24 };
+  const frame = buildFrame({ lines: [], input: "hi", cursor: 1, glyphs: ASCII_GLYPHS }, tall);
+  // box rows 7-9 (no footer): top, input, bottom; the draft sits at column 2.
+  assert.equal(frame.line(7), "+" + "-".repeat(22) + "+");
+  assert.equal(frame.line(8), "| " + "> hi".padEnd(21) + "|");
+  assert.equal(frame.line(9), "+" + "-".repeat(22) + "+");
+  assert.deepEqual(
+    cursorPosition({ lines: [], input: "hi", cursor: 1, glyphs: ASCII_GLYPHS }, tall),
+    { x: 5, y: 8 },
+  );
 });

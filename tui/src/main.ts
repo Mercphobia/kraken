@@ -21,8 +21,9 @@ import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
+import type { Line } from "./message.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
-import { headerLine, statusLine } from "./status.ts";
+import { statusLine } from "./status.ts";
 import { glyphsFor } from "./glyphs.ts";
 
 type Engine = {
@@ -75,6 +76,11 @@ export function spawnEngine(argv: string[]): Engine {
   };
 }
 
+function plainLine(line: Line): string {
+  if (line.band === true) return line.role === "user" ? `> ${line.text}` : `  ${line.text}`;
+  return line.text;
+}
+
 function requestForLine(line: string): WireRequest | null {
   const trimmed = line.trim();
   if (trimmed === "") return null;
@@ -107,7 +113,8 @@ export async function runPlainClient(
   engine.onEvent((event) => {
     transcript = applyEvent(transcript, event);
     while (printed < transcript.lines.length) {
-      output.write(transcript.lines[printed].text + "\n");
+      // Bands are a frame-mode block; in a pipe the marker is text.
+      output.write(plainLine(transcript.lines[printed]) + "\n");
       printed++;
     }
   });
@@ -162,14 +169,13 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       lines: ui.transcript.lines,
       input: ui.editor.text,
       cursor: ui.editor.cursor,
-      overlayLines:
-        ui.overlay !== null
-          ? renderPanel(ui.panels[ui.overlay], caps.width, glyphs)
-          : undefined,
+      overlayLines: ui.overlay !== null ? renderPanel(ui.panels[ui.overlay]) : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
-      status: statusLine(ui),
-      header: headerLine(ui),
+      status: statusLine(ui, glyphs.sep),
       prompt: glyphs.prompt,
+      streaming: ui.transcript.streaming,
+      working: ui.busy ? "working" : "",
+      glyphs,
     };
     const frame = buildFrame(frameInput, caps);
     const pos = cursorPosition(frameInput, caps);
@@ -194,7 +200,7 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
         // own, in order, so a coalesced chunk is typed rather than dropped.
         const handleKey = (rawKey: string) => {
           const action = routeKey(
-            { overlay: ui.overlay, dockOpen: ui.dock !== null },
+            { overlay: ui.overlay, dockOpen: ui.dock !== null, busy: ui.busy },
             parseKey(rawKey),
           );
           switch (action.type) {
@@ -212,6 +218,9 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
               return;
             case "dock-decide":
               dispatch({ t: "ui.dock-decide", approved: action.approved });
+              return;
+            case "cancel":
+              engine.send({ t: "cancel" });
               return;
             case "none":
               return;

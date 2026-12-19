@@ -53,6 +53,8 @@ export type UiState = {
   // Header facts: which session and which model this client is attached to.
   session: string;
   model: string;
+  // A turn is running: the frame draws a working line and Escape cancels.
+  busy: boolean;
 };
 
 export type UiEvent =
@@ -93,6 +95,7 @@ export function createUiState(): UiState {
     tokensLeft: null,
     session: "",
     model: "",
+    busy: false,
   };
 }
 
@@ -143,6 +146,12 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
     };
   }
   const transcript = applyTranscriptEvent(state.transcript, event);
+  if (event.t === "turn.start") {
+    return { state: { ...state, transcript, busy: true }, send: [] };
+  }
+  if (event.t === "turn.end") {
+    return { state: { ...state, transcript, busy: false }, send: [] };
+  }
   if (event.t === "ready") {
     return {
       state: {

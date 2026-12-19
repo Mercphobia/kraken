@@ -8,8 +8,6 @@
 // visible, and routing replies to the panel that asked, live in the UI
 // reducer.
 
-import { ASCII_GLYPHS, type Glyphs } from "./glyphs.ts";
-import { stringWidth } from "./layout.ts";
 import type { Line } from "./message.ts";
 import type { WireRequest } from "./wire.ts";
 
@@ -39,6 +37,7 @@ const KEY_ROWS: string[] = [
   "Ctrl+M memory",
   "Ctrl+I identity",
   "Ctrl+P keys (cycle)",
+  "Esc interrupt (turn running)",
   "Esc close panel",
 ];
 
@@ -90,23 +89,11 @@ export function failPanel(panel: PanelState, stderr: string): PanelState {
   return { ...panel, pending: false, error: stderr };
 }
 
-// A one-line rule with the title set into it: "-- Sessions (3) ------". The
-// title says which panel this is and how many rows answered; the footer names
-// the one key that leaves, so a panel is never a room without a door.
-function ruledHeader(title: string, width: number, glyphs: Glyphs): string {
-  const label = ` ${title} `;
-  const room = Math.max(0, width - stringWidth(label) - 2);
-  return `${glyphs.rule.repeat(2)}${label}${glyphs.rule.repeat(room)}`;
-}
-
-export function renderPanel(
-  panel: PanelState, width = 40, glyphs: Glyphs = ASCII_GLYPHS
-): Line[] {
+export function renderPanel(panel: PanelState): Line[] {
+  // A bracketed section header, the same shape the startup block uses, with
+  // the row count when there are rows; a footer names the one key that leaves.
   const count = panel.rows !== null ? ` (${panel.rows.length})` : "";
-  const header: Line = {
-    text: ruledHeader(`${PANEL_TITLES[panel.kind]}${count}`, width, glyphs),
-    role: "title",
-  };
+  const header: Line = { text: `[${PANEL_TITLES[panel.kind]}]${count}`, role: "section" };
   const footer: Line = { text: "Esc close", role: "dim" };
   if (panel.pending) return [header, { text: "  not asked yet", role: "dim" }, footer];
   if (panel.error !== null) return [header, { text: `  ${panel.error}`, role: "error" }, footer];

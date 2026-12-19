@@ -1,15 +1,26 @@
-// Frame composition: transcript above, editor on the last row.
+// Frame composition, pi-style: transcript, working line, editor box, footer.
 //
-// buildFrame is a pure function of transcript lines, editor state, and
-// Caps, so composition is testable at any size -- including the 40-column
-// phone width where overflow mistakes actually happen. When the
-// transcript overflows, the newest lines win: the reader is following the
-// tail of the conversation, not its beginning.
+// buildFrame is a pure function of transcript lines, editor state, and Caps,
+// so composition is testable at any size -- including the 40-column phone
+// width where overflow mistakes actually happen. When the transcript overflows,
+// the newest lines win: the reader is following the tail of the conversation,
+// not its beginning.
+//
+// Layout, top to bottom (rows are reserved bottom-up so the editor never moves
+// when the transcript grows):
+//
+//   transcript   lines, streaming text, then the approval dock when one is pending
+//   working      spinner + "working" + a rule, only while a turn is running
+//   editor       a rounded box around the draft (one row on a terminal too short
+//                for the box; the frame never spends rows it does not have)
+//   footer       status line: session, approval, isolation, tokens left, TAINTED, model
 
 import { createScreen, type ScreenBuffer } from "./screen.ts";
 import { styleFor } from "./themes.ts";
 import { stringWidth, wrap } from "./layout.ts";
 import { truncateDockLines } from "./dock.ts";
+import type { Glyphs } from "./glyphs.ts";
+import { ASCII_GLYPHS } from "./glyphs.ts";
 import type { Caps } from "./platform.ts";
 import type { Line } from "./message.ts";
 
@@ -19,39 +30,71 @@ export type FrameInput = {
   cursor: number;
   // An open panel replaces the transcript area entirely.
   overlayLines?: Line[];
-  // The approval dock sits directly above the input row; the transcript
-  // keeps whatever rows the dock does not need.
+  // The approval dock sits above the working line; the transcript keeps
+  // whatever rows the dock does not need.
   dockLines?: Line[];
-  // Status line text (e.g. TAINTED). Empty means no row is spent on it.
+  // Footer text. Empty means no footer row.
   status?: string;
-  // Top bar: session and model. Empty means no header row.
-  header?: string;
   // Editor prompt mark. Defaults to ">"; the client passes the glyph table's
   // mark (which is ">" on any terminal that cannot show the unicode one).
   prompt?: string;
+  // Text streaming in from the model right now: drawn dim italic after the
+  // transcript, committed to a normal line when turn.end arrives.
+  streaming?: string;
+  // Working indicator text (the engine is busy). Empty means no working row.
+  working?: string;
+  // Glyph table; the default is the ASCII one so tests do not depend on a
+  // locale (the client passes glyphsFor(caps)).
+  glyphs?: Glyphs;
 };
+
+export type FrameLayout = {
+  top: number;
+  contentRows: number;
+  inputRow: number;
+  boxTop: number;
+  boxed: boolean;
+  workingRow: number;
+  footerRow: number;
+};
+
+function hasText(value: string | undefined): value is string {
+  return value !== undefined && value !== "";
+}
+
+export function layoutFor(frame: FrameInput, caps: Caps): FrameLayout {
+  const height = caps.height;
+  const footerRow = hasText(frame.status) ? height - 1 : -1;
+  const below = height - (footerRow >= 0 ? 1 : 0);
+  // why: the box costs three rows; a terminal shorter than eight rows cannot
+  // hold a box and any transcript, so the editor there is the single row.
+  const boxed = height >= 8;
+  const boxTop = boxed ? Math.max(0, below - 3) : -1;
+  const inputRow = boxed ? boxTop + 1 : Math.max(0, below - 1);
+  const aboveEditor = boxed ? boxTop : inputRow;
+  const workingRow =
+    hasText(frame.working) && aboveEditor - 1 >= 0 ? aboveEditor - 1 : -1;
+  const contentBottom = workingRow >= 0 ? workingRow : aboveEditor;
+  return {
+    top: 0,
+    contentRows: Math.max(0, contentBottom),
+    inputRow,
+    boxTop,
+    boxed,
+    workingRow,
+    footerRow,
+  };
+}
 
 export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   const screen = createScreen(caps.width, caps.height);
-  const inputRow = caps.height - 1;
-
-  // A header costs a row only when there is one; the same rule as the status
-  // line. A test that composes a frame without them gets the plain
-  // transcript-above-editor layout.
-  const header = frame.header ?? "";
-  const top = header !== "" ? Math.min(1, caps.height - 1) : 0;
-  if (header !== "") {
-    screen.writeText(0, 0, header, styleFor("title", caps));
-  }
-
-  const status = frame.status ?? "";
-  const statusRow = status !== "" ? caps.height - 2 : -1;
-  const bottom = status !== "" ? Math.max(top, caps.height - 2) : caps.height - 1;
-  const contentRows = Math.max(0, bottom - top);
+  const glyphs = frame.glyphs ?? ASCII_GLYPHS;
+  const layout = layoutFor(frame, caps);
+  const { top, contentRows, inputRow, boxTop, boxed, workingRow, footerRow } = layout;
 
   if (frame.overlayLines !== undefined) {
     fitFramed(frame.overlayLines, caps.width, contentRows).forEach((line, i) => {
-      screen.writeText(0, top + i, line.text, styleFor(line.role, caps));
+      drawLine(screen, top + i, line, caps);
     });
   } else {
     // Dock and panel share one rule: the header (first line) and the hint
@@ -59,32 +102,106 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
     // whatever does not fit is cut, never the hint (docs/08).
     const dockLines =
       frame.dockLines !== undefined ? fitFramed(frame.dockLines, caps.width, contentRows) : [];
-    const transcriptRows = contentRows - dockLines.length;
+    const transcriptRows = Math.max(0, contentRows - dockLines.length);
     // The transcript is wrapped before measuring: a long answer must not be
     // clipped at the right edge, and the row budget counts wrapped rows.
-    const transcript = wrapped(frame.lines, caps.width);
-    const visible = transcriptRows > 0 ? transcript.slice(-transcriptRows) : [];
+    const streaming: Line[] = hasText(frame.streaming)
+      ? wrapped([{ text: frame.streaming, role: "working" }], caps.width)
+      : [];
+    const tail = [...wrapped(frame.lines, caps.width), ...streaming];
+    const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
     visible.forEach((line, i) => {
-      screen.writeText(0, top + i, line.text, styleFor(line.role, caps));
+      drawLine(screen, top + i, line, caps);
     });
     dockLines.forEach((line, i) => {
-      screen.writeText(0, top + transcriptRows + i, line.text, styleFor(line.role, caps));
+      drawLine(screen, top + transcriptRows + i, line, caps);
     });
   }
 
-  if (statusRow >= 0 && statusRow !== inputRow) {
-    screen.writeText(0, statusRow, status, styleFor("accent", caps));
+  if (workingRow >= 0) {
+    drawWorking(screen, workingRow, frame.working ?? "", glyphs, caps);
   }
 
-  // The editor is a single visual row in this milestone; newlines in a
-  // multiline draft show as spaces here while the draft keeps them.
-  const prefix = `${frame.prompt ?? ">"} `;
+  drawEditor(screen, frame, layout, glyphs, caps);
+
+  if (footerRow >= 0) {
+    drawFooter(screen, footerRow, frame.status ?? "", caps);
+  }
+  return screen;
+}
+
+// One transcript-style line: a band fills its whole row with the role's
+// background and pads the text one column in, the way a pi block looks; a
+// plain line is just text from column zero.
+function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void {
+  if (y < 0 || y >= screen.height) return;
+  const style = styleFor(line.role, caps);
+  if (!line.band) {
+    screen.writeText(0, y, line.text, style);
+    return;
+  }
+  for (let x = 0; x < screen.width; x++) screen.writeText(x, y, " ", style);
+  screen.writeText(1, y, line.text, style);
+}
+
+function drawWorking(
+  screen: ScreenBuffer, y: number, text: string, glyphs: Glyphs, caps: Caps
+): void {
+  const label = `${glyphs.spinner} ${text}`;
+  screen.writeText(0, y, label, styleFor("working", caps));
+  const from = stringWidth(label) + 1;
+  const rule = styleFor("border", caps);
+  for (let x = from; x < screen.width; x++) screen.writeText(x, y, glyphs.rule, rule);
+}
+
+function drawEditor(
+  screen: ScreenBuffer, frame: FrameInput, layout: FrameLayout, glyphs: Glyphs, caps: Caps
+): void {
+  const { inputRow, boxTop, boxed } = layout;
+  const prompt = `${frame.prompt ?? ">"} `;
   const shown = frame.input.replaceAll("\n", " ");
   // The prompt mark is its own cell range with its own style, so the mark
   // reads as chrome and the draft reads as text even with color off.
-  screen.writeText(0, inputRow, prefix, styleFor("prompt", caps));
-  screen.writeText(stringWidth(prefix), inputRow, shown, styleFor("text", caps));
-  return screen;
+  if (boxed) {
+    const border = styleFor("border", caps);
+    screen.writeText(0, boxTop, glyphs.tl, border);
+    for (let x = 1; x < caps.width - 1; x++) screen.writeText(x, boxTop, glyphs.rule, border);
+    screen.writeText(caps.width - 1, boxTop, glyphs.tr, border);
+
+    screen.writeText(0, inputRow, glyphs.v, border);
+    screen.writeText(1, inputRow, " ", styleFor("text", caps));
+    screen.writeText(2, inputRow, prompt, styleFor("prompt", caps));
+    screen.writeText(2 + stringWidth(prompt), inputRow, shown, styleFor("text", caps));
+    for (let x = 2 + stringWidth(prompt) + stringWidth(shown); x < caps.width - 1; x++) {
+      screen.writeText(x, inputRow, " ", styleFor("text", caps));
+    }
+    screen.writeText(caps.width - 1, inputRow, glyphs.v, border);
+
+    screen.writeText(0, inputRow + 1, glyphs.bl, border);
+    for (let x = 1; x < caps.width - 1; x++) {
+      screen.writeText(x, inputRow + 1, glyphs.rule, border);
+    }
+    screen.writeText(caps.width - 1, inputRow + 1, glyphs.br, border);
+    return;
+  }
+  screen.writeText(0, inputRow, prompt, styleFor("prompt", caps));
+  screen.writeText(stringWidth(prompt), inputRow, shown, styleFor("text", caps));
+}
+
+// The footer is the status line. TAINTED is the one fact that must not blend
+// into the dim text, so it is drawn in the warn style inside the same row.
+function drawFooter(screen: ScreenBuffer, y: number, status: string, caps: Caps): void {
+  const marker = "TAINTED";
+  const index = status.indexOf(marker);
+  if (index < 0) {
+    screen.writeText(0, y, status, styleFor("dim", caps));
+    return;
+  }
+  const before = status.slice(0, index);
+  screen.writeText(0, y, before, styleFor("dim", caps));
+  const x = stringWidth(before);
+  screen.writeText(x, y, marker, styleFor("warn", caps));
+  screen.writeText(x + marker.length, y, status.slice(index + marker.length), styleFor("dim", caps));
 }
 
 // A framed block fits the rows it is given: header first, footer last, body
@@ -102,7 +219,7 @@ export function fitFramed(lines: Line[], width: number, rows: number): Line[] {
 // wraps: a diff row continues under its own text ("+ ..." / "  ..."), not
 // under the marker, and a "- item" bullet reads as one paragraph.
 function hangingMarker(text: string): string {
-  if (text.length > 1 && (text[0] === "+" || text[0] === "-" || text[0] === " " || text[0] === ">")) {
+  if (text.length > 1 && (text[0] === "+" || text[0] === "-" || text[0] === " ")) {
     return text[0] === " " ? " " : `${text[0]} `;
   }
   return "";
@@ -110,6 +227,7 @@ function hangingMarker(text: string): string {
 
 // Every logical line in, display rows out: long lines are word-wrapped at the
 // screen width, spaces preserved (layout.wrap), one row per wrapped piece.
+// Band lines wrap two columns narrower because the band pads both sides.
 export function wrapped(lines: Line[], width: number): Line[] {
   const out: Line[] = [];
   for (const line of lines) {
@@ -117,10 +235,15 @@ export function wrapped(lines: Line[], width: number): Line[] {
       out.push(line);
       continue;
     }
+    if (line.band) {
+      const { rows } = wrap(line.text, Math.max(1, width - 2));
+      for (const text of rows) out.push({ text, role: line.role, band: true });
+      continue;
+    }
     const marker = hangingMarker(line.text);
     if (marker !== "") {
       const rest = line.text.slice(1).replace(/^ /, "");
-      const indent = " ".repeat(stringWidth(marker));
+      const indent = " ".repeat(marker === " " ? 1 : stringWidth(marker));
       const pieces = wrap(rest, Math.max(1, width - stringWidth(marker))).rows;
       pieces.forEach((piece, i) => {
         out.push({ text: `${i === 0 ? marker : indent}${piece}`, role: line.role });
@@ -134,9 +257,12 @@ export function wrapped(lines: Line[], width: number): Line[] {
 }
 
 export function cursorPosition(frame: FrameInput, caps: Caps): { x: number; y: number } {
+  const layout = layoutFor(frame, caps);
   // The editor counts the cursor in code points, so slice by code points
   // too -- String.slice would split the difference on astral characters.
   const prefix = `${frame.prompt ?? ">"} `;
   const before = Array.from(frame.input).slice(0, frame.cursor).join("").replaceAll("\n", " ");
-  return { x: stringWidth(prefix) + stringWidth(before), y: caps.height - 1 };
+  // Inside the box the border and its padding take two columns.
+  const start = layout.boxed ? 2 : 0;
+  return { x: start + stringWidth(prefix) + stringWidth(before), y: layout.inputRow };
 }

@@ -100,37 +100,47 @@ Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
 plain line mode otherwise (pipes, CI, `TERM=dumb`). Both render the same
 transcript lines; plain mode never emits an escape sequence.
 
-Frame layout, top to bottom:
+Frame layout, top to bottom (pi-style):
 
 ```
- kraken  <session>  <model>            header, dim; accent wordmark
- ...transcript...                      wrapped to the width, role-coloured
- ...approval dock...                   only while an approval is pending
- approval: ask | isolation: none | tokens left: 880 | TAINTED     status line
- > draft                                editor; the cursor is placed explicitly
+ kraken v0.1.0                        startup block: version, keys, then sections
+ escape interrupt | ctrl+c ...        [Session] [Model] [Harness], indented values
+ ...transcript...                     plain lines, plus full-width bands:
+  a user prompt                       slate band, text inset one column
+  read: {"path": "..."}               dark band for a tool call and its result
+  half an answer streaming in         dim italic until turn.end commits it
+ working ----------------------------   spinner + rule, only while a turn runs
+ +----------------------------------+
+ | > draft                          |  editor box (one row on short terminals)
+ +----------------------------------+
+ stdio | approval: ask | isolation: none | tokens left: 880 | TAINTED | model
 ```
 
-- **Header** names the session and model from `ready`.
-- **Transcript** lines: prompts, streamed answers, tool calls and results,
-  errors, budget lines, taint changes. Long lines wrap to the width, and a
-  line that starts with a marker (`+`, `-`, `>`, a space) wraps under its own
-  text instead of under the marker. Streaming deltas accumulate until
-  `turn.end`; a cancelled turn drops its half-sentence instead of showing it as
-  the answer.
-- **Dock** shows the pending approval: summary, reason, diff (12 lines
-  collapsed, `Tab` to expand), hint line `Tab ... | Alt+Y approve | Alt+N reject`.
-  Truncation cuts diff content, never the hint.
-- **Status line** always shows the four facts the wire carries: approval mode
-  (`AUTO` is marked `AUTO (unattended)`), isolation (`none` when there is none,
-  never hidden), tokens left from the last `budget` event, and `TAINTED` after
-  a taint event.
-- **Editor** is one visual row; `\` at end of line continues a draft. History
-  with Up/Down; Ctrl+C clears an empty draft, twice exits.
+- **Startup block**: version, the keys that matter first, then `[Session]`,
+  `[Model]`, `[Harness]` sections in the bracketed style.
+- **Transcript**: user prompts and tool calls/results are full-width tinted
+  bands instead of prefix markers; long lines wrap to the width, and a line
+  that starts with a marker (`+`, `-`, a space) wraps under its own text.
+  Streaming deltas are drawn dim italic while they arrive; a cancelled turn
+  drops them.
+- **Working line**: spinner, `working`, and a rule while a turn is running.
+  `Esc` cancels the running turn (pi's "escape interrupt").
+- **Dock**: pending approval -- summary, reason, diff (12 lines collapsed,
+  `Tab` expands), hint `Tab ... | Alt+Y approve | Alt+N reject`. Truncation
+  cuts diff content, never the hint.
+- **Editor**: a rounded box around the draft (template corners in UTF-8, `+`
+  and `|` in ASCII); `\` at end of line continues a draft. History with
+  Up/Down; Ctrl+C clears an empty draft, twice exits.
+- **Footer**: session, approval mode (`AUTO` is marked `AUTO (unattended)`),
+  isolation (`none` when there is none, never hidden), tokens left from the
+  last `budget` event, `TAINTED` in the warn colour, then the model.
 - **Panels** replace the transcript until `Esc`: sessions (Ctrl+R), memory
   (Ctrl+M), identity (Ctrl+I), replay, keys (Ctrl+P). Each fetches when opened
-  and renders `not asked yet` until its reply arrives.
-- **Glyphs** (prompt, borders, ellipsis, checks) live in `tui/src/glyphs.ts`;
-  without UTF-8 or in plain tier the ASCII fallbacks are used.
+  and renders `not asked yet` until its reply arrives; header `[Sessions] (n)`,
+  footer `Esc close`.
+- **Glyphs** (prompt, rules, box corners, spinner, separators, ellipsis,
+  checks) live in `tui/src/glyphs.ts`; without UTF-8 or in plain tier the ASCII
+  fallbacks are used.
 
 ## Harness
 

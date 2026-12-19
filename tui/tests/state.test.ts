@@ -170,3 +170,12 @@ test("a token budget event sets what is left; other ceilings leave it alone", ()
   state = reduce(state, { t: "budget", kind: "tool_calls", count: 3, limit: 3, remaining: 0 }).state;
   assert.equal(state.tokensLeft, 880);
 });
+
+test("busy is true between turn.start and turn.end", () => {
+  let state = createUiState();
+  assert.equal(state.busy, false);
+  state = reduce(state, { t: "turn.start", turn: "t1", prompt: "hi" }).state;
+  assert.equal(state.busy, true);
+  state = reduce(state, { t: "turn.end", turn: "t1", answer: "yo", ms: 1 }).state;
+  assert.equal(state.busy, false);
+});

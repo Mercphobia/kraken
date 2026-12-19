@@ -11,7 +11,9 @@ import type { WireEvent } from "./wire.ts";
 
 export type { WireEvent } from "./wire.ts";
 
-export type Line = { text: string; role: Role };
+// `band` draws the line on a full-width tinted row (a user prompt, a tool
+// call/result): the block is the marker, so no ">" prefix is needed.
+export type Line = { text: string; role: Role; band?: boolean };
 
 export type Transcript = { lines: Line[]; streaming: string };
 
@@ -19,26 +21,52 @@ export function createTranscript(): Transcript {
   return { lines: [], streaming: "" };
 }
 
-function pushLines(transcript: Transcript, text: string, role: Role): Line[] {
+function pushLines(transcript: Transcript, text: string, role: Role, band = false): Line[] {
   if (text === "") return transcript.lines;
-  return [...transcript.lines, ...text.split("\n").map((line) => ({ text: line, role }))];
+  return [
+    ...transcript.lines,
+    ...text
+      .split("\n")
+      .map((line) => (band ? { text: line, role, band: true } : { text: line, role })),
+  ];
+}
+
+// The engine's summary already starts with the tool name ("read: {...}"); a
+// test's shorter summary ("read a.txt") gets the name kept in front, so the
+// line always says which tool ran.
+function toolLine(name: string, summary: string): string {
+  if (summary.startsWith(`${name}:`) || summary.startsWith(`${name} `)) return summary;
+  return `${name}: ${summary}`;
 }
 
 export function applyEvent(transcript: Transcript, event: WireEvent): Transcript {
   switch (event.t) {
     case "ready": {
-      // The plain client has no status line, so the two modes the frame shows
-      // on its status row (approval, isolation) ride on the ready line here.
-      const marks: string[] = [];
+      // A startup block instead of one line: version, the keys that matter
+      // first, then the loaded facts in bracketed sections (the shape a Pi
+      // session opens with). Plain mode has no footer, so approval and
+      // isolation ride in the Harness section for both clients.
+      const lines: Line[] = [
+        { text: `kraken v${event.version}`, role: "title" },
+        { text: "escape interrupt | ctrl+c clear/exit | / commands | ctrl+p keys", role: "dim" },
+        { text: "", role: "dim" },
+        { text: "[Session]", role: "section" },
+        { text: `  ${event.session}`, role: "dim" },
+        { text: "[Model]", role: "section" },
+        { text: `  ${event.model}`, role: "dim" },
+      ];
+      const harness: string[] = [];
       if (event.approval !== undefined && event.approval !== "") {
-        marks.push(`approval: ${event.approval}`);
+        harness.push(`approval: ${event.approval}`);
       }
       if (event.isolation !== undefined && event.isolation !== "") {
-        marks.push(`isolation: ${event.isolation}`);
+        harness.push(`isolation: ${event.isolation}`);
       }
-      const base = `${event.version} | ${event.model} | ${event.session}`;
-      const line = [base, ...marks].join(" | ");
-      return { ...transcript, lines: pushLines(transcript, line, "dim") };
+      if (harness.length > 0) {
+        lines.push({ text: "[Harness]", role: "section" });
+        lines.push({ text: `  ${harness.join(" | ")}`, role: "dim" });
+      }
+      return { ...transcript, lines: [...transcript.lines, ...lines] };
     }
     case "turn.start":
       // A new turn starts with an empty stream. Without this, a turn that died
@@ -47,7 +75,7 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
       return {
         ...transcript,
         streaming: "",
-        lines: pushLines(transcript, `> ${event.prompt}`, "accent"),
+        lines: pushLines(transcript, event.prompt, "user", true),
       };
     case "delta":
       return { ...transcript, streaming: transcript.streaming + event.text };
@@ -67,12 +95,12 @@ export function applyEvent(transcript: Transcript, event: WireEvent): Transcript
     case "tool.call":
       return {
         ...transcript,
-        lines: pushLines(transcript, `tool ${event.name}: ${event.summary}`, "dim"),
+        lines: pushLines(transcript, toolLine(event.name, event.summary), "tool", true),
       };
     case "tool.result":
       return {
         ...transcript,
-        lines: pushLines(transcript, event.text, event.ok ? "ok" : "error"),
+        lines: pushLines(transcript, event.text, event.ok ? "tool" : "toolError", true),
       };
     case "approval.request":
       return {

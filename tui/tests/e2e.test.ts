@@ -65,7 +65,8 @@ test("pipe e2e against the real engine binary", { timeout: 60000 }, async () => 
     { KRAKEN_HOME: home, PYTHONPATH: repoRoot },
   );
   assert.equal(code, 0);
-  assert.ok(stdout.includes("0.1.0 |  | e2e"), stdout);
+  assert.ok(stdout.includes("kraken v0.1.0"), stdout);
+  assert.ok(stdout.includes("  e2e"), stdout);
   // The stdio server now runs real turns when a provider is configured; this
   // home has only the session, so its honest "not configured" error is the
   // expected rendering through the same client.

@@ -12,17 +12,21 @@ import { createTranscript, applyEvent } from "../src/message.ts";
 test("a full turn renders ready, prompt, then the streamed answer", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" });
+  assert.equal(t.lines[0].text, "kraken v0.1.0");
+  assert.ok(t.lines.some((line) => line.text === "  echo"), "model is listed");
+  const afterReady = t.lines.length;
   t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "hello" });
   t = applyEvent(t, { t: "delta", turn: "t1", text: "Hello " });
   t = applyEvent(t, { t: "delta", turn: "t1", text: "world" });
   assert.equal(t.streaming, "Hello world");
-  assert.equal(t.lines.length, 2); // nothing from the deltas yet
+  assert.equal(t.lines.length, afterReady + 1); // nothing from the deltas yet
   t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "Hello world", ms: 12 });
   assert.equal(t.streaming, "");
-  assert.deepEqual(
-    t.lines.map((line) => line.text),
-    ["0.1.0 | echo | s1", "> hello", "Hello world"],
-  );
+  const tail = t.lines.slice(-2);
+  assert.deepEqual(tail.map((line) => line.text), ["hello", "Hello world"]);
+  assert.equal(tail[0].role, "user");
+  assert.equal(tail[0].band, true);
+  assert.equal(tail[1].role, "text");
 });
 
 test("turn.end falls back to the answer when nothing streamed", () => {
@@ -36,10 +40,13 @@ test("tool call and result lines carry name, summary, and outcome role", () => {
   t = applyEvent(t, { t: "tool.call", call_id: "c1", name: "read", summary: "read a.txt", risk: "low" });
   t = applyEvent(t, { t: "tool.result", call_id: "c1", ok: true, text: "contents", ms: 3 });
   t = applyEvent(t, { t: "tool.result", call_id: "c2", ok: false, text: "denied", ms: 1 });
-  assert.equal(t.lines[0].text, "tool read: read a.txt");
+  assert.equal(t.lines[0].text, "read a.txt");
+  assert.equal(t.lines[0].role, "tool");
+  assert.equal(t.lines[0].band, true);
   assert.equal(t.lines[1].text, "contents");
-  assert.equal(t.lines[1].role, "ok");
-  assert.equal(t.lines[2].role, "error");
+  assert.equal(t.lines[1].role, "tool");
+  assert.equal(t.lines[1].band, true);
+  assert.equal(t.lines[2].role, "toolError");
 });
 
 test("approval, error, budget, and slash results render as lines", () => {
@@ -92,7 +99,7 @@ test("a cancelled turn drops the partial stream instead of recording it", () => 
   // Only the prompt line is history; the unfinished sentence is not.
   assert.deepEqual(
     t.lines.map((line) => line.text),
-    ["> long question"],
+    ["long question"],
   );
 });
 
@@ -104,11 +111,11 @@ test("a provider failure drops the partial stream too", () => {
   assert.equal(t.streaming, "");
   assert.deepEqual(
     t.lines.map((line) => line.text),
-    ["> q"],
+    ["q"],
   );
 });
 
-test("the ready line names approval and isolation when the engine sent them", () => {
+test("the startup block lists the session, model, and harness modes", () => {
   let t = createTranscript();
   t = applyEvent(t, {
     t: "ready",
@@ -120,6 +127,29 @@ test("the ready line names approval and isolation when the engine sent them", ()
   });
   assert.deepEqual(
     t.lines.map((line) => line.text),
-    ["0.1.0 | echo | s1 | approval: auto | isolation: none"],
+    [
+      "kraken v0.1.0",
+      "escape interrupt | ctrl+c clear/exit | / commands | ctrl+p keys",
+      "",
+      "[Session]",
+      "  s1",
+      "[Model]",
+      "  echo",
+      "[Harness]",
+      "  approval: auto | isolation: none",
+    ],
   );
+  assert.equal(t.lines[3].role, "section");
+});
+
+test("a summary that already names the tool is not prefixed twice", () => {
+  let t = createTranscript();
+  t = applyEvent(t, {
+    t: "tool.call",
+    call_id: "c1",
+    name: "shell",
+    summary: 'shell: {"cmd": "ls"}',
+    risk: "exec",
+  });
+  assert.equal(t.lines[0].text, 'shell: {"cmd": "ls"}');
 });

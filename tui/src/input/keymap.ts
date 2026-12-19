@@ -106,10 +106,11 @@ export type UiAction =
   | { type: "cycle-picker" }
   | { type: "dock-tab" }
   | { type: "dock-decide"; approved: boolean }
+  | { type: "cancel" }
   | { type: "editor"; raw: string }
   | { type: "none" };
 
-export type RouteContext = { overlay: PanelKind | null; dockOpen: boolean };
+export type RouteContext = { overlay: PanelKind | null; dockOpen: boolean; busy?: boolean };
 
 export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   // Chords first, in every context -- see the file header.
@@ -128,6 +129,11 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   // A panel is modal for plain keys: they do nothing, and above all they
   // do not fall through to the editor behind the panel.
   if (ctx.overlay !== null) return { type: "none" };
+  // Escape cancels a running turn (pi's "escape interrupt"); with nothing
+  // running it belongs to the editor, where it does nothing.
+  if (key.name === "escape" && !key.ctrl && !key.alt && ctx.busy === true) {
+    return { type: "cancel" };
+  }
   // Alt combinations without a dock have no binding; control bytes and
   // everything else belong to the editor, which knows its own keys.
   if (key.alt) return { type: "none" };
@@ -152,4 +158,5 @@ export const HINT_BINDINGS: Array<{
   { hint: "Alt+Y approve", raw: "\x1by", ctx: { overlay: null, dockOpen: true }, expect: "dock-decide" },
   { hint: "Alt+N reject", raw: "\x1bn", ctx: { overlay: null, dockOpen: true }, expect: "dock-decide" },
   { hint: "Esc close panel", raw: "\x1b", ctx: { overlay: "keys", dockOpen: false }, expect: "close-panel" },
+  { hint: "Esc interrupt", raw: "\x1b", ctx: { overlay: null, dockOpen: false, busy: true }, expect: "cancel" },
 ];

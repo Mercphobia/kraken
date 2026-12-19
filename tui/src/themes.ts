@@ -18,7 +18,12 @@ export type Role =
   | "warn"
   | "title"
   | "border"
-  | "prompt";
+  | "prompt"
+  | "section"
+  | "user"
+  | "tool"
+  | "toolError"
+  | "working";
 
 // Palette indexes are the xterm 256 set: 203 a soft red for errors, 214 an
 // amber for warnings and the TAINTED mark, 78 a green for ok, 81 a cyan for
@@ -35,6 +40,14 @@ const PALETTE: Record<Role, Style> = {
   title: { fg: 81, bold: true },
   border: { fg: 240, dim: true },
   prompt: { fg: 81, bold: true },
+  // Pi-style blocks: a user prompt and a tool call/result sit on a full-width
+  // tinted band instead of a prefix marker. 237 is a slate, 236 a dark
+  // neutral-green; they read as blocks without shouting.
+  section: { fg: 111, bold: true },
+  user: { fg: 255, bg: 237 },
+  tool: { fg: 252, bg: 236 },
+  toolError: { fg: 203, bg: 236 },
+  working: { fg: 245, dim: true, italic: true },
 };
 
 // Map a 256-palette index into the 16 basic colors. The color cube
@@ -53,7 +66,13 @@ export function toBasic16(index: number): number {
 
 export function styleFor(role: Role, caps: Caps): Style {
   const base = PALETTE[role];
-  if (caps.colors === 0 || base.fg === undefined) return { ...base, fg: undefined };
-  if (caps.colors === 16) return { ...base, fg: toBasic16(base.fg) };
+  if (caps.colors === 0) return { ...base, fg: undefined, bg: undefined };
+  if (caps.colors === 16) {
+    return {
+      ...base,
+      fg: base.fg === undefined ? undefined : toBasic16(base.fg),
+      bg: base.bg === undefined ? undefined : toBasic16(base.bg),
+    };
+  }
   return { ...base };
 }
