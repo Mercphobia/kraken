@@ -6,6 +6,15 @@
 
 import type { UiState } from "./state/ui.ts";
 
+// Top bar text: the wordmark, the session, the model. One line, only the
+// parts the engine has named so far.
+export function headerLine(ui: UiState): string {
+  const parts = ["kraken"];
+  if (ui.session !== "") parts.push(ui.session);
+  if (ui.model !== "") parts.push(ui.model);
+  return parts.join("  ");
+}
+
 export function statusLine(ui: UiState): string {
   const parts: string[] = [];
   if (ui.approval !== "") {

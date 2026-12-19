@@ -9,7 +9,9 @@
 //   an expanded dock whose "Tab collapse" scrolled off has no way back.
 // - The pin verdict has three states. An absent hash is not a match.
 
+import { ASCII_GLYPHS, type Glyphs } from "./glyphs.ts";
 import type { Line } from "./message.ts";
+import type { Role } from "./themes.ts";
 import type { WireEvent } from "./wire.ts";
 
 export type DockState = {
@@ -36,21 +38,33 @@ export function dockFromRequest(event: ApprovalRequest, diff: string[]): DockSta
   };
 }
 
-export function renderDock(dock: DockState): Line[] {
-  const header: Line = { text: `approval: ${dock.summary} (${dock.reason})`, role: "accent" };
+// Diff lines carry the same signal a patch does: additions green, deletions
+// red, hunk headers accent. With color off the +/- prefix still says which.
+function diffRole(text: string): Role {
+  if (text.startsWith("@@")) return "accent";
+  if (text.startsWith("+") && !text.startsWith("+++")) return "ok";
+  if (text.startsWith("-") && !text.startsWith("---")) return "error";
+  return "text";
+}
+
+export function renderDock(dock: DockState, glyphs: Glyphs = ASCII_GLYPHS): Line[] {
+  // `warn`, not `accent`: a pending approval is the one thing on screen that
+  // waits on the user, and it should read as such.
+  const header: Line = { text: `approval: ${dock.summary} (${dock.reason})`, role: "warn" };
   const hint: Line = {
     text: dock.expanded
       ? "Tab collapse | Alt+Y approve | Alt+N reject"
       : "Tab full diff | Alt+Y approve | Alt+N reject",
     role: "dim",
   };
+  const diffLine = (text: string): Line => ({ text, role: diffRole(text) });
   if (dock.expanded) {
-    return [header, ...dock.diff.map((text) => ({ text, role: "text" as const })), hint];
+    return [header, ...dock.diff.map(diffLine), hint];
   }
   const shown = dock.diff.slice(0, COLLAPSED_DIFF_LINES);
   const hidden = dock.diff.length - shown.length;
-  const lines: Line[] = [header, ...shown.map((text) => ({ text, role: "text" as const }))];
-  if (hidden > 0) lines.push({ text: `... ${hidden} lines hidden`, role: "dim" });
+  const lines: Line[] = [header, ...shown.map(diffLine)];
+  if (hidden > 0) lines.push({ text: `${glyphs.ellipsis} ${hidden} lines hidden`, role: "dim" });
   lines.push(hint);
   return lines;
 }
@@ -72,12 +86,12 @@ export function pinVerdict(expected: string | null, actual: string | null): PinV
   return expected === actual ? "match" : "different";
 }
 
-export function verdictHint(verdict: PinVerdict): string {
+export function verdictHint(verdict: PinVerdict, glyphs: Glyphs = ASCII_GLYPHS): string {
   switch (verdict) {
     case "match":
-      return "matches pin";
+      return `${glyphs.check} matches pin`;
     case "different":
-      return "PIN DIFFERS";
+      return `${glyphs.cross} PIN DIFFERS`;
     case "unverifiable":
       return "no pin to verify";
   }

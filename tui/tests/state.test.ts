@@ -154,6 +154,8 @@ test("ready carries the approval mode and isolation into the status state", () =
   assert.equal(state.approval, "auto");
   assert.equal(state.isolation, "none");
   assert.equal(state.tokensLeft, null);
+  assert.equal(state.session, "s1");
+  assert.equal(state.model, "m");
 });
 
 test("a token budget event sets what is left; other ceilings leave it alone", () => {

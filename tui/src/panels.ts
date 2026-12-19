@@ -8,6 +8,8 @@
 // visible, and routing replies to the panel that asked, live in the UI
 // reducer.
 
+import { ASCII_GLYPHS, type Glyphs } from "./glyphs.ts";
+import { stringWidth } from "./layout.ts";
 import type { Line } from "./message.ts";
 import type { WireRequest } from "./wire.ts";
 
@@ -88,10 +90,27 @@ export function failPanel(panel: PanelState, stderr: string): PanelState {
   return { ...panel, pending: false, error: stderr };
 }
 
-export function renderPanel(panel: PanelState): Line[] {
-  const header: Line = { text: PANEL_TITLES[panel.kind], role: "accent" };
-  if (panel.pending) return [header, { text: "not asked yet", role: "dim" }];
-  if (panel.error !== null) return [header, { text: panel.error, role: "error" }];
-  const rows = (panel.rows ?? []).map((text) => ({ text, role: "text" as const }));
-  return [header, ...rows];
+// A one-line rule with the title set into it: "-- Sessions (3) ------". The
+// title says which panel this is and how many rows answered; the footer names
+// the one key that leaves, so a panel is never a room without a door.
+function ruledHeader(title: string, width: number, glyphs: Glyphs): string {
+  const label = ` ${title} `;
+  const room = Math.max(0, width - stringWidth(label) - 2);
+  return `${glyphs.rule.repeat(2)}${label}${glyphs.rule.repeat(room)}`;
+}
+
+export function renderPanel(
+  panel: PanelState, width = 40, glyphs: Glyphs = ASCII_GLYPHS
+): Line[] {
+  const count = panel.rows !== null ? ` (${panel.rows.length})` : "";
+  const header: Line = {
+    text: ruledHeader(`${PANEL_TITLES[panel.kind]}${count}`, width, glyphs),
+    role: "title",
+  };
+  const footer: Line = { text: "Esc close", role: "dim" };
+  if (panel.pending) return [header, { text: "  not asked yet", role: "dim" }, footer];
+  if (panel.error !== null) return [header, { text: `  ${panel.error}`, role: "error" }, footer];
+  const rows = (panel.rows ?? []).map((text) => ({ text: `  ${text}`, role: "text" as const }));
+  if (rows.length === 0) return [header, { text: "  (no rows)", role: "dim" }, footer];
+  return [header, ...rows, footer];
 }

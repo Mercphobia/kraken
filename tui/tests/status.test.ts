@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createUiState } from "../src/state/ui.ts";
-import { statusLine } from "../src/status.ts";
+import { headerLine, statusLine } from "../src/status.ts";
 
 test("a fresh session has nothing to show and spends no row", () => {
   assert.equal(statusLine(createUiState()), "");
@@ -26,4 +26,18 @@ test("auto is marked, not hidden", () => {
   const text = statusLine(ui);
   assert.ok(text.startsWith("approval: AUTO"), text);
   assert.ok(text.includes("isolation: user"), text);
+});
+
+test("the header names the session and model the engine reported", () => {
+  let ui = createUiState();
+  assert.equal(headerLine(ui), "kraken");
+  ui = {
+    ...ui,
+    session: "s1",
+    model: "deepseek",
+  };
+  const text = headerLine(ui);
+  assert.ok(text.startsWith("kraken"), text);
+  assert.ok(text.includes("s1"), text);
+  assert.ok(text.includes("deepseek"), text);
 });

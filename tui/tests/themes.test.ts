@@ -22,7 +22,17 @@ function caps(colors: number): Caps {
   };
 }
 
-const roles: Role[] = ["text", "dim", "accent", "error", "ok"];
+const roles: Role[] = [
+  "text",
+  "dim",
+  "accent",
+  "error",
+  "ok",
+  "warn",
+  "title",
+  "border",
+  "prompt",
+];
 
 test("every role resolves at every color depth", () => {
   for (const colors of [256, 16, 0]) {
@@ -48,4 +58,15 @@ test("256 keeps the palette index, 16 lands inside the basic set", () => {
 
 test("dim is an attribute, so it survives losing color", () => {
   assert.equal(styleFor("dim", caps(0)).dim, true);
+});
+
+test("warn and title keep an attribute when color is dropped", () => {
+  assert.equal(styleFor("warn", caps(0)).bold, true);
+  assert.equal(styleFor("title", caps(0)).bold, true);
+  assert.equal(styleFor("prompt", caps(0)).bold, true);
+});
+
+test("title and prompt share the accent hue; warn has its own", () => {
+  assert.equal(styleFor("title", caps(256)).fg, styleFor("accent", caps(256)).fg);
+  assert.notEqual(styleFor("warn", caps(256)).fg, styleFor("error", caps(256)).fg);
 });

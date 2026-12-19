@@ -22,7 +22,8 @@ import { renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
-import { statusLine } from "./status.ts";
+import { headerLine, statusLine } from "./status.ts";
+import { glyphsFor } from "./glyphs.ts";
 
 type Engine = {
   send: (request: WireRequest) => void;
@@ -130,6 +131,7 @@ export async function runPlainClient(
 }
 
 async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number> {
+  const glyphs = glyphsFor(caps);
   const raw = openRawTerminal();
   if (raw === null) return runPlainClient(engineArgv, process.stdin, process.stdout);
   const engine = spawnEngine(engineArgv);
@@ -160,9 +162,14 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       lines: ui.transcript.lines,
       input: ui.editor.text,
       cursor: ui.editor.cursor,
-      overlayLines: ui.overlay !== null ? renderPanel(ui.panels[ui.overlay]) : undefined,
-      dockLines: ui.dock !== null ? renderDock(ui.dock) : undefined,
+      overlayLines:
+        ui.overlay !== null
+          ? renderPanel(ui.panels[ui.overlay], caps.width, glyphs)
+          : undefined,
+      dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
       status: statusLine(ui),
+      header: headerLine(ui),
+      prompt: glyphs.prompt,
     };
     const frame = buildFrame(frameInput, caps);
     const pos = cursorPosition(frameInput, caps);

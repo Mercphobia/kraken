@@ -74,3 +74,36 @@ test("no status means no row is spent on it", () => {
   assert.equal(frame.line(3).trimEnd(), "");
   assert.equal(frame.line(4).trimEnd(), ">");
 });
+
+test("a header takes the top row and the transcript keeps the rest", () => {
+  const frame = buildFrame(
+    { lines: lines("a", "b", "c"), input: "", cursor: 0, header: "kraken  s1  echo" },
+    caps,
+  );
+  assert.equal(frame.line(0).trimEnd(), "kraken  s1  echo");
+  // rows 1-3 hold the newest transcript lines, row 4 is the editor.
+  assert.equal(frame.line(2).trimEnd(), "b");
+  assert.equal(frame.line(3).trimEnd(), "c");
+  assert.equal(frame.line(4).trimEnd(), ">");
+});
+
+test("a long transcript line wraps instead of clipping at the edge", () => {
+  const long = "alpha beta gamma delta epsilon zeta eta theta";
+  const frame = buildFrame({ lines: lines(long), input: "", cursor: 0 }, caps);
+  const rows = [0, 1, 2, 3].map((y) => frame.line(y).trimEnd());
+  // width 20: the text is on at least two rows and no row runs past the edge.
+  assert.ok(rows.filter((row) => row !== "").length >= 2, rows.join(" | "));
+  for (const row of rows) assert.ok(row.length <= 20, row);
+  const rebuilt = rows.join(" ").replace(/\s+/g, " ").trim();
+  assert.ok(rebuilt.includes("alpha beta gamma delta"), rebuilt);
+  assert.ok(rebuilt.includes("eta theta"), rebuilt);
+});
+
+test("the editor prompt mark is a parameter and the cursor counts its width", () => {
+  const frame = buildFrame({ lines: [], input: "hi", cursor: 1, prompt: "Q" }, caps);
+  assert.equal(frame.line(4).trimEnd(), "Q hi");
+  assert.deepEqual(
+    cursorPosition({ lines: [], input: "hi", cursor: 1, prompt: "Q" }, caps),
+    { x: 3, y: 4 },
+  );
+});

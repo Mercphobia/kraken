@@ -9,16 +9,32 @@
 import type { Caps } from "./platform.ts";
 import type { Style } from "./screen.ts";
 
-export type Role = "text" | "dim" | "accent" | "error" | "ok";
+export type Role =
+  | "text"
+  | "dim"
+  | "accent"
+  | "error"
+  | "ok"
+  | "warn"
+  | "title"
+  | "border"
+  | "prompt";
 
-// Palette indexes are the xterm 256 set: 203 a soft red for errors, 78 a
-// green for ok, 81 a cyan for accents, 245 a mid gray for dim text.
+// Palette indexes are the xterm 256 set: 203 a soft red for errors, 214 an
+// amber for warnings and the TAINTED mark, 78 a green for ok, 81 a cyan for
+// accents and titles, 240 a dark gray for rules and frames, 245 a mid gray
+// for dim text. Every role keeps its meaning when the color is dropped: dim
+// and warn carry an attribute too, and the text of each line says what it is.
 const PALETTE: Record<Role, Style> = {
   text: {},
   dim: { fg: 245, dim: true },
   accent: { fg: 81 },
   error: { fg: 203 },
   ok: { fg: 78 },
+  warn: { fg: 214, bold: true },
+  title: { fg: 81, bold: true },
+  border: { fg: 240, dim: true },
+  prompt: { fg: 81, bold: true },
 };
 
 // Map a 256-palette index into the 16 basic colors. The color cube

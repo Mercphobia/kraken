@@ -50,6 +50,9 @@ export type UiState = {
   approval: string;
   isolation: string;
   tokensLeft: number | null;
+  // Header facts: which session and which model this client is attached to.
+  session: string;
+  model: string;
 };
 
 export type UiEvent =
@@ -88,6 +91,8 @@ export function createUiState(): UiState {
     approval: "",
     isolation: "",
     tokensLeft: null,
+    session: "",
+    model: "",
   };
 }
 
@@ -145,6 +150,8 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
         transcript,
         approval: event.approval ?? "",
         isolation: event.isolation ?? "",
+        session: event.session,
+        model: event.model,
       },
       send: [],
     };
