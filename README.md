@@ -112,7 +112,9 @@ Frame layout, top to bottom:
 
 - **Header** names the session and model from `ready`.
 - **Transcript** lines: prompts, streamed answers, tool calls and results,
-  errors, budget lines, taint changes. Streaming deltas accumulate until
+  errors, budget lines, taint changes. Long lines wrap to the width, and a
+  line that starts with a marker (`+`, `-`, `>`, a space) wraps under its own
+  text instead of under the marker. Streaming deltas accumulate until
   `turn.end`; a cancelled turn drops its half-sentence instead of showing it as
   the answer.
 - **Dock** shows the pending approval: summary, reason, diff (12 lines
@@ -205,7 +207,7 @@ is removed, not merely pass when it is there.
 |---|---|
 | Fresh copy + `./bootstrap.sh --tests` green, no global installs | **verified** (tests/e2e) |
 | No-TTY machine: `doctor` exits 0, reports `plain`, TUI runs line mode | **verified** (tests/e2e) |
-| TTY machine (VPS): `doctor` reports `tty`, frame mode raw input works | **not yet verified** -- needs a run on a real TTY |
+| TTY machine: `doctor` reports `tty`, frame mode draws and takes raw input | **verified under a pseudo-terminal** (tests/e2e); a physical VPS run still not done |
 | Termux: `doctor` reports `tty`, frame mode works | **not yet verified** -- needs a run on device |
 | Live provider quirks verified against a real vendor | **not yet verified** -- the committed cassette was recorded from a local scripted endpoint |
 

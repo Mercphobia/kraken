@@ -17,7 +17,7 @@ import { createTranscript, applyEvent, type Transcript } from "./message.ts";
 import { parseEvent, serializeRequest, type WireEvent, type WireRequest } from "./wire.ts";
 import { applyKey } from "./editor.ts";
 import { createUiState, reduce, withEditor, type UiEvent } from "./state/ui.ts";
-import { parseKey, routeKey } from "./input/keymap.ts";
+import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
@@ -190,10 +190,12 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     render();
     await Promise.race([
       new Promise<void>((resolve) => {
-        raw.stream.on("data", (chunk: Buffer) => {
+        // A read carries one key or a paste of many; each is routed on its
+        // own, in order, so a coalesced chunk is typed rather than dropped.
+        const handleKey = (rawKey: string) => {
           const action = routeKey(
             { overlay: ui.overlay, dockOpen: ui.dock !== null },
-            parseKey(chunk.toString("utf8")),
+            parseKey(rawKey),
           );
           switch (action.type) {
             case "open-panel":
@@ -228,6 +230,14 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
               render();
               return;
             }
+          }
+        };
+        raw.stream.on("data", (chunk: Buffer) => {
+          for (const rawKey of splitKeys(chunk.toString("utf8"))) {
+            handleKey(rawKey);
+            // The exit chord ends this chunk; the remaining keys after it were
+            // typed into a client that is already closing.
+            if (exitRequested) return;
           }
         });
       }),

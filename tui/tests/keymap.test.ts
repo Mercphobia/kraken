@@ -6,7 +6,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseKey, routeKey, HINT_BINDINGS, type RouteContext } from "../src/input/keymap.ts";
+import {
+  parseKey,
+  routeKey,
+  splitKeys,
+  HINT_BINDINGS,
+  type RouteContext,
+} from "../src/input/keymap.ts";
+import { applyKey, createEditor } from "../src/editor.ts";
 
 const plain: RouteContext = { overlay: null, dockOpen: false };
 const docked: RouteContext = { overlay: null, dockOpen: true };
@@ -64,4 +71,39 @@ test("every displayed hint has a binding that answers it", () => {
     const action = routeKey(binding.ctx, parseKey(binding.raw));
     assert.equal(action.type, binding.expect, `hint "${binding.hint}" via ${JSON.stringify(binding.raw)}`);
   }
+});
+
+test("splitKeys splits a pasted chunk into the keys the editor expects", () => {
+  assert.deepEqual(splitKeys("hello\r"), ["h", "e", "l", "l", "o", "\r"]);
+  assert.deepEqual(splitKeys("\x03"), ["\x03"]);
+  assert.deepEqual(splitKeys(""), []);
+});
+
+test("splitKeys keeps escape sequences whole", () => {
+  assert.deepEqual(splitKeys("\x1b[A\x1b[B"), ["\x1b[A", "\x1b[B"]);
+  assert.deepEqual(splitKeys("\x1b[3;5~"), ["\x1b[3;5~"]);
+  // Ctrl+M via CSI u, the encoding Ctrl+M and Ctrl+I travel in.
+  assert.deepEqual(splitKeys("\x1b[109;5u"), ["\x1b[109;5u"]);
+  // Alt+Y is ESC followed by one character.
+  assert.deepEqual(splitKeys("\x1by"), ["\x1by"]);
+  // A lone Escape press at the end of a chunk.
+  assert.deepEqual(splitKeys("ab\x1b"), ["a", "b", "\x1b"]);
+  // Escape at the end of a chunk followed by ordinary text.
+  assert.deepEqual(splitKeys("\x1b[9"), ["\x1b", "[", "9"]);
+});
+
+test("a pasted line reaches the editor as one submission", () => {
+  let state = createEditor();
+  let submitted: string | null = null;
+  for (const raw of splitKeys("hello world\r")) {
+    const key = parseKey(raw);
+    const action = routeKey({ overlay: null, dockOpen: false }, key);
+    assert.equal(action.type, "editor");
+    if (action.type === "editor") {
+      const result = applyKey(state, action.raw);
+      state = result.state;
+      submitted = result.submitted;
+    }
+  }
+  assert.equal(submitted, "hello world");
 });

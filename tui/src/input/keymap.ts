@@ -15,6 +15,58 @@ import type { PanelKind } from "../panels.ts";
 
 export type KeyEvent = { raw: string; name: string; ctrl: boolean; alt: boolean };
 
+// One read() can carry several keys: a paste arrives as one chunk, and a fast
+// typist's letters can coalesce in the tty buffer. parseKey/applyKey speak one
+// key at a time, so a chunk is split here first -- treating "hello\r" as one
+// unknown key dropped the whole line (docs/08-tui.md: a paste is how text
+// arrives, and a chunk is not a key).
+//
+// Escape sequences stay whole: CSI runs from ESC [ to a final byte in @..~,
+// and Alt+char is ESC followed by exactly one character. A lone ESC at the end
+// of the chunk is the Escape key itself.
+export function splitKeys(chunk: string): string[] {
+  const chars = Array.from(chunk);
+  const keys: string[] = [];
+  let i = 0;
+  while (i < chars.length) {
+    const ch = chars[i];
+    if (ch !== "\x1b") {
+      keys.push(ch);
+      i += 1;
+      continue;
+    }
+    const next = chars[i + 1];
+    if (next === "[") {
+      // CSI: ESC [ parameter/intermediate bytes, then one final byte.
+      let j = i + 2;
+      while (j < chars.length) {
+        const code = chars[j].codePointAt(0) ?? 0;
+        j += 1;
+        if (code >= 0x40 && code <= 0x7e) break;
+      }
+      const last = chars[j - 1] ?? "";
+      const lastCode = last.codePointAt(0) ?? 0;
+      if (j > i + 2 && lastCode >= 0x40 && lastCode <= 0x7e) {
+        keys.push(chars.slice(i, j).join(""));
+        i = j;
+      } else {
+        // Unterminated CSI: the ESC was a bare Escape press, the rest is text.
+        keys.push("\x1b");
+        i += 1;
+      }
+      continue;
+    }
+    if (next !== undefined) {
+      keys.push(ch + next);
+      i += 2;
+      continue;
+    }
+    keys.push("\x1b");
+    i += 1;
+  }
+  return keys;
+}
+
 export function parseKey(raw: string): KeyEvent {
   const csiU = /^\x1b\[(\d+);(\d+)u$/.exec(raw);
   if (csiU !== null) {
