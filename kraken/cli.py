@@ -210,6 +210,14 @@ def build_parser() -> argparse.ArgumentParser:
     replay.add_argument("--json", action="store_true")
     replay.set_defaults(func=None)
 
+    anchor = sub.add_parser("anchor", help="sign or verify a session journal head")
+    anchor.add_argument("session")
+    anchor.add_argument("--key", default="~/.ssh/id_ed25519")
+    anchor.add_argument("--verify", action="store_true")
+    anchor.add_argument("--signers", default="~/.ssh/allowed_signers")
+    anchor.add_argument("--principal", default="op")
+    anchor.set_defaults(func=run_anchor)
+
     run = sub.add_parser("run", help="send one prompt through the engine")
     # Optional so `echo "..." | kraken run` reads the prompt from stdin, which is
     # what makes it usable from a script and from a shell pipeline.
@@ -218,6 +226,39 @@ def build_parser() -> argparse.ArgumentParser:
     run.set_defaults(func=run_prompt)
 
     return parser
+
+
+def run_anchor(args) -> int:
+    """Sign the current head of a session journal, or check an existing anchor."""
+    from kraken.anchor import Anchor, read_anchor, sign, verify, write_anchor
+    from kraken.clock import SystemClock
+    from kraken.journal import Journal
+
+    home = _home(args)
+    path = home / "sessions" / f"{args.session}.ndjson"
+    if args.verify:
+        anchor = read_anchor(home, args.session)
+        if anchor is None:
+            print(f"anchor: none for {args.session}")
+            return 1
+        ok = verify(anchor, Path(args.signers).expanduser(), principal=args.principal)
+        print(f"anchor: {'ok' if ok else 'BAD'} {anchor.session} count={anchor.count} head={anchor.head[:12]}")
+        return 0 if ok else 1
+    if not path.exists():
+        print(f"anchor: journal missing at {path}")
+        return 2
+    journal = Journal(path, SystemClock(), session=args.session)
+    records = journal.read_all()
+    unsigned = Anchor(session=args.session, count=len(records), head=journal.head(), signature="")
+    signed = Anchor(
+        session=unsigned.session,
+        count=unsigned.count,
+        head=unsigned.head,
+        signature=sign(unsigned, Path(args.key).expanduser()),
+    )
+    written = write_anchor(home, signed)
+    print(f"anchored {args.session}: count={signed.count} head={signed.head[:12]} -> {written}")
+    return 0
 
 
 def run_prompt(args) -> int:

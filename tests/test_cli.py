@@ -219,6 +219,7 @@ def test_every_subcommand_in_the_plan_exists() -> None:
     assert actions, "no subparsers registered"
     names = set(actions[0].choices or {})
     assert names == {
+        "anchor",
         "sessions",
         "verify",
         "identity",
