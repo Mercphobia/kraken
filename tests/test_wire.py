@@ -30,7 +30,14 @@ def test_ready_carries_version_model_and_session() -> None:
         "version": "0.1.0",
         "model": "gatekey-unlimited-deepseek-v4.1-flash",
         "session": "s1",
+        "approval": "ask",
+        "isolation": "none",
     }
+    # The status line reads these; they are on the wire, not left for the
+    # client to guess from a config it cannot see.
+    explicit = roundtrip(wire.ready("0.1.0", "m", "s1", approval="auto", isolation="user"))
+    assert explicit["approval"] == "auto"
+    assert explicit["isolation"] == "user"
 
 
 def test_turn_start_records_a_null_parent_for_a_user_turn() -> None:
@@ -117,7 +124,17 @@ def test_budget_event_names_the_ceiling_it_reached() -> None:
     # `event()` takes `kind` as its own parameter, so building this event
     # through it raised TypeError at the moment a turn went over budget.
     parsed = roundtrip(wire.budget("tool_calls", 3, 3))
-    assert parsed == {"t": "budget", "kind": "tool_calls", "count": 3, "limit": 3}
+    assert parsed == {
+        "t": "budget",
+        "kind": "tool_calls",
+        "count": 3,
+        "limit": 3,
+        "remaining": 0,
+    }
+    # Remaining is clamped at zero: a stop past the ceiling is still "none left",
+    # never a negative number a status line would print as credit.
+    assert roundtrip(wire.budget("tokens", 1200, 1000))["remaining"] == 0
+    assert roundtrip(wire.budget("tokens", 120, 1000))["remaining"] == 880
 
 
 def test_turn_end_carries_the_reason_that_stopped_it() -> None:

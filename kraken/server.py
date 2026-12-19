@@ -99,6 +99,9 @@ class StdioServer:
         self._provider_error = ""
         # Shared with the audited tools; the only handle that can clear taint.
         self._taint_state = None
+        # The two modes `ready` carries for the status line (docs/08).
+        self._approval_mode = "ask"
+        self._isolation = "none"
 
     def emit(self, evt: wire.Event) -> None:
         # The reader thread emits wire errors while a turn holds the loop, so
@@ -122,6 +125,10 @@ class StdioServer:
             self._config_error = str(error)
             return
         self.model = str(self.config.get("provider.model") or "")
+        self._approval_mode = str(self.config.get("harness.approval") or "ask")
+        from kraken.harness import isolation as isolation_mod
+
+        self._isolation = isolation_mod.detect(env=dict(os.environ)).mode
         if self.provider is None:
             try:
                 self.provider = build_provider(self.config, dict(os.environ))
@@ -402,6 +409,12 @@ class StdioServer:
                     used = result.tokens
                     limit = self._loop.budget.max_tokens
                 self.emit(wire.budget(kind, used, limit))
+                if kind != "tokens":
+                    self.emit(wire.budget("tokens", result.tokens, self._loop.budget.max_tokens))
+            else:
+                # The status line's "tokens left": the engine says what it spent
+                # and what the ceiling was, and the client only draws it.
+                self.emit(wire.budget("tokens", result.tokens, self._loop.budget.max_tokens))
             self.emit(wire.turn_end(turn, result.answer, elapsed, reason=result.reason))
         finally:
             if self._loop is not None:
@@ -485,7 +498,15 @@ class StdioServer:
     def serve(self, lines: Iterable[str]) -> int:
         self._serving = True
         self._prepare()
-        self.emit(wire.ready(self.version, self.model, self.session))
+        self.emit(
+            wire.ready(
+                self.version,
+                self.model,
+                self.session,
+                approval=self._approval_mode,
+                isolation=self._isolation,
+            )
+        )
         if self._config_error:
             # Announced once, non-fatally: the session can still be inspected.
             self.emit(wire.error("config", self._config_error, fatal=False))

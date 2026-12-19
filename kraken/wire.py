@@ -36,8 +36,19 @@ def event(kind: str, **fields: JSONValue) -> Event:
     return Event(t=kind, fields=fields)
 
 
-def ready(version: str, model: str, session: str) -> Event:
-    return event("ready", version=version, model=model, session=session)
+def ready(
+    version: str, model: str, session: str, approval: str = "ask", isolation: str = "none"
+) -> Event:
+    """`approval` and `isolation` are what the status line has to show (docs/08):
+    a client cannot read the config, so the engine puts the mode on the wire."""
+    return event(
+        "ready",
+        version=version,
+        model=model,
+        session=session,
+        approval=approval,
+        isolation=isolation,
+    )
 
 
 def turn_start(turn: str, prompt: str, parent_turn: str | None = None) -> Event:
@@ -80,7 +91,17 @@ def budget(level: str, used: int, limit: int) -> Event:
     duplicate-keyword error at call time -- which is how this event managed to
     be wrong without a test noticing.
     """
-    return Event(t="budget", fields={"kind": level, "count": used, "limit": limit})
+    return Event(
+        t="budget",
+        fields={
+            "kind": level,
+            "count": used,
+            "limit": limit,
+            # What is left of the ceiling. Computed here so the client's status
+            # line draws it instead of doing its own arithmetic (docs/04 rule 3).
+            "remaining": max(0, limit - used),
+        },
+    )
 
 
 def approval_request(call_id: str, summary: str, reason: str) -> Event:

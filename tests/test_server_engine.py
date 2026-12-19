@@ -527,3 +527,45 @@ def test_a_taint_origin_tool_marks_the_session_and_only_the_user_clears_it(
     from kraken.tools import CATALOG
 
     assert "untaint" not in {spec.name for spec in CATALOG}
+
+
+def test_ready_carries_the_approval_mode_and_the_isolation_it_found(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("KRAKEN_ISOLATION", "container")
+    home = config_home(tmp_path / "kh")
+    config_path = home / "config.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            'approval = "ask"', 'approval = "auto"'
+        ),
+        encoding="utf-8",
+    )
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider([]),
+        config=load_config(config_path),
+    )
+    assert srv.serve(iter([])) == 0
+    ready = sink.events()[0]
+    assert ready["t"] == "ready"
+    assert ready["approval"] == "auto"
+    assert ready["isolation"] == "container"
+
+
+def test_a_finished_turn_reports_tokens_spent_and_left(tmp_path: Path) -> None:
+    events, _home = serve(tmp_path, [prompt("halo")])
+    budgets = [event for event in events if event["t"] == "budget"]
+    assert budgets, "the status line needs a remaining budget after a turn"
+    tokens = [event for event in budgets if event["kind"] == "tokens"][-1]
+    assert tokens["count"] == 0, "echo usage is zero"
+    assert tokens["limit"] == 1000
+    assert tokens["remaining"] == 1000
+    order = kinds(events)
+    assert order.index("budget") < order.index("turn.end")
