@@ -22,11 +22,13 @@ import {
   failPanel,
   fillPanel,
   fuzzyPaths,
+  fuzzyCommands,
   openPanel,
   panelRequest,
   PANEL_KINDS,
   type PanelKind,
   type PanelState,
+  type CommandsState,
   type FilesState,
 } from "../panels.ts";
 import { dockFromRequest, type DockState } from "../dock.ts";
@@ -64,12 +66,15 @@ export type UiState = {
   // The `@` file picker while it is open: the filter typed into it and the
   // highlighted row. Null when the picker is closed.
   files: FilesState | null;
+  // The `/` command palette while it is open.
+  commands: CommandsState | null;
 };
 
 export type UiEvent =
   | WireEvent
   | { t: "ui.open-panel"; panel: PanelKind }
   | { t: "ui.files-key"; raw: string }
+  | { t: "ui.commands-key"; raw: string }
   | { t: "ui.close-panel" }
   | { t: "ui.cycle-picker" }
   | { t: "ui.dock-tab" }
@@ -96,6 +101,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
       replay: closedPanel("replay"),
       keys: closedPanel("keys"),
       files: closedPanel("files"),
+      commands: closedPanel("commands"),
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),
@@ -109,6 +115,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     busy: false,
     glyphs,
     files: null,
+    commands: null,
   };
 }
 
@@ -202,12 +209,48 @@ export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOu
           panels: { ...state.panels, [panel]: openPanel(panel) },
           pendingPanels: request !== null ? [...state.pendingPanels, panel] : state.pendingPanels,
           files: panel === "files" ? { query: "", index: 0 } : state.files,
+          commands: panel === "commands" ? { query: "", index: 0 } : state.commands,
         },
         send: request !== null ? [request] : [],
       };
     }
     case "ui.close-panel":
-      return { state: { ...state, overlay: null, files: null }, send: [] };
+      return { state: { ...state, overlay: null, files: null, commands: null }, send: [] };
+    case "ui.commands-key": {
+      const { raw } = event as Extract<UiEvent, { t: "ui.commands-key" }>;
+      if (state.commands === null) return { state, send: [] };
+      const filtered = fuzzyCommands(state.commands.query);
+      if (raw === "\x1b[A") {
+        const index = Math.max(0, state.commands.index - 1);
+        return { state: { ...state, commands: { ...state.commands, index } }, send: [] };
+      }
+      if (raw === "\x1b[B") {
+        const index = Math.min(Math.max(0, filtered.length - 1), state.commands.index + 1);
+        return { state: { ...state, commands: { ...state.commands, index } }, send: [] };
+      }
+      if (raw === "\x7f") {
+        const query = Array.from(state.commands.query).slice(0, -1).join("");
+        return { state: { ...state, commands: { query, index: 0 } }, send: [] };
+      }
+      if (raw === "\r" || raw === "\n") {
+        const chosen = filtered[Math.min(state.commands.index, Math.max(0, filtered.length - 1))];
+        if (chosen === undefined) return { state, send: [] };
+        // The draft holds the leading "/"; the palette inserts the name and a
+        // trailing space so arguments can follow or Enter can run it as is.
+        const edited = applyKey(state.editor, `${chosen.name} `);
+        return {
+          state: { ...withEditor(state, edited.state), overlay: null, commands: null },
+          send: [],
+        };
+      }
+      if (!raw.startsWith("\x1b") && !/[\x00-\x1f]/.test(raw)) {
+        return {
+          state: { ...state, commands: { query: state.commands.query + raw, index: 0 } },
+          send: [],
+        };
+      }
+      return { state, send: [] };
+    }
     case "ui.files-key": {
       const { raw } = event as Extract<UiEvent, { t: "ui.files-key" }>;
       if (state.files === null) return { state, send: [] };

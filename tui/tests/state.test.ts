@@ -226,3 +226,30 @@ test("backspace edits the filter and escape closes without inserting", () => {
   assert.equal(state.files, null);
   assert.equal(state.overlay, null);
 });
+
+test("/ opens the command palette; picking a command fills the draft after the /", () => {
+  let outcome = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" });
+  assert.equal(outcome.state.overlay, "commands");
+  assert.deepEqual(outcome.state.commands, { query: "", index: 0 });
+  assert.deepEqual(outcome.send, [], "the palette is static");
+  let state = { ...outcome.state, editor: applyKey(outcome.state.editor, "/").state };
+  state = reduce(state, { t: "ui.commands-key", raw: "v" }).state;
+  state = reduce(state, { t: "ui.commands-key", raw: "e" }).state;
+  assert.equal(state.commands?.query, "ve");
+  state = reduce(state, { t: "ui.commands-key", raw: "\r" }).state;
+  assert.equal(state.overlay, null);
+  assert.equal(state.commands, null);
+  assert.equal(state.editor.text, "/verify ");
+});
+
+test("the palette survives a backspace and Escape closes it without touching the draft", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
+  state = { ...state, editor: applyKey(state.editor, "/").state };
+  state = reduce(state, { t: "ui.commands-key", raw: "u" }).state;
+  state = reduce(state, { t: "ui.commands-key", raw: "s" }).state;
+  state = reduce(state, { t: "ui.commands-key", raw: "\x7f" }).state;
+  assert.equal(state.commands?.query, "u");
+  state = reduce(state, { t: "ui.close-panel" }).state;
+  assert.equal(state.commands, null);
+  assert.equal(state.editor.text, "/");
+});

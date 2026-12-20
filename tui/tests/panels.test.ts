@@ -13,9 +13,12 @@ import {
   panelRequest,
   fillPanel,
   failPanel,
+  fuzzyCommands,
   fuzzyPaths,
+  renderCommands,
   renderPanel,
   renderFiles,
+  COMMANDS,
 } from "../src/panels.ts";
 
 test("opening a data panel sets pending and renders not asked yet", () => {
@@ -101,4 +104,31 @@ test("renderFiles marks the selection, shows the filter, and keeps its hint", ()
 test("renderFiles shows not asked yet until the list lands", () => {
   const texts = renderFiles(openPanel("files"), { query: "", index: 0 }).map((line) => line.text);
   assert.ok(texts.some((text) => text.includes("not asked yet")));
+});
+
+test("the command palette lists the commands the engine answers", () => {
+  const names = COMMANDS.map((command) => command.name);
+  for (const expected of ["sessions", "knowledge", "verify", "usage", "doctor", "config", "untaint", "shell"]) {
+    assert.ok(names.includes(expected), `${expected} is in the palette`);
+  }
+  assert.ok(COMMANDS.every((command) => command.description !== ""), "every command says what it does");
+  assert.equal(panelRequest("commands"), null, "the palette is static, no fetch");
+});
+
+test("fuzzyCommands filters on the name, not the description", () => {
+  assert.deepEqual(fuzzyCommands("").length, COMMANDS.length);
+  assert.deepEqual(fuzzyCommands("vr").map((c) => c.name), ["verify"]);
+  assert.deepEqual(fuzzyCommands("doc").map((c) => c.name), ["doctor"]);
+  // "list" appears in a description; it must not pull sessions in by itself
+  assert.deepEqual(fuzzyCommands("list").map((c) => c.name), []);
+});
+
+test("renderCommands marks the selection and keeps its hint last", () => {
+  const lines = renderCommands({ query: "re", index: 0 });
+  const texts = lines.map((line) => line.text);
+  assert.ok(texts[0].startsWith("[Commands]"), texts.join(" | "));
+  assert.ok(texts.some((text) => text.startsWith("> rename") || text.startsWith("> replay")), texts.join(" | "));
+  assert.ok(texts[texts.length - 1].includes("Enter insert"), texts.join(" | "));
+  const empty = renderCommands({ query: "zzz", index: 0 }).map((line) => line.text);
+  assert.ok(empty.some((text) => text.includes("(no matches)")));
 });

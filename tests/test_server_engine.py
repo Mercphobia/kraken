@@ -628,3 +628,81 @@ def test_a_single_bang_is_refused_not_run(tmp_path: Path) -> None:
     results = [event for event in events if event["t"] == "slash.result"]
     assert results[-1]["ok"] is False
     assert "no command" in results[-1]["stderr"]
+
+
+def _serve_home(home: Path, lines: list[str], session: str = "s1") -> list[dict[str, object]]:
+    sink = Sink()
+    srv = server.StdioServer(
+        session=session,
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider([]),
+        config=load_config(home / "config.toml"),
+    )
+    assert srv.serve(iter(lines)) == 0
+    return sink.events()
+
+
+def test_usage_slash_sums_the_turn_end_records(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("s1", cwd=str(tmp_path))
+    journal = store.journal_for("s1")
+    journal.append("turn.end", {"turn": "t1", "answer": "a", "tokens": 120, "tool_calls": 2})
+    journal.append("turn.end", {"turn": "t2", "answer": "b", "tokens": 30, "tool_calls": 0})
+
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "usage", "args": ""})])
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert result["stdout"] == "tokens=150 turns=2 tool_calls=2"
+
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "usage", "args": "--json"})])
+    parsed = json.loads([e for e in events if e["t"] == "slash.result"][-1]["stdout"])
+    assert parsed == {"tokens": 150, "turns": 2, "tool_calls": 2}
+
+
+def test_verify_slash_reports_the_chain_and_the_anchor(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("s1", cwd=str(tmp_path))
+    store.journal_for("s1").append("turn.start", {"turn": "t1", "parent_turn": None})
+
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "verify", "args": ""})])
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert "chain intact" in result["stdout"]
+    assert "anchor: none" in result["stdout"]
+
+
+def test_config_slash_prints_the_resolved_config_without_secrets(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "config", "args": ""})])
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert "provider.model: test-model" in result["stdout"]
+    # the key NAME (api_key_env) is printed; a key VALUE never is
+    assert "provider.api_key:" not in result["stdout"]
+    assert "provider.api_key =" not in result["stdout"]
+
+
+def test_rename_slash_names_the_session_in_the_journal(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    events = _serve_home(
+        home, [json.dumps({"t": "slash", "command": "rename", "args": "night watch"})]
+    )
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert "night watch" in result["stdout"]
+    session = SessionStore(home / "sessions", SystemClock()).get("s1")
+    assert session.name == "night watch"
+
+
+def test_doctor_slash_renders_the_report(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "doctor", "args": ""})])
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert "python" in result["stdout"]

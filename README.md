@@ -129,6 +129,11 @@ Frame layout, top to bottom (pi-style):
 - **`!command`**: a line starting with `!` runs through the engine's audited
   shell tool -- same approval, journal, and isolation a model call gets; the
   client never executes anything itself. The output lands in the transcript.
+- **`/` command palette**: typing `/` at the start of the draft opens the
+  palette of slash commands the engine answers (`sessions`, `knowledge`,
+  `identity`, `replay`, `verify`, `usage`, `doctor`, `config`, `untaint`,
+  `rename`, `shell`), each with a one-line description; type to filter on
+  the name, Enter inserts `/name ` into the draft, Esc closes.
 - **`@` file picker**: typing `@` opens the picker on the files panel
   (`kraken slash files` lists the workspace, skipping .git/node_modules/venv);
   type to filter (subsequence), Up/Down to move, Enter inserts the path into

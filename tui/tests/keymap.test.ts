@@ -114,3 +114,9 @@ test("the files picker sees its keys and Escape still closes it", () => {
   assert.deepEqual(routeKey(ctx, parseKey("\x1b[A")), { type: "files", raw: "\x1b[A" });
   assert.deepEqual(routeKey(ctx, parseKey("\x1b")), { type: "close-panel" });
 });
+
+test("the command palette sees its keys and Escape closes it", () => {
+  const ctx = { overlay: "commands" as const, dockOpen: false };
+  assert.deepEqual(routeKey(ctx, parseKey("v")), { type: "commands", raw: "v" });
+  assert.deepEqual(routeKey(ctx, parseKey("\x1b")), { type: "close-panel" });
+});

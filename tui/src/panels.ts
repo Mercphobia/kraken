@@ -11,9 +11,24 @@
 import type { Line } from "./message.ts";
 import type { WireRequest } from "./wire.ts";
 
-export type PanelKind = "sessions" | "memory" | "identity" | "replay" | "keys" | "files";
+export type PanelKind =
+  | "sessions"
+  | "memory"
+  | "identity"
+  | "replay"
+  | "keys"
+  | "files"
+  | "commands";
 
-export const PANEL_KINDS: PanelKind[] = ["sessions", "memory", "identity", "replay", "keys", "files"];
+export const PANEL_KINDS: PanelKind[] = [
+  "sessions",
+  "memory",
+  "identity",
+  "replay",
+  "keys",
+  "files",
+  "commands",
+];
 
 export type PanelState = {
   kind: PanelKind;
@@ -29,7 +44,31 @@ const PANEL_TITLES: Record<PanelKind, string> = {
   replay: "Replay",
   keys: "Keys",
   files: "Files",
+  commands: "Commands",
 };
+
+// The `/` palette: the slash commands the engine actually answers (server
+// _slash), with the one-line description the palette shows next to each.
+// `files` and `shell` are here too: shell is what `!` sends,.
+export type CommandSpec = { name: string; description: string };
+
+export const COMMANDS: CommandSpec[] = [
+  { name: "sessions", description: "list sessions" },
+  { name: "knowledge", description: "learned claims (--all, --retract <id>)" },
+  { name: "identity", description: "show the pinned identity" },
+  { name: "replay", description: "summary of this session's journal" },
+  { name: "verify", description: "check the journal chain and anchor" },
+  { name: "usage", description: "tokens and tool calls (--json)" },
+  { name: "doctor", description: "platform, config, provider, harness" },
+  { name: "config", description: "resolved config, no secrets" },
+  { name: "untaint", description: "clear the taint flag" },
+  { name: "rename", description: "name this session: rename <name>" },
+  { name: "shell", description: "run a command: shell <cmd>" },
+];
+
+// The `/` palette rides on the commands panel the way the `@` picker rides on
+// the files panel: the filter typed so far and the highlighted row.
+export type CommandsState = { query: string; index: number };
 
 // The `@` picker: the filter typed so far and the highlighted row. It rides
 // on the files panel (which owns the fetched list) and is null while closed.
@@ -44,6 +83,7 @@ const KEY_ROWS: string[] = [
   "Ctrl+P keys (cycle)",
   "! command   run a shell command",
   "@           pick a file into the draft",
+  "/           command palette",
   "Esc interrupt (turn running)",
   "Esc close panel",
 ];
@@ -54,6 +94,9 @@ export function closedPanel(kind: PanelKind): PanelState {
 
 export function openPanel(kind: PanelKind): PanelState {
   if (kind === "keys") return { kind, pending: false, rows: [...KEY_ROWS], error: null };
+  if (kind === "commands") {
+    return { kind, pending: false, rows: COMMANDS.map((command) => command.name), error: null };
+  }
   return { kind, pending: true, rows: null, error: null };
 }
 
@@ -72,6 +115,7 @@ export function panelRequest(kind: PanelKind): WireRequest | null {
     case "files":
       return { t: "slash", command: "files", args: "" };
     case "keys":
+    case "commands":
       return null;
   }
 }
@@ -150,4 +194,44 @@ export function renderPanel(panel: PanelState): Line[] {
   const rows = (panel.rows ?? []).map((text) => ({ text: `  ${text}`, role: "text" as const }));
   if (rows.length === 0) return [header, { text: "  (no rows)", role: "dim" }, footer];
   return [header, ...rows, footer];
+}
+
+// The palette filters on the command name only: a description word ("list")
+// matching is a surprise, not a feature.
+export function fuzzyCommands(query: string): CommandSpec[] {
+  const needle = query.toLowerCase();
+  if (needle === "") return COMMANDS;
+  return COMMANDS.filter((command) => {
+    const name = command.name.toLowerCase();
+    let at = 0;
+    for (const ch of needle) {
+      const found = name.indexOf(ch, at);
+      if (found < 0) return false;
+      at = found + 1;
+    }
+    return true;
+  });
+}
+
+export function renderCommands(commands: CommandsState | null): Line[] {
+  const filtered = fuzzyCommands(commands?.query ?? "");
+  const header: Line = { text: `[Commands] (${filtered.length})`, role: "section" };
+  const footer: Line = { text: "Enter insert | type to filter | Esc close", role: "dim" };
+  if (filtered.length === 0) return [header, { text: "  (no matches)", role: "dim" }, footer];
+  const index = Math.min(Math.max(commands?.index ?? 0, 0), filtered.length - 1);
+  const depth = Math.max(2, Math.min(10, filtered.length));
+  const start = Math.max(0, Math.min(index - Math.floor(depth / 2), filtered.length - depth));
+  const rows: Line[] = filtered.slice(start, start + depth).map((command, i) => {
+    const selected = start + i === index;
+    const padded = command.name.padEnd(10);
+    return {
+      text: `${selected ? "> " : "  "}${padded} ${command.description}`,
+      role: selected ? "title" : "text",
+    };
+  });
+  const query: Line[] =
+    commands !== null && commands.query !== ""
+      ? [{ text: `  filter: ${commands.query}`, role: "dim" }]
+      : [];
+  return [header, ...query, ...rows, footer];
 }

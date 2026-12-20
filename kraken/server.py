@@ -479,6 +479,121 @@ class StdioServer:
         panels that render rows, plain lines for the replay summary. A
         command this server cannot answer keeps the honest error.
         """
+        if command == "verify":
+            if self._journal is None:
+                self.emit(wire.slash_result(False, 2, stderr="verify: no journal in this session"))
+                return
+            intact, broken = self._journal.verify()
+            if not intact:
+                self.emit(
+                    wire.slash_result(
+                        False, 1, stderr=f"BROKEN {self.session} at record {broken}"
+                    )
+                )
+                return
+            from kraken.anchor import AnchorError, read_anchor
+
+            records = self._journal.read_all()
+            lines = [f"ok {self.session}: {len(records)} record(s), chain intact"]
+            try:
+                anchor = read_anchor(self.home if self.home is not None else Path("."), self.session)
+            except AnchorError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"ANCHOR unreadable: {error}"))
+                return
+            if anchor is None:
+                lines.append("anchor: none")
+            else:
+                head = (
+                    records[anchor.count - 1].hash
+                    if 0 < anchor.count <= len(records)
+                    else None
+                )
+                if head != anchor.head:
+                    lines.append(f"anchor: head-mismatch at count {anchor.count}")
+                else:
+                    lines.append(f"anchor: ok (count {anchor.count})")
+            self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
+            return
+        if command == "usage":
+            if self._journal is None:
+                self.emit(wire.slash_result(False, 2, stderr="usage: no journal in this session"))
+                return
+            tokens = turns = tool_calls = 0
+            for record in self._journal.read_all():
+                if record.kind != "turn.end":
+                    continue
+                turns += 1
+                value = record.payload.get("tokens")
+                if isinstance(value, int) and not isinstance(value, bool):
+                    tokens += value
+                calls = record.payload.get("tool_calls")
+                if isinstance(calls, int) and not isinstance(calls, bool):
+                    tool_calls += calls
+            totals = {"tokens": tokens, "turns": turns, "tool_calls": tool_calls}
+            if args.strip() == "--json":
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(totals)))
+            else:
+                self.emit(
+                    wire.slash_result(
+                        True,
+                        0,
+                        stdout=f"tokens={tokens} turns={turns} tool_calls={tool_calls}",
+                    )
+                )
+            return
+        if command == "config":
+            if self.config is None:
+                self.emit(wire.slash_result(False, 2, stderr="config: not loaded"))
+                return
+            values = {
+                key: value
+                for key, value in self.config.values.items()
+                if key != "provider.api_key"
+            }
+            if args.strip() == "--json":
+                self.emit(
+                    wire.slash_result(
+                        True, 0, stdout=json.dumps(values, ensure_ascii=False, sort_keys=True)
+                    )
+                )
+            else:
+                lines = [f"{key}: {values[key]}" for key in sorted(values)]
+                self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
+            return
+        if command == "doctor":
+            from kraken.doctor import TerminalInfo, run as doctor_run
+
+            home = self.home if self.home is not None else Path(".")
+            report = doctor_run(
+                Path.cwd(),
+                home=home,
+                env=dict(os.environ),
+                terminal=TerminalInfo(tier="plain", width=80, height=24),
+            )
+            if args.strip() == "--json":
+                payload = [
+                    {"name": check.name, "status": check.status, "detail": check.detail}
+                    for check in report.checks
+                ]
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(payload)))
+            else:
+                self.emit(wire.slash_result(True, 0, stdout=report.render()))
+            return
+        if command == "rename":
+            name = args.strip()
+            if self._session is None:
+                self.emit(wire.slash_result(False, 2, stderr="rename: no session in this server"))
+                return
+            try:
+                self.store.rename(self.session, name)
+                self._session = self.store.load(self.session)
+            except (KeyError, JournalError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"rename: {error}"))
+                return
+            self.emit(
+                wire.slash_result(True, 0, stdout=f"renamed {self.session}: {name or '(no name)'}")
+            )
+            return
         if command == "shell":
             # `!command` from a client: run it through the same audited shell
             # tool a model call uses -- approval, journal, isolation and all.

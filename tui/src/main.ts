@@ -18,7 +18,7 @@ import { parseEvent, serializeRequest, type WireEvent, type WireRequest } from "
 import { applyKey } from "./editor.ts";
 import { createUiState, reduce, withEditor, type UiEvent } from "./state/ui.ts";
 import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
-import { renderFiles, renderPanel } from "./panels.ts";
+import { renderCommands, renderFiles, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
@@ -179,9 +179,11 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       overlayLines:
         ui.overlay === "files"
           ? renderFiles(ui.panels.files, ui.files)
-          : ui.overlay !== null
-            ? renderPanel(ui.panels[ui.overlay])
-            : undefined,
+          : ui.overlay === "commands"
+            ? renderCommands(ui.commands)
+            : ui.overlay !== null
+              ? renderPanel(ui.panels[ui.overlay])
+              : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
       status: statusLine(ui, glyphs.sep),
       prompt: glyphs.prompt,
@@ -237,6 +239,9 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
             case "files":
               dispatch({ t: "ui.files-key", raw: action.raw });
               return;
+            case "commands":
+              dispatch({ t: "ui.commands-key", raw: action.raw });
+              return;
             case "none":
               return;
             case "editor": {
@@ -255,6 +260,11 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
               // anchor the chosen path is inserted after.
               if (action.raw === "@" && ui.overlay === null) {
                 dispatch({ t: "ui.open-panel", panel: "files" });
+                return;
+              }
+              // A "/" that starts the draft opens the command palette.
+              if (action.raw === "/" && ui.overlay === null && ui.editor.text === "/") {
+                dispatch({ t: "ui.open-panel", panel: "commands" });
                 return;
               }
               render();
