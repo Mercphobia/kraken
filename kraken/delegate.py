@@ -43,6 +43,7 @@ class Delegator:
         budget_limits: tuple[int, int, int],
         max_depth: int = MAX_DEPTH,
         window_tokens: int = 0,
+        retries: int = 0,
         tainted=None,
     ) -> None:
         self._journal = journal
@@ -54,6 +55,7 @@ class Delegator:
         self._budget_limits = budget_limits
         self._max_depth = max_depth
         self._window_tokens = window_tokens
+        self._retries = retries
         self._tainted = tainted
         self._depth = 0
 
@@ -86,6 +88,7 @@ class Delegator:
             tools=self._tools,
             system=self._system,
             window_tokens=self._window_tokens,
+            retries=self._retries,
             tainted=self._tainted,
         )
         self._depth += 1

@@ -376,3 +376,101 @@ def test_the_result_hands_back_the_turn_messages_for_the_next_turn(tmp_path: Pat
     second.run("follow up", messages=result.history)
     seen = [m["role"] for m in provider.seen[0]]
     assert seen[1] == "user" and seen[-1] == "user"
+
+
+class _Flaky:
+    """Fails the first `failures` calls; then answers through an EchoProvider."""
+
+    def __init__(self, failures: int, text: str = "answered", partial: bool = False) -> None:
+        self.failures = failures
+        self.text = text
+        self.partial = partial
+        self.calls = 0
+        self.inner = EchoProvider([Reply(text=text)])
+
+    def stream(self, req):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if self.calls <= self.failures:
+            if self.partial:
+                yield TextDelta("half ")
+            raise ProviderError("HTTP 503: busy", status=503, body="busy")
+        yield from self.inner.stream(req)
+
+
+def test_an_explicit_retry_is_made_and_recorded(tmp_path: Path) -> None:
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    provider = _Flaky(failures=1, text="answered")
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=lambda call: ToolOutcome(ok=True, text=""),
+        budget=Budget(max_tokens=1000, max_tool_calls=5, max_wall_s=900),
+        retries=1,
+    )
+    result = loop.run("hello")
+    assert result.answer == "answered"
+    assert provider.calls == 2
+    records = journal.read_all()
+    retries = [record for record in records if record.kind == "provider.retry"]
+    assert len(retries) == 1 and retries[0].payload["attempt"] == 1
+    assert "503" in str(retries[0].payload["message"])
+    assert "provider.error" not in [record.kind for record in records]
+
+
+def test_zero_retries_keeps_a_failed_turn_final(tmp_path: Path) -> None:
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    provider = _Flaky(failures=1)
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=lambda call: ToolOutcome(ok=True, text=""),
+        budget=Budget(max_tokens=1000, max_tool_calls=5, max_wall_s=900),
+    )
+    result = loop.run("hello")
+    assert result.reason == "provider_error"
+    assert provider.calls == 1
+    kinds = [record.kind for record in journal.read_all()]
+    assert "provider.retry" not in kinds and "provider.error" in kinds
+
+
+def test_retries_stop_when_the_budget_of_attempts_runs_out(tmp_path: Path) -> None:
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    provider = _Flaky(failures=5)
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=lambda call: ToolOutcome(ok=True, text=""),
+        budget=Budget(max_tokens=1000, max_tool_calls=5, max_wall_s=900),
+        retries=2,
+    )
+    result = loop.run("hello")
+    assert result.reason == "provider_error"
+    assert provider.calls == 3, "one attempt plus two retries"
+    kinds = [record.kind for record in journal.read_all()]
+    assert kinds.count("provider.retry") == 2 and kinds.count("provider.error") == 1
+
+
+def test_a_fragment_already_streamed_is_not_retried(tmp_path: Path) -> None:
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    shown: list[str] = []
+    provider = _Flaky(failures=1, partial=True)
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=clock,
+        execute=lambda call: ToolOutcome(ok=True, text=""),
+        budget=Budget(max_tokens=1000, max_tool_calls=5, max_wall_s=900),
+        retries=3,
+        delta_sink=shown.append,
+    )
+    result = loop.run("hello")
+    assert result.reason == "provider_error"
+    assert provider.calls == 1, "the client already saw the fragment; no retry"
+    assert shown == ["half "]

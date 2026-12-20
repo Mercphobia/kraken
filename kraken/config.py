@@ -43,6 +43,9 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 OPTIONAL: dict[str, dict[str, ConfigValue]] = {
     "harness": {"allow": [], "tool_env": [], "redact_env": []},
     "agent": {"on_blocked": "ask_user"},
+    # why: zero retries is the default -- a retry is a decision the operator
+    # makes in config, and each one is recorded as provider.retry (docs/05)
+    "provider": {"retries": 0},
     # why: 128k tokens is the smallest window among the models this targets, so
     # compaction starts early enough for every config that names one of them
     "context": {"window_tokens": 128000},
@@ -72,6 +75,7 @@ KINDS: dict[str, str] = {
     "agent.style": "str",
     "agent.on_blocked": "str",
     "context.window_tokens": "posint",
+    "provider.retries": "count",
 }
 
 # Only two modes: `never` behaved exactly like `auto` while recording a
@@ -214,6 +218,14 @@ def _check_kind(dotted: str, value: ConfigValue, kind: str) -> None:
             raise ConfigError(f"config: {dotted} must be an integer, got {value!r}")
         if value <= 0:
             raise ConfigError(f"config: {dotted} must be positive, got {value}")
+        return
+    if kind == "count":
+        # zero is a legal value here: "no retries" is the default and has to
+        # be writable in the config like any other choice
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ConfigError(f"config: {dotted} must be an integer, got {value!r}")
+        if value < 0:
+            raise ConfigError(f"config: {dotted} must not be negative, got {value}")
         return
     if kind == "strlist":
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):

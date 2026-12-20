@@ -10,6 +10,9 @@ model = "example-model"
 api_key_env = "KRAKEN_API_KEY"
 timeout_s = 300
 stream = true
+# Retry a provider error this many times; each retry is recorded as
+# provider.retry. Zero (the default) means a failed turn is final.
+retries = 0
 
 [budget]
 max_tokens_per_turn = 100000

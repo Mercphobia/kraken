@@ -118,6 +118,9 @@ class Loop:
     # Called once per turn when present. A prompt rebuilt between the model
     # calls of one turn shifts the frame under the model mid-task.
     prompt_builder: Callable[[], str] | None = None
+    # How many times a provider error is retried inside one turn. 0 means a
+    # failed turn is final; every retry is recorded as `provider.retry`.
+    retries: int = 0
     # The window compaction has to stay ahead of, in tokens. 0 turns compaction
     # off: a caller that was handed no window number did not ask for it.
     window_tokens: int = 0
@@ -196,19 +199,49 @@ class Loop:
                 request = CompletionRequest(
                     messages=context.as_messages(), tools=context.tools
                 )
-                try:
-                    reply = collect(
-                        _forward(self.provider.stream(request), self.delta_sink)
-                    )
-                except ProviderError as error:
-                    # The provider's own words go to the journal unedited. Adding
-                    # a "sorry" around them is a filter with extra steps.
-                    self.journal.append(
-                        "provider.error",
-                        {"message": str(error), "body": error.body, "turn": turn},
-                    )
-                    reason = "provider_error"
-                    answer = str(error)
+                attempt = 0
+                while True:
+                    # Text that already reached the client cannot be unsaid: a
+                    # retry after a fragment would print the answer twice.
+                    streamed = {"text": False}
+
+                    def sink(chunk: str, seen: dict[str, bool] = streamed) -> None:
+                        seen["text"] = True
+                        if self.delta_sink is not None:
+                            self.delta_sink(chunk)
+
+                    try:
+                        reply = collect(
+                            _forward(
+                                self.provider.stream(request),
+                                sink if self.delta_sink is not None else None,
+                            )
+                        )
+                        break
+                    except ProviderError as error:
+                        if self.retries > attempt and not streamed["text"]:
+                            attempt += 1
+                            self.journal.append(
+                                "provider.retry",
+                                {
+                                    "attempt": attempt,
+                                    "turn": turn,
+                                    "message": str(error),
+                                    "status": error.status,
+                                    "body": error.body,
+                                },
+                            )
+                            continue
+                        # The provider's own words go to the journal unedited.
+                        # Adding a "sorry" around them is a filter with steps.
+                        self.journal.append(
+                            "provider.error",
+                            {"message": str(error), "body": error.body, "turn": turn},
+                        )
+                        reason = "provider_error"
+                        answer = str(error)
+                        break
+                if reason == "provider_error":
                     break
 
                 self.budget.tokens += reply.usage.total_tokens

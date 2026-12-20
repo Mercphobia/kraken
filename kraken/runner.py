@@ -190,6 +190,7 @@ def build_loop(
     )
     wire_tools = [spec.wire() for spec in CATALOG]
     window_tokens = _limit(config, "context.window_tokens", DEFAULT_WINDOW)
+    retries = _limit(config, "provider.retries", 0)
     # The delegator executes through the same audited tool path the loop
     # uses, so a delegated turn's tool calls are journaled like any other.
     tools.delegator = Delegator(
@@ -202,6 +203,7 @@ def build_loop(
         budget_limits=budget_limits,
         max_depth=_limit(config, "budget.max_delegation_depth", 3),
         window_tokens=window_tokens,
+        retries=retries,
         tainted=lambda: taint_state.on,
     )
     loop = Loop(
@@ -218,6 +220,7 @@ def build_loop(
         system=system,
         prompt_builder=build_prompt,
         window_tokens=window_tokens,
+        retries=retries,
         tainted=lambda: taint_state.on,
     )
     return loop, journal
