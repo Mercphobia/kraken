@@ -31,6 +31,11 @@ allow = []
 tool_env = []
 redact_env = []
 
+[context]
+# The window compaction must stay ahead of. Compaction runs inside a turn once
+# the request passes 80% of this; raw messages stay in the journal.
+window_tokens = 128000
+
 [tui]
 theme = "dark"
 

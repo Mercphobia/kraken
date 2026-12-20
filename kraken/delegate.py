@@ -42,6 +42,8 @@ class Delegator:
         tools: list[dict[str, object]],
         budget_limits: tuple[int, int, int],
         max_depth: int = MAX_DEPTH,
+        window_tokens: int = 0,
+        tainted=None,
     ) -> None:
         self._journal = journal
         self._provider = provider
@@ -51,6 +53,8 @@ class Delegator:
         self._tools = tools
         self._budget_limits = budget_limits
         self._max_depth = max_depth
+        self._window_tokens = window_tokens
+        self._tainted = tainted
         self._depth = 0
 
     def _open_turn(self) -> str | None:
@@ -81,6 +85,8 @@ class Delegator:
             budget=Budget(*self._budget_limits),
             tools=self._tools,
             system=self._system,
+            window_tokens=self._window_tokens,
+            tainted=self._tainted,
         )
         self._depth += 1
         try:

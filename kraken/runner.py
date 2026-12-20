@@ -49,6 +49,9 @@ EXIT_BAD_CALL = 2
 DEFAULT_TOKENS = 100_000
 DEFAULT_TOOL_CALLS = 40
 DEFAULT_WALL_S = 900
+# why: same 128k floor as the config default (kraken/config.py) so a config
+# without [context] still compacts before the smallest supported window
+DEFAULT_WINDOW = 128_000
 
 
 @dataclass(frozen=True)
@@ -174,6 +177,7 @@ def build_loop(
         _limit(config, "budget.max_wall_s_per_turn", DEFAULT_WALL_S),
     )
     wire_tools = [spec.wire() for spec in CATALOG]
+    window_tokens = _limit(config, "context.window_tokens", DEFAULT_WINDOW)
     # The delegator executes through the same audited tool path the loop
     # uses, so a delegated turn's tool calls are journaled like any other.
     tools.delegator = Delegator(
@@ -185,6 +189,8 @@ def build_loop(
         tools=wire_tools,
         budget_limits=budget_limits,
         max_depth=_limit(config, "budget.max_delegation_depth", 3),
+        window_tokens=window_tokens,
+        tainted=lambda: taint_state.on,
     )
     loop = Loop(
         journal=journal,
@@ -198,6 +204,8 @@ def build_loop(
         ),
         tools=wire_tools,
         system=system,
+        window_tokens=window_tokens,
+        tainted=lambda: taint_state.on,
     )
     return loop, journal
 

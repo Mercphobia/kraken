@@ -43,6 +43,9 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 OPTIONAL: dict[str, dict[str, ConfigValue]] = {
     "harness": {"allow": [], "tool_env": [], "redact_env": []},
     "agent": {"on_blocked": "ask_user"},
+    # why: 128k tokens is the smallest window among the models this targets, so
+    # compaction starts early enough for every config that names one of them
+    "context": {"window_tokens": 128000},
 }
 
 KINDS: dict[str, str] = {
@@ -68,6 +71,7 @@ KINDS: dict[str, str] = {
     "agent.authority": "str",
     "agent.style": "str",
     "agent.on_blocked": "str",
+    "context.window_tokens": "posint",
 }
 
 # Only two modes: `never` behaved exactly like `auto` while recording a

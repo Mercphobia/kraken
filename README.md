@@ -131,8 +131,8 @@ Frame layout, top to bottom (pi-style):
   client never executes anything itself. The output lands in the transcript.
 - **`/` command palette**: typing `/` at the start of the draft opens the
   palette of slash commands the engine answers (`sessions`, `knowledge`,
-  `identity`, `replay`, `verify`, `usage`, `doctor`, `config`, `untaint`,
-  `rename`, `shell`), each with a one-line description; type to filter on
+  `identity`, `replay`, `compact`, `verify`, `usage`, `doctor`, `config`,
+  `untaint`, `rename`, `shell`), each with a one-line description; type to filter on
   the name, Enter inserts `/name ` into the draft, Esc closes.
 - **`@` file picker**: typing `@` opens the picker on the files panel
   (`kraken slash files` lists the workspace, skipping .git/node_modules/venv);
@@ -177,6 +177,14 @@ Every tool call goes through one wrapper and one record.
   a budget line too. The loop checks every iteration, not once up front.
 - **Anchors.** `kraken anchor <session>` signs the journal head with an SSH
   key; `kraken verify` checks the chain, then the anchor.
+- **Context compaction.** Inside a turn, once the request passes 80% of
+  `context.window_tokens` (default 128000; `[context]` in the config), the
+  older messages collapse into a structured digest -- asked, tried, result --
+  plus the newest exchange. The raw messages stay in the journal; every
+  squeeze is a `context.compact` record carrying the estimate before and
+  after. A digest built from a tainted session keeps the nonce marker, so
+  compaction never launders provenance. `kraken compact` / `/compact` reports
+  the window, the mark, and how many squeezes happened.
 
 There is no content filter anywhere: no word list, no classifier, no prompt or
 answer rewriting. The tests in `tests/test_no_filter.py` fail if one is added.

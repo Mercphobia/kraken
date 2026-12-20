@@ -126,3 +126,128 @@ def build_system_prompt(
         parts.append("No tools are registered.")
 
     return "\n".join(parts) + "\n"
+
+
+# why: 80% of the window, from docs/05-engine.md -- compact before the window
+# is full; a request refused for size has already lost the turn
+COMPACT_AT = 0.80
+# why: ~4 characters per token is the usual rough ratio for prose and code;
+# the estimate only has to warn early, exact counts come from provider usage
+CHARS_PER_TOKEN = 4
+# why: the newest four messages are the exchange in flight (assistant call,
+# tool result, assistant call, result); compacting them turns current work
+# into history before it is done
+KEEP_RECENT = 4
+# why: each digest entry is one capped line, so one huge tool result cannot
+# push every other entry out of the summary
+ENTRY_CHARS = 160
+# why: at most this many entries per digest section; compaction can repeat, so
+# the summary itself has to stay bounded
+SUMMARY_ENTRIES = 12
+
+
+def estimate_tokens(
+    messages: list[Message], system: str = "", tools: list[ToolSpec] | None = None
+) -> int:
+    """Rough token count of what would be sent: characters over four."""
+    chars = len(system)
+    for message in messages:
+        chars += len(json.dumps(message, sort_keys=True, ensure_ascii=False))
+    for tool in tools or []:
+        chars += len(json.dumps(tool, sort_keys=True, ensure_ascii=False))
+    return chars // CHARS_PER_TOKEN
+
+
+def needs_compaction(tokens: int, window_tokens: int) -> bool:
+    """True once the context passes the 80% mark of a real window."""
+    return window_tokens > 0 and tokens >= int(window_tokens * COMPACT_AT)
+
+
+def _clip(text: str) -> str:
+    """One line, capped, with the omitted count stated (docs/14-tanpa-filter)."""
+    flat = " ".join(text.split())
+    if len(flat) <= ENTRY_CHARS:
+        return flat
+    omitted = len(flat) - ENTRY_CHARS
+    return f"{flat[:ENTRY_CHARS]} ... ({omitted} chars omitted)"
+
+
+def _entries(items: list[str]) -> list[str]:
+    if len(items) <= SUMMARY_ENTRIES:
+        return [f"- {item}" for item in items]
+    hidden = len(items) - SUMMARY_ENTRIES
+    # Newest entries kept: they describe the work closest to now.
+    return [f"- ({hidden} earlier entries omitted)", *(f"- {item}" for item in items[-SUMMARY_ENTRIES:])]
+
+
+def digest(messages: list[Message]) -> str:
+    """Structured summary of dropped messages: asked, tried, result.
+
+    Not a transcript and not a paraphrase: the bullets are the messages' own
+    words, clipped with the omitted count. Nothing here judges content.
+    """
+    asked: list[str] = []
+    tried: list[str] = []
+    got: list[str] = []
+    for message in messages:
+        role = message.get("role")
+        content = message.get("content")
+        text = content if isinstance(content, str) else ""
+        if role == "user" and text.strip():
+            asked.append(_clip(text))
+        elif role == "assistant":
+            if text.strip():
+                got.append(_clip(text))
+            calls = message.get("tool_calls")
+            for call in calls if isinstance(calls, list) else []:
+                if not isinstance(call, dict):
+                    continue
+                function = call.get("function")
+                if not isinstance(function, dict):
+                    continue
+                tried.append(_clip(f"{function.get('name')} {function.get('arguments')}"))
+        elif role == "tool" and text.strip():
+            got.append(_clip(text))
+    parts = ["[compacted context] Earlier in this session (raw transcript in the journal):"]
+    if asked:
+        parts.append("Asked:")
+        parts.extend(_entries(asked))
+    if tried:
+        parts.append("Tried:")
+        parts.extend(_entries(tried))
+    if got:
+        parts.append("Result:")
+        parts.extend(_entries(got))
+    return "\n".join(parts)
+
+
+def compact(
+    messages: list[Message],
+    *,
+    keep_recent: int = KEEP_RECENT,
+    tainted: bool = False,
+    nonce: str = "",
+) -> tuple[list[Message], str]:
+    """Replace all but the newest messages with a structured summary.
+
+    Returns the new list and the summary text. A summary built from a tainted
+    history is wrapped in the same nonce marker a tainted tool result carries:
+    compaction does not launder provenance (docs/05-engine.md). `nonce` is for
+    tests that pin the marker; production callers leave it empty.
+    """
+    if len(messages) <= keep_recent + 1:
+        return [dict(message) for message in messages], ""
+    dropped = messages[: len(messages) - keep_recent]
+    kept = messages[len(messages) - keep_recent :]
+    summary = digest(dropped)
+    if tainted:
+        from kraken.harness import taint
+
+        summary = taint.wrap(
+            summary,
+            tool="context.compact",
+            call_id="summary",
+            nonce=nonce or taint.new_nonce(),
+        )
+    packed: Message = {"role": "user", "content": summary}
+    return [packed, *(dict(message) for message in kept)], summary

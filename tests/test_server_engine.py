@@ -706,3 +706,25 @@ def test_doctor_slash_renders_the_report(tmp_path: Path) -> None:
     result = [event for event in events if event["t"] == "slash.result"][-1]
     assert result["ok"] is True
     assert "python" in result["stdout"]
+
+
+def test_compact_slash_reports_the_window_and_the_mark(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "compact", "args": ""})])
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert "window=128000" in result["stdout"]
+    assert "threshold=102400" in result["stdout"]
+    assert "compactions=0" in result["stdout"]
+
+
+def test_compact_slash_counts_past_squeezes(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("s1", cwd=str(tmp_path))
+    store.journal_for("s1").append(
+        "context.compact", {"turn": "t1", "before": 4000, "after": 900, "dropped": 6, "tainted": False}
+    )
+    events = _serve_home(home, [json.dumps({"t": "slash", "command": "compact", "args": ""})])
+    result = [event for event in events if event["t"] == "slash.result"][-1]
+    assert "compactions=1 last=4000->900" in result["stdout"]

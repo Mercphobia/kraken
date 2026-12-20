@@ -57,6 +57,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "knowledge", description: "learned claims (--all, --retract <id>)" },
   { name: "identity", description: "show the pinned identity" },
   { name: "replay", description: "summary of this session's journal" },
+  { name: "compact", description: "window, threshold, compaction count" },
   { name: "verify", description: "check the journal chain and anchor" },
   { name: "usage", description: "tokens and tool calls (--json)" },
   { name: "doctor", description: "platform, config, provider, harness" },

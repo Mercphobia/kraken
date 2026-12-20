@@ -479,6 +479,31 @@ class StdioServer:
         panels that render rows, plain lines for the replay summary. A
         command this server cannot answer keeps the honest error.
         """
+        if command == "compact":
+            # Compaction itself runs inside a turn (loop.py) the moment the
+            # request passes 80% of the window; this slash reports the numbers
+            # so an operator can see the window, the mark and past squeezes.
+            from kraken.context import COMPACT_AT
+
+            window = self.config.get("context.window_tokens") if self.config is not None else None
+            window_tokens = window if isinstance(window, int) else 0
+            lines = [
+                f"window={window_tokens} threshold={int(window_tokens * COMPACT_AT)} automatic=on"
+            ]
+            compactions = (
+                [r for r in self._journal.read_all() if r.kind == "context.compact"]
+                if self._journal is not None
+                else []
+            )
+            if not compactions:
+                lines.append("compactions=0")
+            else:
+                last = compactions[-1].payload
+                lines.append(
+                    f"compactions={len(compactions)} last={last.get('before')}->{last.get('after')}"
+                )
+            self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
+            return
         if command == "verify":
             if self._journal is None:
                 self.emit(wire.slash_result(False, 2, stderr="verify: no journal in this session"))

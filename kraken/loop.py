@@ -22,7 +22,13 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterator, cast
 
 from kraken.clock import Clock
-from kraken.context import build as build_context
+from kraken.context import (
+    KEEP_RECENT,
+    build as build_context,
+    compact,
+    estimate_tokens,
+    needs_compaction,
+)
 from kraken.journal import Journal, new_id
 from kraken.provider import (
     CompletionRequest,
@@ -107,6 +113,13 @@ class Loop:
     # Called once per turn when present. A prompt rebuilt between the model
     # calls of one turn shifts the frame under the model mid-task.
     prompt_builder: Callable[[], str] | None = None
+    # The window compaction has to stay ahead of, in tokens. 0 turns compaction
+    # off: a caller that was handed no window number did not ask for it.
+    window_tokens: int = 0
+    # Whether the session has read data from outside the machine. A summary
+    # built from a tainted history is wrapped like the tainted result it came
+    # from, so compaction does not launder provenance.
+    tainted: Callable[[], bool] | None = None
 
     def _cancelled(self) -> bool:
         return self.cancelled is not None and self.cancelled()
@@ -173,6 +186,7 @@ class Loop:
                     self.journal.append("budget.exhausted", {"kind": spent, "turn": turn})
                     break
 
+                history = self._maybe_compact(history, system, turn)
                 context = build_context(history, self.tools, system)
                 request = CompletionRequest(
                     messages=context.as_messages(), tools=context.tools
@@ -298,6 +312,39 @@ class Loop:
             tokens=self.budget.tokens,
             budget_kind=budget_kind,
         )
+
+
+    def _maybe_compact(
+        self,
+        history: list[dict[str, object]],
+        system: str,
+        turn: str,
+    ) -> list[dict[str, object]]:
+        """Compact the history once it passes 80% of the window.
+
+        The raw messages stay in the journal; what the model sees next is a
+        structured digest plus the newest exchange. The record carries the
+        estimate before and after so a shrinking context is auditable.
+        """
+        if self.window_tokens <= 0 or len(history) <= KEEP_RECENT + 1:
+            return history
+        before = estimate_tokens(history, system, self.tools)
+        if not needs_compaction(before, self.window_tokens):
+            return history
+        tainted = bool(self.tainted()) if self.tainted is not None else False
+        compacted, _summary = compact(history, tainted=tainted)
+        after = estimate_tokens(compacted, system, self.tools)
+        self.journal.append(
+            "context.compact",
+            {
+                "turn": turn,
+                "before": before,
+                "after": after,
+                "dropped": len(history) - KEEP_RECENT,
+                "tainted": tainted,
+            },
+        )
+        return compacted
 
 
 def recover_interrupted(journal: Journal) -> list[ToolCall]:
