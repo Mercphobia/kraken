@@ -120,6 +120,13 @@ def run_verify(args: argparse.Namespace) -> int:
         journal = Journal(path, SystemClock(), session=path.stem)
         intact, broken = journal.verify()
         row: dict[str, object] = {"session": path.stem, "intact": intact, "broken": broken}
+        if not intact:
+            # The reader's own words are the useful part: "schema 2, this build
+            # reads schema 1" says what to do, an index alone does not.
+            try:
+                journal.read_all()
+            except JournalError as error:
+                row["error"] = str(error)
         if intact:
             state, detail = _anchor_state(home, path.stem, journal.read_all(), signers, principal)
             row["anchor"] = state
@@ -135,7 +142,9 @@ def run_verify(args: argparse.Namespace) -> int:
             if not row["intact"]:
                 # The broken index is the point. "corrupt" with no number sends
                 # the reader hunting through the file by hand.
-                print(f"BROKEN {row['session']} at record {row['broken']}")
+                reason = str(row.get("error", ""))
+                suffix = f": {reason}" if reason else ""
+                print(f"BROKEN {row['session']} at record {row['broken']}{suffix}")
                 continue
             state = str(row.get("anchor", "none"))
             detail = str(row.get("anchor_detail", ""))

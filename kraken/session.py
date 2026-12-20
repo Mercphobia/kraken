@@ -20,6 +20,10 @@ from kraken.journal import Journal, JournalError, Payload, new_id
 # refused at construction rather than sanitized into something else.
 SESSION_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")
 
+# why: 1 is the layout the opening record carries today; a journal written by a
+# later version names its own number and this build refuses to guess (docs/05)
+SCHEMA_VERSION = 1
+
 
 @dataclass
 class Session:
@@ -128,7 +132,7 @@ class SessionStore:
         if not SESSION_ID.match(session.id):
             raise ValueError(f"generated session id is not a valid name {session.id!r}")
         self.journal_for(session.id).append(
-            "session.created", {"cwd": cwd, "name": name}
+            "session.created", {"cwd": cwd, "name": name, "schema": SCHEMA_VERSION}
         )
         return session
 
@@ -149,7 +153,7 @@ class SessionStore:
         path = self.root / f"{session_id}.ndjson"
         if not path.exists():
             self.journal_for(session_id).append(
-                "session.created", {"cwd": cwd, "name": name}
+                "session.created", {"cwd": cwd, "name": name, "schema": SCHEMA_VERSION}
             )
         return self.load(session_id)
 

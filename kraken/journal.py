@@ -24,6 +24,10 @@ JSONValue = JSONScalar | list["JSONValue"] | dict[str, "JSONValue"]
 Payload = dict[str, JSONValue]
 
 GENESIS = "0" * 64
+
+# why: the only journal layout this build reads (docs/05). A record that names
+# another number is a format this build would misread, so it is refused loudly.
+SUPPORTED_SCHEMA = 1
 READ_ERROR = "journal line is not valid JSON"
 
 _counter_lock = threading.Lock()
@@ -174,6 +178,18 @@ class Journal:
             raise JournalError(
                 f"journal {self.path}: line {number} payload is not an object", line=number
             )
+        if raw["kind"] == "session.created":
+            schema = payload.get("schema")
+            # A journal from before the field existed is this schema; one that
+            # names another number is a format this build would misread.
+            if schema is not None and (
+                isinstance(schema, bool) or schema != SUPPORTED_SCHEMA
+            ):
+                raise JournalError(
+                    f"journal {self.path}: line {number} opens with schema {schema!r}; "
+                    f"this build reads schema {SUPPORTED_SCHEMA}",
+                    line=number,
+                )
         return Record(
             id=raw["id"],
             kind=raw["kind"],

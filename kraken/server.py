@@ -587,9 +587,16 @@ class StdioServer:
                 return
             intact, broken = self._journal.verify()
             if not intact:
+                detail = ""
+                try:
+                    self._journal.read_all()
+                except JournalError as error:
+                    detail = f" ({error})"
                 self.emit(
                     wire.slash_result(
-                        False, 1, stderr=f"BROKEN {self.session} at record {broken}"
+                        False,
+                        1,
+                        stderr=f"BROKEN {self.session} at record {broken}{detail}",
                     )
                 )
                 return
