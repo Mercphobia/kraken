@@ -83,6 +83,8 @@ kraken usage [--json] [--session <id>]         tokens and tool calls per turn
 kraken identity [--json]            the pinned IDENTITY.md
 kraken config [--json]              the resolved config (no secret values)
 kraken doctor [--json]              platform, terminal, config, journal, provider, harness
+kraken cron list                    print the stored schedules
+kraken cron tick [--now ISO] [--json]  fire the due jobs once (what a crontab line calls)
 ```
 
 `verify` exits non-zero on a broken chain, a head that disagrees with its
@@ -160,6 +162,10 @@ Frame layout, top to bottom (pi-style):
 Every tool call goes through one wrapper and one record.
 
 - **Approval.** `read` never asks. `write` asks only outside the workspace.
+  A write/edit approval carries a unified diff preview (first ~200 lines,
+  capped with a count) so the dock shows the change before the answer; the
+  preview is built from the call's arguments and the file on disk, never by
+  running the tool.
   `net` asks only for an internal host. `exec` asks when the call cannot be
   undone (unless the exact command is in `harness.allow`). `destructive`
   always asks. `harness.approval = "auto"` skips those questions but still
@@ -175,6 +181,12 @@ Every tool call goes through one wrapper and one record.
   not available, `doctor` says `isolation: none (advisory)`.
 - **Budgets.** Per turn: tokens, wall seconds, tool calls; delegation depth is
   a budget line too. The loop checks every iteration, not once up front.
+- **Cron.** `cron` stores fixed commands with a five-field schedule. `kraken
+  cron tick` (one system crontab entry per minute) runs the due jobs through
+  the same audited shell tool -- no model in the path, one `cron-YYYYMMDD`
+  journal per day, `cron.run` per job. A job that needs approval at run time
+  has nobody to ask: it fails with `tool.error` class `approval_unavailable`
+  and does not run. A job that is not due leaves no record at all.
 - **Anchors.** `kraken anchor <session>` signs the journal head with an SSH
   key; `kraken verify` checks the chain, then the anchor.
 - **Context compaction.** Inside a turn, once the request passes 80% of

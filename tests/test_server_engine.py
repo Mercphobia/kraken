@@ -728,3 +728,36 @@ def test_compact_slash_counts_past_squeezes(tmp_path: Path) -> None:
     events = _serve_home(home, [json.dumps({"t": "slash", "command": "compact", "args": ""})])
     result = [event for event in events if event["t"] == "slash.result"][-1]
     assert "compactions=1 last=4000->900" in result["stdout"]
+
+
+def test_an_approval_for_a_write_carries_the_diff_preview(tmp_path: Path) -> None:
+    target = tmp_path / "written.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    name="write",
+                    arguments={"path": str(target), "content": "from the model"},
+                )
+            ],
+        )
+    ]
+    events, _ = serve(tmp_path, [prompt("write it"), approval("approve", "c1")], script)
+    request = next(event for event in events if event["t"] == "approval.request")
+    assert request["path"] == str(target)
+    diff = request["diff"]
+    assert isinstance(diff, list)
+    assert "+from the model" in diff
+    assert diff[0].startswith("--- ") and any(line.startswith("@@") for line in diff)
+
+
+def test_an_approval_for_a_shell_carries_no_diff(tmp_path: Path) -> None:
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="shell", arguments={"cmd": "echo hi"})])
+    ]
+    events, _ = serve(tmp_path, [prompt("run it"), approval("deny", "c1")], script)
+    request = next(event for event in events if event["t"] == "approval.request")
+    assert "diff" not in request
+    assert "path" not in request

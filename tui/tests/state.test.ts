@@ -253,3 +253,25 @@ test("the palette survives a backspace and Escape closes it without touching the
   assert.equal(state.commands, null);
   assert.equal(state.editor.text, "/");
 });
+
+test("an approval with a diff fills the dock with the engine's lines", () => {
+  const state = reduce(createUiState(), {
+    t: "approval.request",
+    call_id: "c1",
+    summary: "write x",
+    reason: "outside_workspace",
+    path: "x.txt",
+    diff: ["--- a/x.txt", "+++ b/x.txt", "@@ -0,0 +1 @@", "+hi"],
+  }).state;
+  assert.deepEqual(state.dock?.diff, ["--- a/x.txt", "+++ b/x.txt", "@@ -0,0 +1 @@", "+hi"]);
+});
+
+test("an approval without a diff leaves the dock with no lines", () => {
+  const state = reduce(createUiState(), {
+    t: "approval.request",
+    call_id: "c1",
+    summary: "shell: ls",
+    reason: "irreversible",
+  }).state;
+  assert.deepEqual(state.dock?.diff, []);
+});

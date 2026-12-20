@@ -26,6 +26,7 @@ from typing import IO, Iterable
 
 from kraken import wire
 from kraken.clock import SystemClock
+from kraken import preview
 from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.harness import approval
 from kraken.identity import load_identity
@@ -250,7 +251,11 @@ class StdioServer:
                 return "deny"
             self.emit(
                 wire.approval_request(
-                    request.call_id, summary, _reason_for_risk(request.tool.risk)
+                    request.call_id,
+                    summary,
+                    _reason_for_risk(request.tool.risk),
+                    preview.diff_lines(request.tool.name, request.arguments, Path.cwd()),
+                    str(request.arguments.get("path") or ""),
                 )
             )
             deadline = time.monotonic() + self._approval_timeout()

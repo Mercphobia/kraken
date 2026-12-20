@@ -160,7 +160,9 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
       state: {
         ...state,
         transcript: applyTranscriptEvent(state.transcript, event, state.glyphs),
-        dock: dockFromRequest(event, []),
+        // The engine sends unified-diff lines with write/edit approvals; a
+        // call with no preview sends none, and the dock stays header + hint.
+        dock: dockFromRequest(event, event.diff ?? []),
       },
       send: [],
     };

@@ -9,6 +9,8 @@ tests parse them back from JSON text rather than trusting Python objects.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import json
 from dataclasses import dataclass, field
 
@@ -104,8 +106,25 @@ def budget(level: str, used: int, limit: int) -> Event:
     )
 
 
-def approval_request(call_id: str, summary: str, reason: str) -> Event:
-    return event("approval.request", call_id=call_id, summary=summary, reason=reason)
+def approval_request(
+    call_id: str,
+    summary: str,
+    reason: str,
+    diff: Sequence[str] = (),
+    path: str = "",
+) -> Event:
+    """A call wants a person. `diff` is the change preview when there is one.
+
+    A write or edit carries its unified-diff lines and the path they belong
+    to; nothing else does, and then the fields are absent rather than empty,
+    so a client can tell "no preview" from "an empty preview".
+    """
+    fields: dict[str, object] = {"call_id": call_id, "summary": summary, "reason": reason}
+    if path:
+        fields["path"] = path
+    if diff:
+        fields["diff"] = list(diff)
+    return event("approval.request", **fields)
 
 
 def taint(on: bool, tool: str = "", call_id: str = "") -> Event:

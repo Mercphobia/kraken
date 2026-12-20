@@ -97,3 +97,14 @@ test("parseEvent reads the status-line fields and refuses a wrong type", () => {
     null,
   );
 });
+
+test("an approval request may carry a path and diff lines", () => {
+  const line =
+    '{"t":"approval.request","call_id":"c1","summary":"write x","reason":"outside_workspace","path":"x.txt","diff":["--- a/x.txt","+hi"]}';
+  const event = parseEvent(line);
+  assert.ok(event && event.t === "approval.request");
+  const request = event as { path?: string; diff?: string[] };
+  assert.equal(request.path, "x.txt");
+  assert.deepEqual(request.diff, ["--- a/x.txt", "+hi"]);
+  assert.equal(parseEvent('{"t":"approval.request","call_id":"c1","summary":"s","reason":"r","diff":[1]}'), null);
+});
