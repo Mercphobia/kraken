@@ -108,3 +108,15 @@ test("an approval request may carry a path and diff lines", () => {
   assert.deepEqual(request.diff, ["--- a/x.txt", "+hi"]);
   assert.equal(parseEvent('{"t":"approval.request","call_id":"c1","summary":"s","reason":"r","diff":[1]}'), null);
 });
+
+test("an approval request carries the timeout the engine enforces", () => {
+  const event = parseEvent(
+    '{"t":"approval.request","call_id":"c1","summary":"s","reason":"r","timeout_s":300}',
+  );
+  assert.ok(event && event.t === "approval.request");
+  assert.equal((event as { timeout_s?: number }).timeout_s, 300);
+  assert.equal(
+    parseEvent('{"t":"approval.request","call_id":"c1","summary":"s","reason":"r","timeout_s":"5"}'),
+    null,
+  );
+});

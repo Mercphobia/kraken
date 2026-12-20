@@ -230,4 +230,8 @@ def approve(request: Request, answer: str | None, mode: Mode = Mode.ASK) -> Deci
         if mode is Mode.AUTO:
             return Decision(request.call_id, True, "approved_without_answer")
         return Decision(request.call_id, False, "no_answer")
+    if answer == "timeout":
+        # The wait ran out. Recorded apart from `no_answer` because the journal
+        # has to say whether a person stayed silent or the socket went quiet.
+        return Decision(request.call_id, False, "timeout")
     return Decision(request.call_id, False, "unrecognised_answer")

@@ -108,6 +108,34 @@ _EOF = object()
 _CANCEL = object()
 
 
+def _flags(args: str, valued: tuple[str, ...] = ()) -> tuple[list[str], dict[str, str]]:
+    """Split a slash argument line into positionals and flags.
+
+    Flags named in `valued` take the next token as their value (`--retract
+    <id>`); any other `--name` is a switch stored with an empty value. Quoting
+    is not parsed on purpose: the line is a few words, and a path with spaces
+    is a job for the `@` picker, not for a grammar nobody asked for.
+    """
+    tokens = args.split()
+    positionals: list[str] = []
+    flags: dict[str, str] = {}
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.startswith("--") and len(token) > 2:
+            name = token[2:]
+            if name in valued and index + 1 < len(tokens) and not tokens[index + 1].startswith("--"):
+                flags[name] = tokens[index + 1]
+                index += 2
+                continue
+            flags[name] = ""
+            index += 1
+            continue
+        positionals.append(token)
+        index += 1
+    return positionals, flags
+
+
 class StdioServer:
     def __init__(
         self,
@@ -148,6 +176,12 @@ class StdioServer:
         self._provider_error = ""
         # Shared with the audited tools; the only handle that can clear taint.
         self._taint_state = None
+        # The conversation so far, handed back to the loop on the next prompt
+        # (docs/05: one session is one conversation). Seeded from the journal so
+        # a reopened session remembers its turns; after every turn it is the
+        # loop's own post-turn history, tool calls included.
+        self._history: list[dict[str, object]] = []
+        self._history_seeded = False
         # The two modes `ready` carries for the status line (docs/08).
         self._approval_mode = "ask"
         self._isolation = "none"
@@ -256,18 +290,21 @@ class StdioServer:
                     _reason_for_risk(request.tool.risk),
                     preview.diff_lines(request.tool.name, request.arguments, Path.cwd()),
                     str(request.arguments.get("path") or ""),
+                    timeout_s=int(self._approval_timeout()),
                 )
             )
             deadline = time.monotonic() + self._approval_timeout()
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    # Silence past the deadline is not consent (docs/07).
-                    return None
+                    # Silence past the deadline is not consent (docs/07), and
+                    # "timeout" is recorded apart from a silent EOF.
+                    return "timeout"
                 try:
                     item = self._inbox.get(timeout=remaining)
                 except queue.Empty:
-                    return None
+                    # The wait itself ran out: a timeout, not silence.
+                    return "timeout"
                 if item is _EOF:
                     # Put it back so the request loop also stops.
                     self._inbox.put(_EOF)
@@ -393,6 +430,37 @@ class StdioServer:
         if text:
             self.emit(wire.delta(self._turn, text))
 
+    def _seed_history(self) -> None:
+        """Rebuild the conversation from the journal once, on the first prompt.
+
+        Reopening a session id must not start a blank conversation, and a
+        restart between prompts must not lose the earlier turns. Delegated
+        child turns carry `parent_turn` and are skipped: they are not this
+        conversation's messages.
+        """
+        if self._history_seeded or self._journal is None:
+            return
+        self._history_seeded = True
+        try:
+            records = self._journal.read_all()
+        except JournalError:
+            # A chain this bad cannot be appended to either; the session load
+            # reports it. Starting from an empty history is the honest default.
+            return
+        history: list[dict[str, object]] = []
+        pending_prompt: str | None = None
+        for record in records:
+            if record.kind == "turn.start" and not record.payload.get("parent_turn"):
+                prompt = record.payload.get("prompt")
+                pending_prompt = prompt if isinstance(prompt, str) else None
+            elif record.kind == "turn.end" and pending_prompt is not None:
+                answer = record.payload.get("answer")
+                history.append({"role": "user", "content": pending_prompt})
+                if isinstance(answer, str) and answer:
+                    history.append({"role": "assistant", "content": answer})
+                pending_prompt = None
+        self._history = history
+
     def _prompt(self, text: str) -> None:
         turn = new_id(SystemClock().now_ms())
         with self._state_lock:
@@ -432,9 +500,10 @@ class StdioServer:
             self._turn = turn
             self._loop.delta_sink = self._emit_delta
             self._loop.cancelled = self._cancel.is_set
+            self._seed_history()
             started = SystemClock().now_ms()
             try:
-                result = self._loop.run(text, turn=turn)
+                result = self._loop.run(text, messages=list(self._history), turn=turn)
             except Exception as error:
                 self.emit(wire.error("engine", str(error), fatal=True))
                 self.emit(
@@ -444,6 +513,9 @@ class StdioServer:
                 )
                 self.stopped = True
                 return
+            # What the next prompt sees: this turn's messages on top of the
+            # earlier ones, already compacted by the loop if they were big.
+            self._history = [dict(message) for message in result.history]
             elapsed = SystemClock().now_ms() - started
             if result.reason == "provider_error":
                 self.emit(wire.error("provider", result.answer, fatal=False))
@@ -545,11 +617,20 @@ class StdioServer:
             self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
             return
         if command == "usage":
-            if self._journal is None:
-                self.emit(wire.slash_result(False, 2, stderr="usage: no journal in this session"))
+            positionals, flags = _flags(args, ("session",))
+            target = flags.get("session") or (positionals[0] if positionals else self.session)
+            try:
+                journal = (
+                    self._journal
+                    if target == self.session and self._journal is not None
+                    else self.store.journal_for(target)
+                )
+                records = journal.read_all()
+            except (JournalError, ValueError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"usage: {error}"))
                 return
             tokens = turns = tool_calls = 0
-            for record in self._journal.read_all():
+            for record in records:
                 if record.kind != "turn.end":
                     continue
                 turns += 1
@@ -559,8 +640,8 @@ class StdioServer:
                 calls = record.payload.get("tool_calls")
                 if isinstance(calls, int) and not isinstance(calls, bool):
                     tool_calls += calls
-            totals = {"tokens": tokens, "turns": turns, "tool_calls": tool_calls}
-            if args.strip() == "--json":
+            totals = {"session": target, "tokens": tokens, "turns": turns, "tool_calls": tool_calls}
+            if "json" in flags:
                 self.emit(wire.slash_result(True, 0, stdout=json.dumps(totals)))
             else:
                 self.emit(
@@ -571,6 +652,7 @@ class StdioServer:
                     )
                 )
             return
+
         if command == "config":
             if self.config is None:
                 self.emit(wire.slash_result(False, 2, stderr="config: not loaded"))
@@ -610,20 +692,33 @@ class StdioServer:
                 self.emit(wire.slash_result(True, 0, stdout=report.render()))
             return
         if command == "rename":
-            name = args.strip()
-            if self._session is None:
-                self.emit(wire.slash_result(False, 2, stderr="rename: no session in this server"))
+            # `rename <session> <name>` names any session; `rename <name>` names
+            # the one you are talking through. The first token picks the form
+            # only when it really is a session id: a name with spaces must not
+            # be mistaken for a session that happens not to exist.
+            tokens = args.split()
+            target, name = self.session, " ".join(tokens)
+            if len(tokens) >= 2:
+                try:
+                    self.store.get(tokens[0])
+                    target, name = tokens[0], " ".join(tokens[1:])
+                except (KeyError, ValueError):
+                    pass
+            if name == "":
+                self.emit(wire.slash_result(False, 2, stderr="rename: name a session"))
                 return
             try:
-                self.store.rename(self.session, name)
-                self._session = self.store.load(self.session)
-            except (KeyError, JournalError) as error:
+                updated = self.store.rename(target, name)
+            except (KeyError, ValueError, JournalError) as error:
                 self.emit(wire.slash_result(False, 1, stderr=f"rename: {error}"))
                 return
+            if target == self.session:
+                self._session = updated
             self.emit(
-                wire.slash_result(True, 0, stdout=f"renamed {self.session}: {name or '(no name)'}")
+                wire.slash_result(True, 0, stdout=f"renamed {target}: {name or '(no name)'}")
             )
             return
+
         if command == "shell":
             # `!command` from a client: run it through the same audited shell
             # tool a model call uses -- approval, journal, isolation and all.
@@ -664,40 +759,181 @@ class StdioServer:
             self.emit(wire.slash_result(True, 0, stdout="taint: off"))
             return
         if command == "sessions":
-            # Ids only, and no journal parsing: listing is the command a person
-            # runs when a session is corrupt, so one broken chain must not take
-            # the panel down. `sessions` in the CLI reports the record; the
-            # panel still has to open.
-            self.emit(wire.slash_result(True, 0, stdout=json.dumps(self.store.session_ids())))
+            # Listing is the command a person runs when a session is corrupt,
+            # so one broken chain must not take the panel down: rows() reports
+            # the broken record per row and the list still opens.
+            positionals, flags = _flags(args, ("scope", "sort"))
+            try:
+                rows = self.store.rows(include_deleted="all" in flags)
+            except OSError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"sessions: {error}"))
+                return
+            scope = flags.get("scope", "")
+            here = str(Path.cwd())
+            if scope == "current":
+                rows = [row for row in rows if row.get("cwd") == here]
+            elif scope == "repo":
+                rows = [
+                    row
+                    for row in rows
+                    if str(row.get("cwd", "")) == here
+                    or str(row.get("cwd", "")).startswith(here + os.sep)
+                ]
+            elif scope not in ("", "all"):
+                self.emit(
+                    wire.slash_result(False, 2, stderr=f"sessions: unknown scope {scope!r}")
+                )
+                return
+            sort = flags.get("sort", "recent")
+            if sort == "recent":
+                rows.sort(key=lambda row: (int(row.get("created") or 0), str(row.get("id"))), reverse=True)
+            elif sort == "name":
+                rows.sort(key=lambda row: str(row.get("label") or row.get("id")))
+            elif sort not in ("", "recent"):
+                self.emit(
+                    wire.slash_result(False, 2, stderr=f"sessions: unknown sort {sort!r}")
+                )
+                return
+            ids = [str(row["id"]) for row in rows]
+            if "json" in flags:
+                stdout = json.dumps(ids)
+            else:
+                stdout = "\n".join(ids) if ids else "no sessions"
+            self.emit(wire.slash_result(True, 0, stdout=stdout))
             return
+
         if command == "knowledge":
             if self.home is None:
                 self.emit(wire.slash_result(False, 2, stderr="knowledge: no home configured"))
                 return
-            claims = KnowledgeStore(self.home / "knowledge.json", SystemClock()).query()
-            payload = [claim.to_dict() for claim in claims]
-            self.emit(wire.slash_result(True, 0, stdout=json.dumps(payload)))
-            return
-        if command == "identity":
-            identity = self._identity()
-            if not identity.present:
-                payload = {"present": False, "path": str(identity.path)}
-                self.emit(wire.slash_result(True, 0, stdout=json.dumps(payload)))
+            positionals, flags = _flags(args, ("retract", "reason"))
+            store = KnowledgeStore(self.home / "knowledge.json", SystemClock())
+            retract_id = flags.get("retract")
+            if retract_id is not None:
+                try:
+                    claim = store.retract(retract_id, flags.get("reason", ""))
+                except KeyError as error:
+                    self.emit(wire.slash_result(False, 1, stderr=f"knowledge: {error}"))
+                    return
+                self.emit(
+                    wire.slash_result(True, 0, stdout=f"retracted {claim.id}: {claim.text}")
+                )
                 return
-            lines = identity.text.splitlines()
-            self.emit(wire.slash_result(True, 0, stdout=json.dumps(lines)))
+            claims = store.all_claims() if "all" in flags else store.query()
+            if "json" in flags:
+                stdout = json.dumps([claim.to_dict() for claim in claims])
+            elif claims:
+                stdout = "\n".join(f"{claim.id} [{claim.state}] {claim.text}" for claim in claims)
+            else:
+                stdout = "no claims"
+            self.emit(wire.slash_result(True, 0, stdout=stdout))
             return
+
+        if command == "identity":
+            positionals, flags = _flags(args)
+            identity = self._identity()
+            if "json" in flags:
+                if not identity.present:
+                    payload: object = {"present": False, "path": str(identity.path)}
+                else:
+                    payload = identity.text.splitlines()
+                stdout = json.dumps(payload)
+            elif not identity.present:
+                stdout = f"identity: none ({identity.path})"
+            else:
+                stdout = identity.text
+            self.emit(wire.slash_result(True, 0, stdout=stdout))
+            return
+
         if command == "replay":
+            positionals, flags = _flags(args)
+            target = positionals[0] if positionals else self.session
             try:
-                records = self.store.journal_for(self.session).read_all()
-            except JournalError as error:
-                self.emit(wire.slash_result(False, 1, stdout="", stderr=str(error)))
+                journal = (
+                    self._journal
+                    if target == self.session and self._journal is not None
+                    else self.store.journal_for(target)
+                )
+                records = journal.read_all()
+            except (JournalError, ValueError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"replay: {error}"))
+                return
+            if "json" in flags:
+                # Raw NDJSON, the journal's own lines byte for byte, so `| jq`
+                # works without an adapter.
+                stdout = journal.path.read_text(encoding="utf-8").strip()
+                self.emit(wire.slash_result(True, 0, stdout=stdout))
                 return
             summary = summarize(records)
             text = "\n".join(
                 f"{key}: {summary[key]}" for key in ("records", "turns", "tool_calls", "failures")
             )
             self.emit(wire.slash_result(True, 0, stdout=text))
+            return
+
+        if command == "recall":
+            from kraken.recall import search
+
+            positionals, _ = _flags(args)
+            query = " ".join(positionals)
+            if query == "":
+                self.emit(wire.slash_result(False, 2, stderr="recall: give a query"))
+                return
+            home = self.home if self.home is not None else Path(".")
+            hits = search(home, query, clock=SystemClock())
+            stdout = "\n".join(hit.line() for hit in hits) if hits else "no matches in past sessions"
+            self.emit(wire.slash_result(True, 0, stdout=stdout))
+            return
+        if command == "delete":
+            positionals, _ = _flags(args)
+            target = positionals[0] if positionals else ""
+            if target == "":
+                self.emit(wire.slash_result(False, 2, stderr="delete: name a session"))
+                return
+            if target == self.session:
+                self.emit(
+                    wire.slash_result(
+                        False, 2, stderr="delete: that is this session; close it instead"
+                    )
+                )
+                return
+            try:
+                self.store.delete(target)
+            except (KeyError, ValueError, JournalError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"delete: {error}"))
+                return
+            self.emit(wire.slash_result(True, 0, stdout=f"deleted {target}"))
+            return
+        if command == "anchor":
+            positionals, _ = _flags(args)
+            target = positionals[0] if positionals else self.session
+            from kraken.anchor import AnchorError, read_anchor
+
+            home = self.home if self.home is not None else Path(".")
+            try:
+                anchor = read_anchor(home, target)
+            except AnchorError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"anchor: {error}"))
+                return
+            if anchor is None:
+                self.emit(
+                    wire.slash_result(
+                        True,
+                        0,
+                        stdout=f"anchor: none for {target} (sign it: kraken anchor {target})",
+                    )
+                )
+                return
+            self.emit(
+                wire.slash_result(
+                    True,
+                    0,
+                    stdout=(
+                        f"anchor: {target} count={anchor.count} head={anchor.head[:12]} "
+                        f"(verify on the machine: kraken anchor {target} --verify)"
+                    ),
+                )
+            )
             return
         self.emit(
             wire.slash_result(False, 2, stdout="", stderr=f"unknown slash command {command!r}")

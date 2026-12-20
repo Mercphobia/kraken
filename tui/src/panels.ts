@@ -57,6 +57,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "knowledge", description: "learned claims (--all, --retract <id>)" },
   { name: "identity", description: "show the pinned identity" },
   { name: "replay", description: "summary of this session's journal" },
+  { name: "recall", description: "search past sessions' journals: recall <query>" },
   { name: "compact", description: "window, threshold, compaction count" },
   { name: "verify", description: "check the journal chain and anchor" },
   { name: "usage", description: "tokens and tool calls (--json)" },
@@ -64,6 +65,8 @@ export const COMMANDS: CommandSpec[] = [
   { name: "config", description: "resolved config, no secrets" },
   { name: "untaint", description: "clear the taint flag" },
   { name: "rename", description: "name this session: rename <name>" },
+  { name: "delete", description: "tombstone a session: delete <session>" },
+  { name: "anchor", description: "is the journal head signed?" },
   { name: "shell", description: "run a command: shell <cmd>" },
 ];
 

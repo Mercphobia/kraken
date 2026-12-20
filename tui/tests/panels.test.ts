@@ -108,7 +108,7 @@ test("renderFiles shows not asked yet until the list lands", () => {
 
 test("the command palette lists the commands the engine answers", () => {
   const names = COMMANDS.map((command) => command.name);
-  for (const expected of ["sessions", "knowledge", "verify", "usage", "doctor", "config", "untaint", "shell"]) {
+  for (const expected of ["sessions", "knowledge", "verify", "usage", "doctor", "config", "untaint", "shell", "recall", "delete", "anchor"]) {
     assert.ok(names.includes(expected), `${expected} is in the palette`);
   }
   assert.ok(COMMANDS.every((command) => command.description !== ""), "every command says what it does");

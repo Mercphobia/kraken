@@ -112,6 +112,7 @@ def approval_request(
     reason: str,
     diff: Sequence[str] = (),
     path: str = "",
+    timeout_s: int = 0,
 ) -> Event:
     """A call wants a person. `diff` is the change preview when there is one.
 
@@ -124,6 +125,9 @@ def approval_request(
         fields["path"] = path
     if diff:
         fields["diff"] = list(diff)
+    if timeout_s > 0:
+        # docs/04 rule 7: the client draws the countdown, the engine enforces it.
+        fields["timeout_s"] = timeout_s
     return event("approval.request", **fields)
 
 

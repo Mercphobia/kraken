@@ -28,6 +28,7 @@ export type WireEvent =
       reason: string;
       path?: string;
       diff?: string[];
+      timeout_s?: number;
     }
   | { t: "turn.end"; turn: string; answer: string; ms: number; reason?: string }
   | { t: "error"; where: string; message: string; fatal: boolean }
@@ -91,6 +92,7 @@ export function parseEvent(line: string): WireEvent | null {
       if (diff !== undefined && !(Array.isArray(diff) && diff.every((line) => typeof line === "string"))) {
         return null;
       }
+      if (parsed.timeout_s !== undefined && typeof parsed.timeout_s !== "number") return null;
       return parsed as WireEvent;
     }
     case "turn.end":

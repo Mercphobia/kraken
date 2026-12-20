@@ -70,3 +70,20 @@ def test_unknown_python_tool_action_is_a_tool_failure_not_a_crash(tmp_path: Path
     result = run.run_tool(by_name("memory"), {"action": "explode"}, home=tmp_path)
     assert result.ok is False
     assert result.error is not None and "explode" in result.error
+
+
+def test_recall_tool_searches_past_sessions(tmp_path: Path) -> None:
+    from kraken.clock import FixedClock
+    from kraken.journal import Journal
+
+    root = tmp_path / "sessions"
+    root.mkdir(parents=True, exist_ok=True)
+    journal = Journal(root / "s1.ndjson", FixedClock(1_700_000_000_000), session="s1")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None, "prompt": "the deploy script is make release"})
+
+    spec = by_name("recall")
+    found = run.run_tool(spec, {"query": "make release"}, home=tmp_path)
+    assert found.ok is True
+    assert "s1 turn.start" in found.text
+    missing = run.run_tool(spec, {"query": "never said that"}, home=tmp_path)
+    assert missing.text == "no matches in past sessions"

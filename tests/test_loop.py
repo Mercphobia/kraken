@@ -355,3 +355,24 @@ def test_an_alternating_abab_pattern_is_a_loop(tmp_path: Path) -> None:
     assert result.reason == "loop_detected"
     payloads = [record.payload for record in journal.read_all() if record.kind == "tool.repeated"]
     assert any(payload.get("pattern") == "abab" for payload in payloads)
+
+
+def test_the_result_hands_back_the_turn_messages_for_the_next_turn(tmp_path: Path) -> None:
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a"})]),
+        Reply(text="done"),
+    ]
+    loop, _journal, _provider, _executed = make_loop(tmp_path, script)
+    result = loop.run("read it")
+
+    roles = [message["role"] for message in result.history]
+    assert roles[0] == "user" and roles[-1] == "assistant"
+    assert "tool" in roles, "the tool exchange stays in the history it hands back"
+    assert result.history[0]["content"] == "read it"
+    assert result.history[-1]["content"] == "done"
+
+    # the next turn is handed the earlier messages and they reach the provider
+    second, _journal2, provider, _executed2 = make_loop(tmp_path / "second", [])
+    second.run("follow up", messages=result.history)
+    seen = [m["role"] for m in provider.seen[0]]
+    assert seen[1] == "user" and seen[-1] == "user"

@@ -64,3 +64,10 @@ test("pin verdict has three states and three distinct hints", () => {
   assert.ok(verdictHint("match").includes("matches pin"));
   assert.ok(verdictHint("different").includes("DIFFERS"));
 });
+
+test("the dock header shows the seconds left when the engine named a timeout", () => {
+  const lines = renderDock({ ...dockFromRequest(request, []), remainingS: 42 });
+  assert.equal(lines[0].text, "approval: edit identity (risk high) [42s]");
+  const noCountdown = renderDock(dockFromRequest(request, []));
+  assert.equal(noCountdown[0].text, "approval: edit identity (risk high)");
+});

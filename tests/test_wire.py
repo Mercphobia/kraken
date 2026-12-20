@@ -153,3 +153,10 @@ def test_taint_event_names_the_tool_and_the_clear_carries_no_tool() -> None:
     assert cleared["on"] is False
     assert cleared["tool"] == ""
     assert cleared["call_id"] == ""
+
+
+def test_an_approval_request_names_the_timeout_the_engine_enforces() -> None:
+    event = wire.approval_request("c1", "write x", "outside_workspace", timeout_s=300)
+    assert event.fields["timeout_s"] == 300
+    without = wire.approval_request("c1", "write x", "outside_workspace")
+    assert "timeout_s" not in without.fields

@@ -92,6 +92,11 @@ class TurnResult:
     # tool_calls, or wall_s. The wire says which limit was hit so a client
     # does not report a token overrun for a tool-call stop.
     budget_kind: str = ""
+    # The turn's own messages -- the prompt, the assistant's calls, the tool
+    # results, the answer -- so a caller that keeps a conversation across turns
+    # can hand them back as `messages=` on the next run (docs/05: one session,
+    # one conversation). After a compaction this is the compacted form.
+    history: list[dict[str, object]] = field(default_factory=list)
 
 
 @dataclass
@@ -217,6 +222,10 @@ class Loop:
                     break
                 if not reply.tool_calls:
                     answer = reply.text
+                    # The answer is part of the conversation this turn hands
+                    # back (TurnResult.history): the next prompt has to see it.
+                    if reply.text:
+                        history.append({"role": "assistant", "content": reply.text})
                     break
 
                 history.append(_assistant_message(reply))
@@ -311,6 +320,7 @@ class Loop:
             tool_calls=self.budget.tool_calls,
             tokens=self.budget.tokens,
             budget_kind=budget_kind,
+            history=[dict(message) for message in history],
         )
 
 

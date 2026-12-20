@@ -203,6 +203,10 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     render();
   };
   engine.onEvent((event) => dispatch(event));
+  // why: half a second keeps the approval countdown honest to the second and
+  // the slash timeout close to its mark, without repainting for nothing
+  dispatch({ t: "ui.tick", now: Date.now() });
+  const ticker = setInterval(() => dispatch({ t: "ui.tick", now: Date.now() }), 500);
 
   try {
     raw.setRaw(true);
@@ -287,6 +291,7 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     ]);
   } finally {
     stopped = true;
+    clearInterval(ticker);
     raw.setRaw(false);
     process.stdout.write("\x1b[?25h\n");
     raw.close();

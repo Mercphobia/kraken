@@ -287,6 +287,17 @@ CRON_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+RECALL_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "query": {"type": "string", "description": "Words to look for (case-insensitive substring)"},
+        "session": {"type": "string", "description": "Search only this session id"},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many hits"},
+    },
+    "required": ["query"],
+    "additionalProperties": False,
+}
+
 DELEGATE_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -491,6 +502,16 @@ CATALOG: tuple[ToolSpec, ...] = (
         risk="exec",
         reversible=False,
         schema=CRON_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="recall",
+        description="Search past sessions' journals for what was asked, answered, or returned.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=RECALL_SCHEMA,
         impl="python",
         tags=("tier3",),
     ),

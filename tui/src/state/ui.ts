@@ -14,6 +14,7 @@
 import {
   applyEvent as applyTranscriptEvent,
   createTranscript,
+  pushLines,
   type Transcript,
 } from "../message.ts";
 import { applyKey, createEditor, type EditorState } from "../editor.ts";
@@ -35,6 +36,11 @@ import { dockFromRequest, type DockState } from "../dock.ts";
 import { ASCII_GLYPHS, type Glyphs } from "../glyphs.ts";
 import { createPicker, pickerNext, type PickerState } from "../picker.ts";
 import type { WireEvent, WireRequest } from "../wire.ts";
+
+// why: docs/04 rule 6 fixes no number, only that an unanswered slash must end
+// in a non-fatal error; ten seconds is far longer than a local slash reply
+// (sub-second) and short enough that waiting ends before a person wonders
+export const PANEL_TIMEOUT_MS = 10_000;
 
 export type UiState = {
   transcript: Transcript;
@@ -68,6 +74,12 @@ export type UiState = {
   files: FilesState | null;
   // The `/` command palette while it is open.
   commands: CommandsState | null;
+  // The client's clock, advanced by `ui.tick` events (tests inject the time).
+  // Timeouts are decided in the reducer from this, never from Date.now().
+  now: number;
+  // When each waiting panel's reply is due; a missing entry means the panel
+  // was opened before the clock had a value, so no deadline was armed.
+  panelDeadlines: Partial<Record<PanelKind, number>>;
 };
 
 export type UiEvent =
@@ -78,7 +90,8 @@ export type UiEvent =
   | { t: "ui.close-panel" }
   | { t: "ui.cycle-picker" }
   | { t: "ui.dock-tab" }
-  | { t: "ui.dock-decide"; approved: boolean };
+  | { t: "ui.dock-decide"; approved: boolean }
+  | { t: "ui.tick"; now: number };
 
 export type ReduceOutcome = { state: UiState; send: WireRequest[] };
 
@@ -116,6 +129,8 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     glyphs,
     files: null,
     commands: null,
+    now: 0,
+    panelDeadlines: {},
   };
 }
 
@@ -140,8 +155,15 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
     const filled = event.ok
       ? fillPanel(panel, event.stdout)
       : failPanel(panel, event.stderr !== "" ? event.stderr : event.stdout);
+    const deadlines = { ...state.panelDeadlines };
+    delete deadlines[kind];
     return {
-      state: { ...state, panels: { ...state.panels, [kind]: filled }, pendingPanels: rest },
+      state: {
+        ...state,
+        panels: { ...state.panels, [kind]: filled },
+        pendingPanels: rest,
+        panelDeadlines: deadlines,
+      },
       send: [],
     };
   }
@@ -156,13 +178,18 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
     };
   }
   if (event.t === "approval.request") {
+    // The engine sends unified-diff lines with write/edit approvals; a call
+    // with no preview sends none, and the dock stays header + hint. The
+    // timeout the engine will enforce is drawn as a countdown (docs/04 rule 7).
+    const dock = dockFromRequest(event, event.diff ?? []);
+    const timeoutS = typeof event.timeout_s === "number" ? event.timeout_s : null;
+    dock.remainingS = timeoutS;
+    dock.deadlineMs = timeoutS !== null && state.now > 0 ? state.now + timeoutS * 1000 : null;
     return {
       state: {
         ...state,
         transcript: applyTranscriptEvent(state.transcript, event, state.glyphs),
-        // The engine sends unified-diff lines with write/edit approvals; a
-        // call with no preview sends none, and the dock stays header + hint.
-        dock: dockFromRequest(event, event.diff ?? []),
+        dock,
       },
       send: [],
     };
@@ -204,12 +231,17 @@ export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOu
     case "ui.open-panel": {
       const { panel } = event as Extract<UiEvent, { t: "ui.open-panel" }>;
       const request = panelRequest(panel);
+      const deadline = request !== null && state.now > 0 ? state.now + PANEL_TIMEOUT_MS : null;
       return {
         state: {
           ...state,
           overlay: panel,
           panels: { ...state.panels, [panel]: openPanel(panel) },
           pendingPanels: request !== null ? [...state.pendingPanels, panel] : state.pendingPanels,
+          panelDeadlines:
+            deadline !== null
+              ? { ...state.panelDeadlines, [panel]: deadline }
+              : state.panelDeadlines,
           files: panel === "files" ? { query: "", index: 0 } : state.files,
           commands: panel === "commands" ? { query: "", index: 0 } : state.commands,
         },
@@ -288,6 +320,57 @@ export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOu
         };
       }
       return { state, send: [] };
+    }
+    case "ui.tick": {
+      const { now } = event as Extract<UiEvent, { t: "ui.tick" }>;
+      let next: UiState = { ...state, now };
+      if (next.dock !== null) {
+        const dock = { ...next.dock };
+        if (dock.deadlineMs == null && typeof dock.remainingS === "number") {
+          dock.deadlineMs = now + dock.remainingS * 1000;
+        }
+        if (typeof dock.deadlineMs === "number") {
+          const remainingS = Math.max(0, Math.ceil((dock.deadlineMs - now) / 1000));
+          if (remainingS <= 0) {
+            // The engine denies the call at the same moment; the dock cannot
+            // stay open on a question nobody can answer any more.
+            next = {
+              ...next,
+              dock: null,
+              transcript: {
+                ...next.transcript,
+                lines: pushLines(
+                  next.transcript,
+                  "approval timed out; the call was denied",
+                  "warn",
+                ),
+              },
+            };
+          } else {
+            dock.remainingS = remainingS;
+            next = { ...next, dock };
+          }
+        }
+      }
+      if (next.pendingPanels.length > 0) {
+        let panels = next.panels;
+        let pending = next.pendingPanels;
+        const deadlines = { ...next.panelDeadlines };
+        let changed = false;
+        for (const kind of next.pendingPanels) {
+          const deadline = deadlines[kind];
+          if (deadline === undefined || now < deadline) continue;
+          panels = {
+            ...panels,
+            [kind]: failPanel(panels[kind], `no answer in ${Math.round(PANEL_TIMEOUT_MS / 1000)}s`),
+          };
+          pending = pending.filter((item) => item !== kind);
+          delete deadlines[kind];
+          changed = true;
+        }
+        if (changed) next = { ...next, panels, pendingPanels: pending, panelDeadlines: deadlines };
+      }
+      return { state: next, send: [] };
     }
     case "ui.cycle-picker":
       return { state: { ...state, picker: pickerNext(state.picker) }, send: [] };

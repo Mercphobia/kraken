@@ -158,3 +158,11 @@ def test_needs_approval_refuses_an_undeclared_tool(tmp_path: Path) -> None:
         from kraken.tools import by_name
 
         by_name("nonexistent")
+
+
+def test_a_timeout_is_recorded_as_timeout_not_as_silence() -> None:
+    request = Request(call_id="c1", tool=spec("write", False), arguments={})
+    decision = approve(request, "timeout", Mode.ASK)
+    assert decision.allowed is False
+    assert decision.reason == "timeout"
+    assert decision.reason != "no_answer"

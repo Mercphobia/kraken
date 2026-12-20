@@ -150,6 +150,23 @@ def _todo(home: Path, args: dict[str, object]) -> ToolResult:
     raise ValueError(f"unknown action {action!r}")
 
 
+def _recall(home: Path, args: dict[str, object]) -> ToolResult:
+    from kraken.recall import MAX_HITS, search
+
+    session = args.get("session")
+    limit = args.get("limit")
+    hits = search(
+        home,
+        str(args.get("query", "")),
+        clock=SystemClock(),
+        session=str(session) if isinstance(session, str) and session else None,
+        limit=int(limit) if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else MAX_HITS,
+    )
+    if not hits:
+        return ok("no matches in past sessions")
+    return ok("\n".join(hit.line() for hit in hits))
+
+
 def _cron(home: Path, args: dict[str, object]) -> ToolResult:
     store = CronStore(home / "cron.json")
     action = str(args.get("action", ""))
@@ -229,6 +246,7 @@ _HANDLERS = {
     "fetch": _fetch,
     "todo": _todo,
     "cron": _cron,
+    "recall": _recall,
     "process": _process,
     "browser": _browser,
 }

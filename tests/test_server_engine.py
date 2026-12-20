@@ -248,7 +248,7 @@ def test_a_broken_session_journal_still_answers_the_panels(tmp_path: Path) -> No
     events, _ = serve(
         tmp_path,
         [
-            json.dumps({"t": "slash", "command": "sessions", "args": ""}),
+            json.dumps({"t": "slash", "command": "sessions", "args": "--json"}),
             json.dumps({"t": "slash", "command": "replay", "args": ""}),
         ],
     )
@@ -661,7 +661,7 @@ def test_usage_slash_sums_the_turn_end_records(tmp_path: Path) -> None:
 
     events = _serve_home(home, [json.dumps({"t": "slash", "command": "usage", "args": "--json"})])
     parsed = json.loads([e for e in events if e["t"] == "slash.result"][-1]["stdout"])
-    assert parsed == {"tokens": 150, "turns": 2, "tool_calls": 2}
+    assert parsed == {"session": "s1", "tokens": 150, "turns": 2, "tool_calls": 2}
 
 
 def test_verify_slash_reports_the_chain_and_the_anchor(tmp_path: Path) -> None:
@@ -761,3 +761,238 @@ def test_an_approval_for_a_shell_carries_no_diff(tmp_path: Path) -> None:
     request = next(event for event in events if event["t"] == "approval.request")
     assert "diff" not in request
     assert "path" not in request
+
+
+def _two_turn_server(tmp_path: Path, script: list[Reply]):
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    provider = EchoProvider(script)
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=provider,
+        config=load_config(home / "config.toml"),
+    )
+    return home, sink, provider, srv
+
+
+def test_a_second_prompt_sees_the_first_turn(tmp_path: Path) -> None:
+    # docs/05: one session is one conversation. Before this, every prompt
+    # started from a blank history and "what did I say?" had nothing to read.
+    home, _sink, provider, srv = _two_turn_server(
+        tmp_path, [Reply(text="first answer"), Reply(text="second answer")]
+    )
+    assert srv.serve(iter([prompt("remember alpha"), prompt("what did i say?")])) == 0
+
+    second = [m for m in provider.seen[1] if m["role"] != "system"]
+    assert [m["role"] for m in second] == ["user", "assistant", "user"]
+    assert second[0]["content"] == "remember alpha"
+    assert second[1]["content"] == "first answer"
+    assert second[2]["content"] == "what did i say?"
+
+
+def test_a_reopened_session_remembers_its_turns_from_the_journal(tmp_path: Path) -> None:
+    home, _sink, _provider, srv = _two_turn_server(tmp_path, [Reply(text="first answer")])
+    assert srv.serve(iter([prompt("remember alpha")])) == 0
+
+    sink2 = Sink()
+    provider2 = EchoProvider([Reply(text="second answer")])
+    srv2 = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink2,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=provider2,
+        config=load_config(home / "config.toml"),
+    )
+    assert srv2.serve(iter([prompt("what did i say?")])) == 0
+    seen = [m for m in provider2.seen[0] if m["role"] != "system"]
+    assert [(m["role"], m["content"]) for m in seen] == [
+        ("user", "remember alpha"),
+        ("assistant", "first answer"),
+        ("user", "what did i say?"),
+    ]
+
+
+def test_an_approval_request_names_the_timeout(tmp_path: Path) -> None:
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="shell", arguments={"cmd": "echo hi"})])
+    ]
+    events, _ = serve(tmp_path, [prompt("run"), approval("deny", "c1")], script)
+    request = next(event for event in events if event["t"] == "approval.request")
+    assert request["timeout_s"] == 300
+
+
+def test_an_approval_that_runs_out_is_recorded_as_timeout(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    config_path = home / "config.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            "approval_timeout_s = 300", "approval_timeout_s = 1"
+        ),
+        encoding="utf-8",
+    )
+    target = tmp_path / "late.txt"
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c-timeout",
+                    name="write",
+                    arguments={"path": str(target), "content": "must not land"},
+                )
+            ],
+        )
+    ]
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(script),
+        config=load_config(config_path),
+    )
+    def lines_then_wait():
+        # The stream stays open so the deadline, not an EOF, ends the wait.
+        yield prompt("write it")
+        time.sleep(2.0)
+
+    assert srv.serve(lines_then_wait()) == 0
+    assert not target.exists()
+    skipped = [
+        json.loads(line)
+        for line in (home / "sessions" / "s1.ndjson").read_text(encoding="utf-8").splitlines()
+        if json.loads(line)["kind"] == "tool.skipped"
+    ]
+    assert skipped and skipped[0]["payload"]["reason"] == "timeout"
+
+
+def _slash(command: str, args: str = "") -> str:
+    return json.dumps({"t": "slash", "command": command, "args": args})
+
+
+def test_sessions_slash_honours_sort_scope_all_and_json(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("a1", cwd=str(tmp_path))
+    store.rename("a1", "zeta")
+    store.ensure("b2", cwd="/somewhere/else")
+    store.rename("b2", "alpha")
+
+    # the server's own session s1 (cwd: the repo, newest) joins the list
+    by_name = json.loads(_serve_home(home, [_slash("sessions", "--json --sort name")])[-1]["stdout"])
+    assert by_name == ["b2", "s1", "a1"], "alpha < s1 < zeta"
+    recent = json.loads(_serve_home(home, [_slash("sessions", "--json --sort recent")])[-1]["stdout"])
+    assert recent == ["s1", "b2", "a1"]
+    here = json.loads(_serve_home(home, [_slash("sessions", "--json --scope current")])[-1]["stdout"])
+    assert here == ["s1"], "only the session opened in this directory"
+    plain = _serve_home(home, [_slash("sessions", "")])[-1]["stdout"]
+    assert "a1" in plain and '"' not in plain
+    bad = _serve_home(home, [_slash("sessions", "--scope nowhere")])[-1]
+    assert bad["ok"] is False and "unknown scope" in bad["stderr"]
+
+
+def test_knowledge_slash_retracts_and_lists_all(tmp_path: Path) -> None:
+    from kraken.knowledge import KnowledgeStore
+
+    home = config_home(tmp_path / "kh")
+    claims = KnowledgeStore(home / "knowledge.json", SystemClock())
+    claim = claims.add("the sky is green", source="test", session="s1")
+
+    retracted = _serve_home(
+        home, [_slash("knowledge", f"--retract {claim.id} --reason wrong")]
+    )[-1]
+    assert retracted["ok"] is True and claim.id in retracted["stdout"]
+
+    live = json.loads(_serve_home(home, [_slash("knowledge", "--json")])[-1]["stdout"])
+    assert live == []
+    everything = json.loads(_serve_home(home, [_slash("knowledge", "--json --all")])[-1]["stdout"])
+    assert [item["id"] for item in everything] == [claim.id]
+    assert everything[0]["state"] == "archived"
+    missing = _serve_home(home, [_slash("knowledge", "--retract nope")])[-1]
+    assert missing["ok"] is False
+
+
+def test_identity_slash_is_text_unless_json_is_asked(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    plain = _serve_home(home, [_slash("identity", "")])[-1]
+    assert plain["ok"] is True and plain["stdout"].startswith("identity: none")
+    as_json = json.loads(_serve_home(home, [_slash("identity", "--json")])[-1]["stdout"])
+    assert as_json["present"] is False
+
+
+def test_replay_json_is_the_raw_ndjson(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("s1", cwd=str(tmp_path))
+    store.journal_for("s1").append("turn.start", {"turn": "t1", "parent_turn": None})
+    raw = _serve_home(home, [_slash("replay", "--json")])[-1]["stdout"]
+    kinds = [json.loads(line)["kind"] for line in raw.splitlines()]
+    assert "turn.start" in kinds
+
+
+def test_rename_slash_takes_session_and_name_when_the_first_token_is_a_session(
+    tmp_path: Path,
+) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("a1", cwd=str(tmp_path))
+    result = _serve_home(home, [_slash("rename", "a1 new name")])[-1]
+    assert result["ok"] is True
+    assert store.get("a1").name == "new name"
+
+
+def test_delete_slash_marks_a_tombstone_and_refuses_the_live_session(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("a1", cwd=str(tmp_path))
+    gone = _serve_home(home, [_slash("delete", "a1")])[-1]
+    assert gone["ok"] is True and store.get("a1").deleted is True
+    live = _serve_home(home, [_slash("delete", "s1")])[-1]
+    assert live["ok"] is False
+    unknown = _serve_home(home, [_slash("delete", "nope")])[-1]
+    assert unknown["ok"] is False
+
+
+def test_anchor_slash_reports_whether_the_head_is_signed(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    result = _serve_home(home, [_slash("anchor", "")])[-1]
+    assert result["ok"] is True
+    assert result["stdout"].startswith("anchor: none for s1")
+
+
+def test_usage_slash_takes_a_session_argument(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("a1", cwd=str(tmp_path))
+    store.journal_for("a1").append(
+        "turn.end", {"turn": "t1", "answer": "a", "tokens": 7, "tool_calls": 1}
+    )
+    result = _serve_home(home, [_slash("usage", "--session a1")])[-1]
+    assert result["stdout"] == "tokens=7 turns=1 tool_calls=1"
+
+
+def test_recall_slash_searches_past_sessions(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("a1", cwd=str(tmp_path))
+    store.journal_for("a1").append(
+        "turn.start", {"turn": "t1", "parent_turn": None, "prompt": "ship the parser"}
+    )
+    result = _serve_home(home, [_slash("recall", "parser")])[-1]
+    assert result["ok"] is True
+    assert "a1 turn.start" in result["stdout"]
+    empty = _serve_home(home, [_slash("recall", "")])[-1]
+    assert empty["ok"] is False
+    nothing = _serve_home(home, [_slash("recall", "zzz not there")])[-1]
+    assert nothing["stdout"] == "no matches in past sessions"

@@ -23,7 +23,7 @@ export function createTranscript(): Transcript {
   return { lines: [], streaming: "" };
 }
 
-function pushLines(transcript: Transcript, text: string, role: Role, band = false): Line[] {
+export function pushLines(transcript: Transcript, text: string, role: Role, band = false): Line[] {
   if (text === "") return transcript.lines;
   return [
     ...transcript.lines,

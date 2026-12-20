@@ -88,6 +88,13 @@ class SessionStore:
         session = Session(id=session_id, cwd="")
         for record in self.journal_for(session_id).read_all():
             self._apply(session, record.kind, record.payload)
+        if session.created == 0:
+            # `session.created` never carried a timestamp; the id does --
+            # `new_id` starts with 13 hex digits of milliseconds. Derived here
+            # so sorting by "recent" means something for old and new journals.
+            prefix = session_id[:13]
+            if len(prefix) == 13 and all(ch in "0123456789ABCDEFabcdef" for ch in prefix):
+                session.created = int(prefix, 16)
         return session
 
     def _apply(self, session: Session, kind: str, payload: Payload) -> None:

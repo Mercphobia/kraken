@@ -275,3 +275,56 @@ test("an approval without a diff leaves the dock with no lines", () => {
   }).state;
   assert.deepEqual(state.dock?.diff, []);
 });
+
+test("the approval dock counts down and closes itself with a line at zero", () => {
+  let state = reduce(createUiState(), { t: "ui.tick", now: 1000 }).state;
+  state = reduce(state, {
+    t: "approval.request",
+    call_id: "c1",
+    summary: "write x",
+    reason: "outside_workspace",
+    timeout_s: 5,
+  }).state;
+  assert.equal(state.dock?.remainingS, 5);
+  state = reduce(state, { t: "ui.tick", now: 4000 }).state;
+  assert.equal(state.dock?.remainingS, 2);
+  assert.equal(state.dock?.callId, "c1");
+  const expired = reduce(state, { t: "ui.tick", now: 7000 }).state;
+  assert.equal(expired.dock, null);
+  assert.ok(
+    expired.transcript.lines.some((line) => line.text.includes("approval timed out")),
+    "the transcript says what happened to the question",
+  );
+});
+
+test("an approval without a timeout keeps the dock open across ticks", () => {
+  let state = reduce(createUiState(), { t: "ui.tick", now: 1000 }).state;
+  state = reduce(state, {
+    t: "approval.request",
+    call_id: "c1",
+    summary: "shell: ls",
+    reason: "irreversible",
+  }).state;
+  state = reduce(state, { t: "ui.tick", now: 999_999 }).state;
+  assert.equal(state.dock?.callId, "c1");
+  assert.equal(state.dock?.remainingS, null);
+});
+
+test("a panel whose slash is never answered fails with a notice and stops pending", () => {
+  let state = reduce(createUiState(), { t: "ui.tick", now: 1000 }).state;
+  state = reduce(state, { t: "ui.open-panel", panel: "sessions" }).state;
+  assert.deepEqual(state.pendingPanels, ["sessions"]);
+  state = reduce(state, { t: "ui.tick", now: 12_000 }).state;
+  assert.deepEqual(state.pendingPanels, []);
+  assert.ok(state.panels.sessions.error?.includes("no answer in 10s"), String(state.panels.sessions.error));
+  assert.equal(state.overlay, "sessions", "the panel stays open to show the error");
+});
+
+test("a reply before the deadline clears it, so a later tick is quiet", () => {
+  let state = reduce(createUiState(), { t: "ui.tick", now: 1000 }).state;
+  state = reduce(state, { t: "ui.open-panel", panel: "sessions" }).state;
+  state = reduce(state, { t: "slash.result", ok: true, code: 0, stdout: '["s1"]', stderr: "" }).state;
+  assert.deepEqual(state.panelDeadlines, {});
+  state = reduce(state, { t: "ui.tick", now: 99_000 }).state;
+  assert.equal(state.panels.sessions.error, null);
+});

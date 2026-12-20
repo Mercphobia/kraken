@@ -133,9 +133,13 @@ Frame layout, top to bottom (pi-style):
   client never executes anything itself. The output lands in the transcript.
 - **`/` command palette**: typing `/` at the start of the draft opens the
   palette of slash commands the engine answers (`sessions`, `knowledge`,
-  `identity`, `replay`, `compact`, `verify`, `usage`, `doctor`, `config`,
-  `untaint`, `rename`, `shell`), each with a one-line description; type to filter on
-  the name, Enter inserts `/name ` into the draft, Esc closes.
+  `identity`, `replay`, `recall`, `compact`, `verify`, `usage`, `doctor`,
+  `config`, `untaint`, `rename`, `delete`, `anchor`, `shell`), each with a
+  one-line description; type to filter on the name, Enter inserts `/name `
+  into the draft, Esc closes. Flags follow docs/04: `sessions --all --scope
+  current|repo --sort recent|name`, `knowledge --all --retract <id> --reason
+  <text>`, `usage --session <id>`, `replay --json` (raw NDJSON), `rename
+  <session> <name>`, `delete <session>`, `anchor [<session>]`.
 - **`@` file picker**: typing `@` opens the picker on the files panel
   (`kraken slash files` lists the workspace, skipping .git/node_modules/venv);
   type to filter (subsequence), Up/Down to move, Enter inserts the path into
@@ -198,8 +202,37 @@ Every tool call goes through one wrapper and one record.
   compaction never launders provenance. `kraken compact` / `/compact` reports
   the window, the mark, and how many squeezes happened.
 
+- **Continuity.** One session is one conversation (docs/05): prompt 2 sees turn
+  1's messages -- including its tool calls -- and a reopened session id
+  rebuilds them from the journal. The loop hands the turn's messages back in
+  `TurnResult.history`, already compacted when the window pressed, so
+  compaction now works across turns too.
+- **Timeouts.** An approval ask carries `timeout_s`; the dock counts it down
+  and closes itself with a line at zero, and the engine records that case as
+  `timeout` rather than `no_answer`. A slash that is never answered fails its
+  panel with `no answer in 10s` instead of leaving "not asked yet" forever.
+
 There is no content filter anywhere: no word list, no classifier, no prompt or
 answer rewriting. The tests in `tests/test_no_filter.py` fail if one is added.
+
+## Self-improvement
+
+The tools the agent uses to get better between turns, in the order they are
+meant to be used:
+
+- **`recall <query>`** (tool and slash): a read-only substring search over
+  every past session's journal -- prompts, answers, tool results -- newest
+  first. This is how the agent checks "how did I do this before" before
+  starting again.
+- **`knowledge`**: project claims with retraction; only live claims enter the
+  prompt.
+- **`memory`**: cross-session facts about the user (or the agent's own notes),
+  quota'd.
+- **`skill_manage` / `skill_view`**: procedures kept on disk and loaded on
+  demand.
+- The example `agent.style` tells the model to write down what will matter
+  before it finishes: a lesson left only in the transcript is lost at the
+  next compaction.
 
 ## Tools
 
@@ -209,8 +242,9 @@ decides confirmation from the declaration, and every call is journaled.
 - **Tier 1 (Rust):** `shell`, `read`, `write`, `edit`, `search`, `list`
 - **Tier 2 (Python):** `web_search`, `web_extract`, `fetch`, `todo`
 - **Tier 3 (Python):** `knowledge`, `memory`, `skill_view`, `skill_manage`,
-  `cron`, `delegate` -- claims with retraction, quota'd cross-session memory,
-  on-disk skills, schedules, and child turns with recorded lineage
+  `cron`, `recall`, `delegate` -- claims with retraction, quota'd cross-session
+  memory, on-disk skills, schedules, a read-only search over past sessions'
+  journals, and child turns with recorded lineage
 - **Tier 4 (Python):** `process`, `browser` (Chrome DevTools protocol)
 
 ## Layout

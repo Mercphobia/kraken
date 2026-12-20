@@ -20,6 +20,11 @@ export type DockState = {
   reason: string;
   diff: string[];
   expanded: boolean;
+  // Seconds left before the engine's approval timeout (docs/04 rule 7), set
+  // from the request's timeout_s and counted down by ui.tick. Null/undefined
+  // when the engine named no timeout.
+  remainingS?: number | null;
+  deadlineMs?: number | null;
 };
 
 // why: 12 is the collapsed height the plan fixes -- enough of the diff to
@@ -50,7 +55,11 @@ function diffRole(text: string): Role {
 export function renderDock(dock: DockState, glyphs: Glyphs = ASCII_GLYPHS): Line[] {
   // `warn`, not `accent`: a pending approval is the one thing on screen that
   // waits on the user, and it should read as such.
-  const header: Line = { text: `approval: ${dock.summary} (${dock.reason})`, role: "warn" };
+  const countdown = typeof dock.remainingS === "number" ? ` [${dock.remainingS}s]` : "";
+  const header: Line = {
+    text: `approval: ${dock.summary} (${dock.reason})${countdown}`,
+    role: "warn",
+  };
   const hint: Line = {
     text: dock.expanded
       ? "Tab collapse | Alt+Y approve | Alt+N reject"
