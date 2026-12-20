@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from kraken.harness import approval, audit, run, taint
+from kraken.harness import approval, args as args_check, audit, run, taint
 from kraken.tools import ToolSpec
 
 
@@ -84,6 +84,12 @@ def execute_tool(
     spec = specs.get(call.name)
     if spec is None:
         return _skip(call, audit_trail, f"unknown tool {call.name!r}")
+
+    # A call that does not fit the declaration is refused before approval and
+    # before any process starts: the schema is all the model was shown.
+    problem = args_check.validate_arguments(spec.schema, call.arguments)
+    if problem is not None:
+        return _skip(call, audit_trail, f"invalid arguments: {problem}")
 
     # A guard is a refusal by space, not by text: it may look at where a path
     # resolves and must never read the command string. It runs before approval

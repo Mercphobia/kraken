@@ -207,6 +207,15 @@ Every tool call goes through one wrapper and one record.
   rebuilds them from the journal. The loop hands the turn's messages back in
   `TurnResult.history`, already compacted when the window pressed, so
   compaction now works across turns too.
+- **Retries.** `provider.retries` (default 0) retries a provider error inside
+  the turn; every attempt is written as `provider.retry` with its status and
+  body, and a fragment already streamed to the client is never retried.
+- **Strict arguments.** A call that does not fit its declared schema is
+  refused before approval and before any process starts
+  (`tool.skipped` reason `invalid arguments: arguments.field: ...`).
+- **Schema version.** The opening journal record carries `schema: 1`; a journal
+  that names another number is refused with both numbers spelled out, and
+  `kraken verify` / `/verify` print that reason after the broken index.
 - **Timeouts.** An approval ask carries `timeout_s`; the dock counts it down
   and closes itself with a line at zero, and the engine records that case as
   `timeout` rather than `no_answer`. A slash that is never answered fails its
