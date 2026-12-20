@@ -227,7 +227,9 @@ meant to be used:
 - **`knowledge`**: project claims with retraction; only live claims enter the
   prompt.
 - **`memory`**: cross-session facts about the user (or the agent's own notes),
-  quota'd.
+  quota'd. Memory and knowledge are read at the start of every turn, so a fact
+  saved during one turn is in the system prompt of the next one -- no restart,
+  and every new process sees it on disk (`~/.config/kraken/memory.json`).
 - **`skill_manage` / `skill_view`**: procedures kept on disk and loaded on
   demand.
 - The example `agent.style` tells the model to write down what will matter

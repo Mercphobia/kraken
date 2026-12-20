@@ -996,3 +996,43 @@ def test_recall_slash_searches_past_sessions(tmp_path: Path) -> None:
     assert empty["ok"] is False
     nothing = _serve_home(home, [_slash("recall", "zzz not there")])[-1]
     assert nothing["stdout"] == "no matches in past sessions"
+
+
+def test_memory_saved_in_one_turn_reaches_the_prompt_of_the_next(tmp_path: Path) -> None:
+    # A fact the agent writes for itself has to reach the model without a
+    # restart: the prompt is rebuilt at the start of each turn (docs/05).
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c1",
+                    name="memory",
+                    arguments={"action": "add", "target": "user", "fact": "drinks kopi tubruk"},
+                ),
+                ToolCall(
+                    id="c2",
+                    name="knowledge",
+                    arguments={
+                        "action": "add",
+                        "text": "deploys run from /srv",
+                        "source": "test",
+                        "session": "s1",
+                    },
+                ),
+            ],
+        ),
+        Reply(text="noted"),
+        Reply(text="second"),
+    ]
+    home, _sink, provider, srv = _two_turn_server(tmp_path, script)
+    assert srv.serve(iter([prompt("remember: I drink kopi tubruk"), prompt("what do I drink?")])) == 0
+
+    first_system = provider.seen[0][0]["content"]
+    later_system = provider.seen[-1][0]["content"]
+    assert "kopi tubruk" not in first_system
+    assert "kopi tubruk" in later_system, "memory from the earlier turn is in the next prompt"
+    assert "deploys run from /srv" in later_system
+    # the fact is on disk too: a fresh process sees it
+    memory_file = home / "memory.json"
+    assert "kopi tubruk" in memory_file.read_text(encoding="utf-8")

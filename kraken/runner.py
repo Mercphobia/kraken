@@ -159,18 +159,30 @@ def build_loop(
     # here because this is the one place a turn's prompt is assembled. Before
     # this, `memory` and `knowledge` could be written but never reached the
     # model, so section 5 and 6 were always empty.
-    memory = MemoryStore(Path(home) / "memory.json").all_facts()
-    knowledge = [
-        (claim.state, claim.text)
-        for claim in KnowledgeStore(Path(home) / "knowledge.json", clock).query()
-    ]
-    system = build_from_config(
-        config,
-        identity=identity_for(config).text,
-        environment={key: value for key, value in environment.items() if value},
-        memory=memory,
-        knowledge=knowledge,
-    )
+    identity_text = identity_for(config).text
+    prompt_environment = {key: value for key, value in environment.items() if value}
+
+    def build_prompt() -> str:
+        """The system prompt for a turn, rebuilt at the start of each turn.
+
+        Memory and knowledge are read fresh here: a fact the agent saved with
+        the memory or knowledge tool during one turn has to reach the model in
+        the next one without restarting the engine. Identity and environment
+        stay as the session opened with -- identity changes go through the
+        pinned-hash approval, not through a silent re-read.
+        """
+        return build_from_config(
+            config,
+            identity=identity_text,
+            environment=prompt_environment,
+            memory=MemoryStore(Path(home) / "memory.json").all_facts(),
+            knowledge=[
+                (claim.state, claim.text)
+                for claim in KnowledgeStore(Path(home) / "knowledge.json", clock).query()
+            ],
+        )
+
+    system = build_prompt()
     budget_limits = (
         _limit(config, "budget.max_tokens_per_turn", DEFAULT_TOKENS),
         _limit(config, "budget.max_tool_calls_per_turn", DEFAULT_TOOL_CALLS),
@@ -204,6 +216,7 @@ def build_loop(
         ),
         tools=wire_tools,
         system=system,
+        prompt_builder=build_prompt,
         window_tokens=window_tokens,
         tainted=lambda: taint_state.on,
     )
