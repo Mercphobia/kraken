@@ -238,8 +238,9 @@ def test_every_subcommand_in_the_plan_exists() -> None:
         "usage",
         "doctor",
     }
-    # `config` is the one addition beyond the plan's fixed vocabulary.
-    assert names == plan | {"config"}
+    # `config` prints the resolved config; `cron` is the scheduler's side of
+    # the plan's promise that cron runs fixed commands (docs/11, M7).
+    assert names == plan | {"config", "cron"}
     assert plan <= names
 
 
@@ -573,3 +574,51 @@ def test_usage_refuses_a_bad_session_id_and_names_a_broken_journal(
     code = cli.main(["--home", str(tmp_path), "usage", "--session", "../evil"])
     assert code == 2
     assert "invalid session id" in capsys.readouterr().err
+
+
+def test_cron_list_prints_schedules(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from kraken.cron import CronStore
+
+    home = config_home(tmp_path / "kh")
+    CronStore(home / "cron.json").add("30 10 * * *", "echo hi")
+    code = cli.main(["--home", str(home), "cron", "list"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "30 10 * * * echo hi" in out
+
+
+def test_cron_tick_runs_due_jobs_and_says_which_ran(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kraken.cron import CronStore
+
+    home = config_home(tmp_path / "kh")
+    path = home / "config.toml"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('approval = "ask"', 'approval = "auto"'),
+        encoding="utf-8",
+    )
+    target = tmp_path / "ticked.txt"
+    CronStore(home / "cron.json").add("30 10 * * *", f"touch {target}")
+
+    code = cli.main(
+        ["--home", str(home), "cron", "tick", "--now", "2026-12-20T10:30:00"]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "ran 30 10 * * * touch" in out
+    assert target.exists()
+
+
+def test_cron_tick_says_when_a_job_could_not_ask(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kraken.cron import CronStore
+
+    home = config_home(tmp_path / "kh")
+    CronStore(home / "cron.json").add("30 10 * * *", "echo nope")
+    code = cli.main(["--home", str(home), "cron", "tick", "--now", "2026-12-20T10:30:00"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "not run" in out
+    assert "approval_unavailable" in out

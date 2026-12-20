@@ -439,6 +439,17 @@ def build_parser() -> argparse.ArgumentParser:
     anchor.add_argument("--principal", default="op")
     anchor.set_defaults(func=run_anchor)
 
+    cron = sub.add_parser("cron", help="list schedules, or fire the due ones once")
+    cron.add_argument("action", choices=["list", "tick"])
+    cron.add_argument("--json", action="store_true")
+    cron.add_argument(
+        "--now",
+        type=_datetime,
+        default=None,
+        help="tick as if it were this moment (ISO 8601), for testing",
+    )
+    cron.set_defaults(func=run_cron)
+
     run = sub.add_parser("run", help="send one prompt through the engine")
     # Optional so `echo "..." | kraken run` reads the prompt from stdin, which is
     # what makes it usable from a script and from a shell pipeline.
@@ -479,6 +490,54 @@ def run_anchor(args) -> int:
     )
     written = write_anchor(home, signed)
     print(f"anchored {args.session}: count={signed.count} head={signed.head[:12]} -> {written}")
+    return 0
+
+
+def _datetime(text: str):
+    """argparse type: an ISO 8601 timestamp for `cron tick --now`."""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"not an ISO 8601 time: {text!r}") from error
+
+
+def run_cron(args) -> int:
+    """`kraken cron list` prints schedules; `kraken cron tick` fires due ones.
+
+    Tick is what a system crontab entry calls every minute: it reads the jobs,
+    runs the due commands through the harness (no model in the path), and
+    prints a line per job. A job that needs approval fails with
+    approval_unavailable and does not run.
+    """
+    from datetime import datetime
+
+    from kraken.clock import SystemClock
+    from kraken.config import ConfigError, load_config
+    from kraken.cron import CronStore
+    from kraken.cronrun import tick
+
+    home = _home(args)
+    store = CronStore(home / "cron.json")
+    if args.action == "list":
+        for job in store.jobs():
+            print(f"{job.id} {store.crontab_line(job)}")
+        return 0
+    try:
+        config = load_config(home / "config.toml")
+    except ConfigError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    now = args.now if args.now is not None else datetime.now()
+    runs = tick(home, now, SystemClock(), config)
+    if args.json:
+        print(json.dumps([{"job": run.job.id, "ran": run.ran, "text": run.text} for run in runs]))
+    else:
+        for run in runs:
+            print(f"{run.job.id} {'ran' if run.ran else 'not run'} {store.crontab_line(run.job)}")
+            if not run.ran:
+                print(f"  {run.text}")
     return 0
 
 
