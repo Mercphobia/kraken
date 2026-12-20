@@ -46,11 +46,17 @@ the Rust binary still runs the engine.
 ## Configure
 
 ```sh
-mkdir -p ~/.config/kraken
-cp config.example.toml ~/.config/kraken/config.toml
-# edit base_url, model, api_key_env; then export the variable it names:
-export KRAKEN_API_KEY=...
+kraken setup                      # asks 4 questions (or --yes takes the defaults)
+kraken setup --base-url https://api.deepseek.com/v1 --model deepseek-chat \
+              --api-key-env DEEPSEEK_API_KEY --approval auto --yes
+export DEEPSEEK_API_KEY=...       # the variable named by api_key_env
 ```
+
+`setup` writes `config.toml` (every required key, commented) and a starter
+`IDENTITY.md` into the home, loads the result back with the same loader every
+command uses, and keeps existing files unless `--force`. `--no-identity`
+skips the identity file; `--json` prints the report as an object.
+`config.example.toml` in the repo is the same shape for reading.
 
 `KRAKEN_HOME=/some/dir` points every command at another home directory (the
 directory that holds `config.toml`, `sessions/`, `anchors/`, ...). The API key
@@ -71,6 +77,7 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 ## Commands
 
 ```
+kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto] [--force] [--yes]
 kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
 kraken sessions [--json] [--all]    list sessions, with turn counts

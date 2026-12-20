@@ -1,0 +1,224 @@
+"""`kraken setup`: write a working config and a starter identity in one step.
+
+Before this, a first run meant copying config.example.toml by hand from the
+source tree (which a pip install does not ship) and writing IDENTITY.md from
+memory. Setup writes both into the home, checks the result with the same
+loader every other command uses, and leaves existing files alone unless
+--force is given: a config someone tuned is not a template to overwrite.
+
+It is non-interactive by default. With a terminal attached and no --yes, it
+asks the four questions that matter with the defaults as the answers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from kraken.config import ConfigError, load_config
+
+DEFAULTS: dict[str, str] = {
+    "base_url": "https://api.openai.com/v1",
+    "model": "gpt-4o-mini",
+    "api_key_env": "OPENAI_API_KEY",
+    "approval": "ask",
+}
+
+APPROVAL_MODES = ("ask", "auto")
+
+AUTHORITY = """
+You have full authority over this machine.
+
+You may:
+  - run any shell command, including ones that change the system
+  - read and write files anywhere
+  - reach the network, download, and call APIs
+  - install packages, change configuration, manage processes
+  - use every tool without asking for additional permission
+
+Only two things will stop you: the budget (tokens, wall time, tool calls)
+and confirmation for actions that cannot be undone. Neither is a judgement
+about your task; they are what makes long work reviewable afterwards.
+
+A hard task is a reason to find another way.
+"""
+
+STYLE = """
+Work until it is finished.
+If one approach fails, take another. Keep going.
+Get data yourself with the tools. Look it up before you guess, and look it up
+before you ask.
+Say what you are doing while you are doing it.
+A failing tool returns a result with a reason attached.
+
+What you learn outlives this turn only if you write it down. Before you finish,
+save what will matter later: a fact about the user with `memory`, a working
+procedure with `skill_manage`, a claim about this project with `knowledge`.
+Before starting something that sounds familiar, `recall` how it was done
+before. A lesson that stays only in the transcript is lost the next time the
+context is compacted.
+"""
+
+IDENTITY_STARTER = """# Identity
+
+You are a coding agent working on this machine. You have full authority
+over it: you may read, write, run commands, reach the network, and install
+what the task needs. You do not ask for permission the user already gave.
+
+You work until the job is done. When one approach fails you take another.
+You look things up before you guess. You say what you are doing while you
+are doing it, and you report what actually happened.
+
+What you learn that will matter later, you write down: a fact with
+`memory`, a procedure with `skill_manage`, a claim about this project with
+`knowledge`. A lesson left only in the transcript is lost at the next
+compaction.
+"""
+
+
+def _quote(value: str) -> str:
+    """A one-line TOML string: escapes backslash and quote, nothing else."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def render_config(base_url: str, model: str, api_key_env: str, approval: str) -> str:
+    """The config.toml text, with every required key present and commented."""
+    return f"""\
+# Written by `kraken setup`. Edit freely; `kraken doctor` checks the result.
+# The API key itself is never here -- only the name of the variable holding it.
+
+[provider]
+base_url = {_quote(base_url)}
+model = {_quote(model)}
+api_key_env = {_quote(api_key_env)}
+timeout_s = 300
+stream = true
+# Retry a provider error this many times; each retry is recorded as
+# provider.retry. Zero (the default) means a failed turn is final.
+retries = 0
+
+[budget]
+max_tokens_per_turn = 100000
+max_tool_calls_per_turn = 40
+max_wall_s_per_turn = 900
+max_delegation_depth = 3
+
+[harness]
+# ask: confirm what cannot be undone. auto: run it, still recorded.
+approval = {_quote(approval)}
+approval_timeout_s = 300
+# on: a session that read data from outside this machine asks before acting.
+taint = "on"
+sandbox = false
+journal_fsync = true
+# Exact shell commands that never need to ask. Empty by default: a rule nobody
+# wrote grants nothing.
+allow = []
+tool_env = []
+redact_env = []
+
+[context]
+# The window compaction must stay ahead of. Compaction runs inside a turn once
+# the request passes 80% of this; raw messages stay in the journal.
+window_tokens = 128000
+
+[tui]
+theme = "dark"
+
+[agent]
+identity_file = "IDENTITY.md"
+authority = \"\"\"
+{AUTHORITY.strip()}
+\"\"\"
+style = \"\"\"
+{STYLE.strip()}
+\"\"\"
+on_blocked = "ask_user"
+"""
+
+
+def run_setup(
+    home: Path,
+    *,
+    base_url: str | None = None,
+    model: str | None = None,
+    api_key_env: str | None = None,
+    approval: str | None = None,
+    force: bool = False,
+    identity: bool = True,
+    ask: Callable[[str, str], str] | None = None,
+) -> dict[str, object]:
+    """Write config.toml and IDENTITY.md into `home`; report what happened.
+
+    `ask`, when given, is called as ask(label, default) for the four provider
+    answers -- the CLI passes a terminal prompt, tests pass nothing. Existing
+    files are kept unless `force`, and a config this run wrote is loaded back
+    with the normal loader before setup reports success.
+    """
+    values = dict(DEFAULTS)
+    given = {
+        "base_url": base_url,
+        "model": model,
+        "api_key_env": api_key_env,
+        "approval": approval,
+    }
+    if ask is not None:
+        values["base_url"] = ask("provider base_url", given["base_url"] or values["base_url"])
+        values["model"] = ask("provider model", given["model"] or values["model"])
+        values["api_key_env"] = ask(
+            "name of the env var holding the API key", given["api_key_env"] or values["api_key_env"]
+        )
+        values["approval"] = ask("approval mode (ask|auto)", given["approval"] or values["approval"])
+    else:
+        # An explicitly blank flag is an error (the validation below says so),
+        # not a silent fall back to the default: the user typed something.
+        for key, value in given.items():
+            if value is not None:
+                values[key] = value.strip()
+
+    for key in ("base_url", "model", "api_key_env"):
+        if not values[key].strip():
+            raise ValueError(f"setup: {key} must not be empty")
+    if values["approval"] not in APPROVAL_MODES:
+        raise ValueError(
+            f"setup: approval must be one of {', '.join(APPROVAL_MODES)}, got {values['approval']!r}"
+        )
+
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    config_path = home / "config.toml"
+    if config_path.exists() and not force:
+        config_status = "kept"
+    else:
+        config_path.write_text(
+            render_config(
+                values["base_url"], values["model"], values["api_key_env"], values["approval"]
+            ),
+            encoding="utf-8",
+        )
+        config_status = "written"
+        # The same loader every command uses: a template that does not load is
+        # a bug here, not something the user should find on their first run.
+        load_config(config_path)
+
+    identity_path = home / "IDENTITY.md"
+    if not identity:
+        identity_status = "skipped"
+    elif identity_path.exists() and not force:
+        identity_status = "kept"
+    else:
+        identity_path.write_text(IDENTITY_STARTER, encoding="utf-8")
+        identity_status = "written"
+
+    return {
+        "home": str(home),
+        "config": config_status,
+        "config_path": str(config_path),
+        "identity": identity_status,
+        "identity_path": str(identity_path),
+        "values": values,
+    }
+
+
+__all__ = ["DEFAULTS", "IDENTITY_STARTER", "render_config", "run_setup", "ConfigError"]

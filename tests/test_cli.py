@@ -239,8 +239,10 @@ def test_every_subcommand_in_the_plan_exists() -> None:
         "doctor",
     }
     # `config` prints the resolved config; `cron` is the scheduler's side of
-    # the plan's promise that cron runs fixed commands (docs/11, M7).
-    assert names == plan | {"config", "cron"}
+    # the plan's promise that cron runs fixed commands (docs/11, M7); `setup`
+    # is the first-run half of bootstrap: config.toml and IDENTITY.md written
+    # and loaded back before the user meets the engine.
+    assert names == plan | {"config", "cron", "setup"}
     assert plan <= names
 
 

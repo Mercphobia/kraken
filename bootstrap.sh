@@ -90,9 +90,9 @@ fi
 
 step "next steps"
 cat <<'EOF'
-  1. cp config.example.toml ~/.config/kraken/config.toml
-     (or export KRAKEN_HOME=/path/to/dir so that dir holds config.toml)
-  2. edit base_url and model, then export the variable named by api_key_env
+  1. .venv/bin/kraken setup           config.toml + IDENTITY.md, with defaults
+     (export KRAKEN_HOME=/path/to/dir to keep them somewhere else)
+  2. export the variable named by api_key_env
   3. .venv/bin/kraken doctor          verify the machine
   4. .venv/bin/kraken run "hello"     one turn in-process
      node tui/src/main.ts -- .venv/bin/kraken --stdio    the TUI

@@ -459,6 +459,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cron.set_defaults(func=run_cron)
 
+    setup = sub.add_parser("setup", help="write a working config.toml and IDENTITY.md")
+    setup.add_argument("--base-url", default=None)
+    setup.add_argument("--model", default=None)
+    setup.add_argument("--api-key-env", default=None)
+    setup.add_argument("--approval", choices=("ask", "auto"), default=None)
+    setup.add_argument("--force", action="store_true", help="overwrite existing files")
+    setup.add_argument("--no-identity", action="store_true", help="skip IDENTITY.md")
+    setup.add_argument("--yes", action="store_true", help="do not ask; take the flags/defaults")
+    setup.add_argument("--json", action="store_true")
+    setup.set_defaults(func=run_setup)
+
     run = sub.add_parser("run", help="send one prompt through the engine")
     # Optional so `echo "..." | kraken run` reads the prompt from stdin, which is
     # what makes it usable from a script and from a shell pipeline.
@@ -510,6 +521,51 @@ def _datetime(text: str):
         return datetime.fromisoformat(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(f"not an ISO 8601 time: {text!r}") from error
+
+
+def run_setup(args) -> int:
+    """`kraken setup`: write config.toml and IDENTITY.md into the home.
+
+    On a terminal (and without --yes) it asks the four answers that matter,
+    with defaults in brackets. Piped or scripted it takes the flags and the
+    defaults. Existing files are kept unless --force: someone's tuned config
+    is not a template to overwrite.
+    """
+    from kraken.config import ConfigError
+    from kraken.setup import run_setup as setup_home
+
+    home = _home(args)
+    ask = None
+    if sys.stdin.isatty() and not args.yes and not args.json:
+        def ask(label: str, default: str) -> str:
+            answer = input(f"{label} [{default}]: ").strip()
+            return answer or default
+
+    try:
+        report = setup_home(
+            home,
+            base_url=args.base_url,
+            model=args.model,
+            api_key_env=args.api_key_env,
+            approval=args.approval,
+            force=args.force,
+            identity=not args.no_identity,
+            ask=ask,
+        )
+    except (ValueError, ConfigError) as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False))
+    else:
+        print(f"config:   {report['config']} {report['config_path']}")
+        print(f"identity: {report['identity']} {report['identity_path']}")
+        if report["config"] == "written":
+            print("next:")
+            print(f"  export {report['values']['api_key_env']}=...")
+            print("  kraken doctor")
+            print('  kraken run "hello"')
+    return 0
 
 
 def run_cron(args) -> int:
