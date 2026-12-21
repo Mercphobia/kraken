@@ -334,3 +334,27 @@ def test_escape_on_the_first_step_cancels_without_writing(tmp_path: Path) -> Non
         os.close(master)
     assert b"setup cancelled" in out
     assert not (home / "config.toml").exists()
+
+
+def test_after_an_oauth_preset_the_screen_offers_the_login(tmp_path: Path) -> None:
+    import io
+
+    from kraken import oauth, setupui as ui
+
+    calls: list[str] = []
+    original = oauth.login
+    oauth.login = lambda home, name, **kwargs: calls.append(name) or {"access_token": "t"}  # type: ignore[assignment]
+    try:
+        declined = io.StringIO("n\n")
+        out = io.StringIO()
+        assert ui.offer_login(tmp_path, "nous", declined, out) is False
+        assert calls == []
+        assert "sign in to nous now" in out.getvalue()
+
+        accepted = io.StringIO("y\n")
+        out = io.StringIO()
+        assert ui.offer_login(tmp_path, "nous", accepted, out) is True
+        assert calls == ["nous"]
+        assert out.getvalue().count("sign in to nous now") == 1
+    finally:
+        oauth.login = original

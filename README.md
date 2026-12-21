@@ -151,7 +151,18 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
 ```
 
 - `kraken providers list [--json]` -- the chain in order, role, kind, model,
-  and whether the key variable is set (values never printed).
+  and the credential state (key set / secret stored / oauth; values never
+  printed).
+- `kraken providers add <preset> --model M [--name N] [--fallback]` appends a
+  `[providers.<name>]` table to `config.toml` (comments preserved, the result
+  is validated before it replaces the file); `--force` replaces an existing
+  table, `--fallback` also appends the name to `provider.fallbacks`.
+- `headers = ["Name: value", ...]` on `[provider]` (applies to the active one)
+  or on any `[providers.<name>]` table adds request headers -- OpenRouter's
+  `HTTP-Referer`/`X-Title`, a gateway tenant header.
+- `kraken doctor --probe` sends one `ping` through the provider and reports
+  the reply class (`probe answered` / `probe refused` / `probe empty`) with
+  the provider's own words; plain `kraken doctor` stays offline.
 - `kraken run --provider claude "..."` or `KRAKEN_PROVIDER=claude` picks a
   table for one run; `KRAKEN_PROVIDER=echo` keeps the scripted provider.
 - Failover: retry the active provider (`retries`, per provider) then move to
@@ -208,6 +219,8 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 ```
 kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto] [--force] [--yes]
 kraken skills list | kraken skills install [--force] [--json]
+kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback]
+kraken auth login nous | kraken auth status | kraken auth logout nous
 kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
 kraken sessions [--json] [--all]    list sessions, with turn counts

@@ -563,7 +563,41 @@ def run(
         sink.flush()
         return 2
     _print_report(report, sink)
+    preset_name = report.get("preset")
+    api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
+    if api.get("status") == "oauth" and isinstance(preset_name, str) and preset_name:
+        offer_login(home, preset_name, source, sink)
     return 0
+
+
+def offer_login(home: Path, name: str, source, sink) -> bool:
+    """After an oauth preset is written, offer the device-code sign-in.
+
+    Answers n (or anything but y/yes) and returns False; a login that fails
+    prints the OAuthError and returns False -- setup already succeeded, so
+    this is a follow-up, not a failure the exit code should carry.
+    """
+    from kraken import oauth
+
+    sink.write(f"sign in to {name} now with a device code? [y/N]: ")
+    sink.flush()
+    try:
+        answer = source.readline()
+    except OSError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        return False
+    try:
+        oauth.login(
+            home,
+            name,
+            output=lambda line: (sink.write(line + "\n"), sink.flush()),
+        )
+    except oauth.OAuthError as error:
+        sink.write(f"{error}\n")
+        sink.flush()
+        return False
+    return True
 
 
 def _print_report(report: dict[str, object], sink) -> None:
@@ -597,4 +631,15 @@ def _print_report(report: dict[str, object], sink) -> None:
     sink.flush()
 
 
-__all__ = ["ASCII", "STEPS", "UNICODE", "Wizard", "draw", "glyphs", "provider_rows", "read_key", "run"]
+__all__ = [
+    "ASCII",
+    "STEPS",
+    "UNICODE",
+    "Wizard",
+    "draw",
+    "glyphs",
+    "offer_login",
+    "provider_rows",
+    "read_key",
+    "run",
+]

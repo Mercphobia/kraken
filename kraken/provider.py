@@ -124,6 +124,9 @@ class ProviderSpec:
     # "api_key": the key comes from env/<home>/secrets.env; "oauth": from the
     # token cache written by `kraken auth login <name>`.
     auth: str = "api_key"
+    # Extra request headers as "Name: value" lines (provider.headers or
+    # providers.<name>.headers); a provider's own value wins over the default.
+    headers: tuple[str, ...] = ()
 
 
 def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpec]:
@@ -147,7 +150,9 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
             # fields) or for the call knobs of a fallback; then the default.
             if value is None and key in ("base_url", "api_key_env", "kind", "auth"):
                 value = preset.get(key)
-            if value is None and (index == 0 or key in ("timeout_s", "stream", "retries")):
+            if value is None and (
+                index == 0 or key in ("timeout_s", "stream", "retries", "headers")
+            ):
                 value = config.get(f"provider.{key}")
             return default if value is None else value
 
@@ -162,6 +167,7 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
                 stream=bool(pick("stream", True)),
                 retries=int(str(pick("retries", 0))),
                 auth=str(pick("auth", "api_key")),
+                headers=tuple(str(item) for item in (pick("headers", []) or [])),
             )
         )
     return specs
@@ -311,6 +317,7 @@ class OpenAIProvider:
         self.retries = spec.retries
         self.api_key = api_key
         self.record = record
+        self.headers = header_pairs(spec.headers)
 
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
         body: dict[str, object] = {
@@ -327,6 +334,7 @@ class OpenAIProvider:
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
+                **self.headers,
             },
             method="POST",
         )
@@ -915,6 +923,7 @@ class AnthropicProvider:
         self.retries = spec.retries
         self.api_key = api_key
         self.record = record
+        self.headers = header_pairs(spec.headers)
 
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
         system, messages = _anthropic_messages(req.messages)
@@ -936,6 +945,7 @@ class AnthropicProvider:
                 "Content-Type": "application/json",
                 "x-api-key": self.api_key,
                 "anthropic-version": ANTHROPIC_VERSION,
+                **self.headers,
             },
             method="POST",
         )
@@ -979,6 +989,16 @@ class AnthropicProvider:
         except json.JSONDecodeError as error:
             raise ProviderError(f"invalid JSON from provider: {raw[:500]}") from error
         yield from _reply_events(_anthropic_reply(payload, raw))
+
+
+def header_pairs(lines: Iterable[str]) -> dict[str, str]:
+    """Parse "Name: value" lines into request headers (last one wins)."""
+    pairs: dict[str, str] = {}
+    for line in lines:
+        name, _, value = line.partition(":")
+        if name.strip() and value.strip():
+            pairs[name.strip()] = value.strip()
+    return pairs
 
 
 def _provider_key(spec: ProviderSpec, env: dict[str, str], home: Path | None) -> str:

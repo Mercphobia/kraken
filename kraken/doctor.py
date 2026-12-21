@@ -164,6 +164,7 @@ def run(
     home: Path | None = None,
     env: Mapping[str, str] | None = None,
     terminal: TerminalInfo | None = None,
+    probe: bool = False,
 ) -> Report:
     report = Report()
 
@@ -195,6 +196,8 @@ def run(
 
     _journal_check(report, home_path)
     _provider_check(report, config, env, home_path)
+    if probe:
+        _probe_check(report, config, env, home_path)
     _harness_check(report, config, home_path, env)
 
     return report
@@ -362,6 +365,48 @@ def _provider_check(
             "sse" if provider.streaming else "emulated",
             "provider.stream = " + ("true" if provider.streaming else "false"),
         )
+
+
+def _probe_check(
+    report: Report,
+    config: Config | None,
+    env: Mapping[str, str] | None,
+    home: Path | None,
+) -> None:
+    """One real completion through the provider: does the model answer?
+
+    Runs only with `kraken doctor --probe`: it spends tokens and needs the
+    network, so the offline doctor never calls the model. The reply is
+    classified by `probe_status`, the provider's own words stay in the
+    detail, and a ProviderError is reported as a failed probe instead of
+    being raised through the doctor.
+    """
+    if config is None:
+        report.add("probe", "missing", "not configured: no readable config")
+        return
+    environ = dict(os.environ) if env is None else dict(env)
+    try:
+        chain = build_chain(config, environ, home=home)
+    except ProviderError as error:
+        report.add("probe", "missing", str(error))
+        return
+    provider = chain[0]
+    name = getattr(provider, "name", type(provider).__name__)
+    model = getattr(provider, "model", "echo")
+    from kraken.provider import CompletionRequest, collect
+
+    try:
+        reply = collect(
+            provider.stream(
+                CompletionRequest(messages=[{"role": "user", "content": "ping"}])
+            )
+        )
+    except ProviderError as error:
+        report.add("probe", "missing", f"{name}: {error}")
+        return
+    status = probe_status(reply.text)
+    snippet = reply.text.strip().replace("\n", " ")[:80]
+    report.add("probe", status, f"{name} {model}: {snippet}" if snippet else f"{name} {model}: (empty)")
 
 
 def probe_status(text: str) -> str:

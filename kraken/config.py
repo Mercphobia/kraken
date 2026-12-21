@@ -54,6 +54,9 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
         "name": "default",
         "fallbacks": [],
         "kind": "openai",
+        # Extra request headers, "Name: value" each (OpenRouter's HTTP-Referer
+        # and X-Title, a gateway's tenant header). Empty by default.
+        "headers": [],
     },
     # why: 128k tokens is the smallest window among the models this targets, so
     # compaction starts early enough for every config that names one of them
@@ -88,6 +91,7 @@ KINDS: dict[str, str] = {
     "provider.name": "str",
     "provider.fallbacks": "strlist",
     "provider.kind": "str",
+    "provider.headers": "strlist",
 }
 
 # [providers.<name>] tables: the same provider vocabulary as [provider], one
@@ -104,10 +108,12 @@ PROVIDER_TABLE_KINDS: dict[str, str] = {
     "timeout_s": "posint",
     "stream": "bool",
     "retries": "count",
+    "headers": "strlist",
 }
 PROVIDER_TABLE_REQUIRED = ("base_url", "model", "api_key_env")
 PROVIDER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 AUTH_MODES = ("api_key", "oauth")
+HEADER_LINE = re.compile(r"^[A-Za-z0-9-]+:\s*\S.*$")
 
 # Only two modes: `never` behaved exactly like `auto` while recording a
 # different story, and two names for one behaviour is a trap.
@@ -237,6 +243,9 @@ def _validate(values: dict[str, ConfigValue]) -> None:
         if dotted in values:
             _check_kind(dotted, values[dotted], kind)
 
+    if "provider.headers" in values:
+        _check_headers("provider.headers", values["provider.headers"])
+
     mode = values.get("harness.approval")
     if mode not in APPROVAL_MODES:
         raise ConfigError(
@@ -281,6 +290,18 @@ def _validate(values: dict[str, ConfigValue]) -> None:
             )
 
 
+def _check_headers(dotted: str, value: ConfigValue) -> None:
+    """Each header is one "Name: value" line: no newlines, a token name."""
+    if not isinstance(value, list):
+        raise ConfigError(f"config: {dotted} must be a list of strings")
+    for item in value:
+        if not isinstance(item, str) or "\n" in item or "\r" in item or not HEADER_LINE.match(item):
+            raise ConfigError(
+                f"config: {dotted} entry {item!r} is not 'Name: value' (header names are "
+                "letters, digits and '-')"
+            )
+
+
 def _validate_providers(values: dict[str, ConfigValue]) -> dict[str, set[str]]:
     """Check every [providers.<name>] table; return name -> keys seen.
 
@@ -308,6 +329,8 @@ def _validate_providers(values: dict[str, ConfigValue]) -> dict[str, set[str]]:
         if key not in PROVIDER_TABLE_KINDS:
             raise ConfigError(f"config: unknown key {dotted}")
         _check_kind(dotted, values[dotted], PROVIDER_TABLE_KINDS[key])
+        if key == "headers":
+            _check_headers(dotted, values[dotted])
         tables.setdefault(name, set()).add(key)
     from kraken.provider_presets import PRESETS
 

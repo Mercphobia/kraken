@@ -199,7 +199,7 @@ def run_doctor(args: argparse.Namespace) -> int:
     # reads its config and journals there too, or it would diagnose the
     # default home while `sessions` lists another one.
     home = Path(args.home) if getattr(args, "home", None) else None
-    report = doctor_run(root, home=home)
+    report = doctor_run(root, home=home, probe=bool(getattr(args, "probe", False)))
     if args.json:
         print(
             json.dumps(
@@ -413,6 +413,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor = sub.add_parser("doctor", help="report platform and wiring state")
     doctor.add_argument("--json", action="store_true")
+    doctor.add_argument(
+        "--probe", action="store_true", help="send one ping through the provider and report the reply"
+    )
     doctor.set_defaults(func=run_doctor)
 
     knowledge = sub.add_parser("knowledge", help="list or retract learned claims")
@@ -467,8 +470,17 @@ def build_parser() -> argparse.ArgumentParser:
     skills.add_argument("--json", action="store_true")
     skills.set_defaults(func=run_skills)
 
-    providers = sub.add_parser("providers", help="list the provider chain from config")
-    providers.add_argument("action", choices=["list", "presets"], nargs="?", default="list")
+    providers = sub.add_parser("providers", help="list the chain, show presets, or add a table")
+    providers.add_argument("action", choices=["list", "presets", "add"], nargs="?", default="list")
+    providers.add_argument("preset", nargs="?", default=None, help="preset name for `add`")
+    providers.add_argument("--name", default=None, help="table name for `add` (default: the preset)")
+    providers.add_argument("--model", default=None, help="model for `add` (required)")
+    providers.add_argument("--base-url", default=None, help="override base_url for `add`")
+    providers.add_argument("--api-key-env", default=None, help="override api_key_env for `add`")
+    providers.add_argument("--kind", default=None, help="override kind (openai|anthropic) for `add`")
+    providers.add_argument("--auth", default=None, help="override auth (api_key|oauth) for `add`")
+    providers.add_argument("--fallback", action="store_true", help="also append it to provider.fallbacks")
+    providers.add_argument("--force", action="store_true", help="replace an existing table")
     providers.add_argument("--json", action="store_true")
     providers.set_defaults(func=run_providers)
 
@@ -759,6 +771,9 @@ def run_providers(args) -> int:
     from kraken.config import ConfigError, load_config
     from kraken.provider import resolve_specs
 
+    if args.action == "add":
+        return _providers_add(args)
+
     if args.action == "presets":
         from kraken.provider_presets import UNSUPPORTED, preset_rows
 
@@ -831,6 +846,140 @@ def run_providers(args) -> int:
             f"{row['name']:<16} {row['role']:<8} {row['kind']:<9} {row['model']} "
             f"at {row['base_url']} [{row['credential']}]"
         )
+    return EXIT_OK
+
+
+def _set_fallbacks(text: str, names: list[str]) -> str:
+    """Rewrite provider.fallbacks inside [provider]; insert it when absent."""
+    import re as _re
+
+    block = "fallbacks = [" + ", ".join(f'"{name}"' for name in names) + "]"
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "[provider]"), None)
+    if start is None:
+        raise ValueError("providers add: config has no [provider] section")
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if lines[index].lstrip().startswith("["):
+            end = index
+            break
+    for index in range(start + 1, end):
+        if _re.match(r"^\s*fallbacks\s*=", lines[index]):
+            lines[index] = block
+            return "\n".join(lines) + "\n"
+    lines.insert(start + 1, block)
+    return "\n".join(lines) + "\n"
+
+
+def _drop_table(text: str, header: str) -> str:
+    """Remove one [providers.<name>] block (header line up to the next header)."""
+    kept: list[str] = []
+    skipping = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped == header:
+            skipping = True
+            continue
+        if skipping and stripped.startswith("["):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
+def _providers_add(args) -> int:
+    """Append one [providers.<name>] table to config.toml; comments survive.
+
+    The file is edited as text (a config round-trip through tomllib would drop
+    every comment), then the result is loaded with the normal loader before it
+    replaces the file: a table that does not validate never lands.
+    """
+    import re as _re
+
+    from kraken.config import ConfigError, load_config
+    from kraken.provider_presets import PRESETS
+
+    home = _home(args)
+    path = home / "config.toml"
+    if not path.exists():
+        print(f"providers add: no config at {path} (run `kraken setup`)", file=sys.stderr)
+        return EXIT_BAD_CALL
+    preset = (args.preset or "").strip()
+    if preset and preset not in PRESETS:
+        print(
+            f"providers add: unknown preset {preset!r}; run `kraken providers presets`",
+            file=sys.stderr,
+        )
+        return EXIT_BAD_CALL
+    name = (args.name or preset or "").strip().lower()
+    if not name or not _re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", name):
+        print(
+            "providers add: name a preset or pass --name (lowercase letters, digits, - _)",
+            file=sys.stderr,
+        )
+        return EXIT_BAD_CALL
+    model = (args.model or "").strip()
+    if not model:
+        print("providers add: --model is required", file=sys.stderr)
+        return EXIT_BAD_CALL
+
+    text = path.read_text(encoding="utf-8")
+    header = f"[providers.{name}]"
+    exists = _re.search(rf"(?m)^{_re.escape(header)}\s*$", text) is not None
+    if exists and not args.force:
+        print(
+            f"providers add: {header} already exists (pass --force to replace it)",
+            file=sys.stderr,
+        )
+        return EXIT_BAD_CALL
+    if exists:
+        text = _drop_table(text, header)
+    lines = [header]
+    if preset:
+        lines.append(f'preset = "{preset}"')
+    lines.append(f'model = "{model}"')
+    for key, value in (
+        ("base_url", args.base_url),
+        ("api_key_env", args.api_key_env),
+        ("kind", args.kind),
+        ("auth", args.auth),
+    ):
+        if value:
+            lines.append(f'{key} = "{value}"')
+    updated = text.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n"
+    if args.fallback:
+        try:
+            current = list(load_config(path).get("provider.fallbacks") or [])
+        except ConfigError:
+            current = []
+        updated = _set_fallbacks(updated, [n for n in current if n != name] + [name])
+    tmp = path.with_name("config.toml.tmp")
+    tmp.write_text(updated, encoding="utf-8")
+    try:
+        load_config(tmp)
+    except ConfigError as error:
+        tmp.unlink(missing_ok=True)
+        print(str(error), file=sys.stderr)
+        return EXIT_BAD_CALL
+    tmp.replace(path)
+    if getattr(args, "json", False):
+        print(
+            json.dumps(
+                {
+                    "added": name,
+                    "preset": preset or None,
+                    "model": model,
+                    "fallback": bool(args.fallback),
+                }
+            )
+        )
+    else:
+        line = f"providers: added {name}"
+        if preset:
+            line += f" (preset {preset})"
+        if args.fallback:
+            line += ", appended to provider.fallbacks"
+        print(line)
     return EXIT_OK
 
 
