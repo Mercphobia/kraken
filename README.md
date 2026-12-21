@@ -58,7 +58,7 @@ with the same loader every command uses, and keeps existing files unless
 `--force`. `--no-identity` / `--no-skills` skip those parts; `--json` prints
 the report as an object.
 
-`--preset` takes any of the 44 provider presets (`kraken providers presets`):
+`--preset` takes any of the 41 provider presets (`kraken providers presets`):
 the interactive prompt prints the numbered roster with key-set status (the
 way `hermes` asks) and accepts a number or a name; the preset fills base_url,
 api_key_env and kind, so `--model` is the only other thing it needs
@@ -144,7 +144,7 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
 - `kind = "anthropic"` speaks the Messages API (`x-api-key`,
   `anthropic-version`, `tool_use` / `tool_result`, `input_json_delta`).
 
-Short form: `preset` names one of the Hermes provider entries (44 of them:
+Short form: `preset` names one of the Hermes provider entries (41 of them:
 openai, anthropic, gemini, deepseek, xai, groq, perplexity, nous, actual,
 xiaomi, openrouter, ai-gateway, kilocode, opencode-zen/go, commandcode,
 qwen-oauth, alibaba, alibaba-coding-plan, tencent-tokenhub/tokenplan, zai,
