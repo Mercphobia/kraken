@@ -93,6 +93,47 @@ image/video + adult fiction skills (adults only, local, consent-based). They are
   rule and require the authority phrases.
 `config.example.toml` in the repo is the same shape for reading.
 
+### More than one provider
+
+`[provider]` stays the inline single-provider block. Named tables add
+backends, in either wire dialect:
+
+```toml
+[provider]
+base_url = "https://api.deepseek.com/v1"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_KEY"
+name = "deepseek"                 # active table; "default" = inline block
+fallbacks = ["claude", "local"]   # tried in order, before any text streams
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com/v1"
+model = "deepseek-chat"
+api_key_env = "DEEPSEEK_KEY"
+
+[providers.claude]
+base_url = "https://api.anthropic.com/v1"
+model = "claude-sonnet-4-5"
+api_key_env = "ANTHROPIC_KEY"
+kind = "anthropic"
+
+[providers.local]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5-coder:7b"
+api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
+```
+
+- `kraken providers list [--json]` -- the chain in order, role, kind, model,
+  and whether the key variable is set (values never printed).
+- `kraken run --provider claude "..."` or `KRAKEN_PROVIDER=claude` picks a
+  table for one run; `KRAKEN_PROVIDER=echo` keeps the scripted provider.
+- Failover: retry the active provider (`retries`, per provider) then move to
+  the next fallback when nothing was streamed yet; each hop is journaled
+  (`provider.retry`, `provider.fallback`) and the switch sticks for the
+  session. All providers down = one `provider.error` with the last words.
+- `kind = "anthropic"` speaks the Messages API (`x-api-key`,
+  `anthropic-version`, `tool_use` / `tool_result`, `input_json_delta`).
+
 `KRAKEN_HOME=/some/dir` points every command at another home directory (the
 directory that holds `config.toml`, `sessions/`, `anchors/`, ...). The API key
 is never stored in a config file: `api_key_env` names an environment variable.

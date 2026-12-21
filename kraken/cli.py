@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -465,6 +466,11 @@ def build_parser() -> argparse.ArgumentParser:
     skills.add_argument("--json", action="store_true")
     skills.set_defaults(func=run_skills)
 
+    providers = sub.add_parser("providers", help="list the provider chain from config")
+    providers.add_argument("action", choices=["list"], nargs="?", default="list")
+    providers.add_argument("--json", action="store_true")
+    providers.set_defaults(func=run_providers)
+
     setup = sub.add_parser("setup", help="write a working config.toml and IDENTITY.md")
     setup.add_argument("--base-url", default=None)
     setup.add_argument("--model", default=None)
@@ -482,6 +488,8 @@ def build_parser() -> argparse.ArgumentParser:
     # what makes it usable from a script and from a shell pipeline.
     run.add_argument("prompt", nargs="?", default=None)
     run.add_argument("--json", action="store_true")
+    # One turn on a named [providers.<name>] table instead of the active one.
+    run.add_argument("--provider", default=None, metavar="NAME")
     run.set_defaults(func=run_prompt)
 
     return parser
@@ -644,6 +652,52 @@ def run_cron(args) -> int:
             if not run.ran:
                 print(f"  {run.text}")
     return 0
+
+
+def run_providers(args) -> int:
+    """`kraken providers list`: the chain from config, keys never printed.
+
+    Shows what `kraken run` would dial and in what order: the active provider
+    first, then fallbacks. `key` says whether the named environment variable is
+    set in this shell -- the one thing that decides if the entry can be built.
+    """
+    from kraken.config import ConfigError, load_config
+    from kraken.provider import resolve_specs
+
+    home = _home(args)
+    try:
+        config = load_config(home / "config.toml")
+        specs = resolve_specs(config)
+    except ConfigError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_BAD_CALL
+
+    rows = []
+    for index, spec in enumerate(specs):
+        rows.append(
+            {
+                "name": spec.name,
+                "role": "active" if index == 0 else "fallback",
+                "kind": spec.kind,
+                "model": spec.model,
+                "base_url": spec.base_url,
+                "api_key_env": spec.api_key_env,
+                "key_present": bool(os.environ.get(spec.api_key_env, "")),
+                "timeout_s": spec.timeout_s,
+                "stream": spec.stream,
+                "retries": spec.retries,
+            }
+        )
+    if getattr(args, "json", False):
+        print(json.dumps(rows, ensure_ascii=False))
+        return EXIT_OK
+    for row in rows:
+        key = "key set" if row["key_present"] else f"key missing ({row['api_key_env']})"
+        print(
+            f"{row['name']:<16} {row['role']:<8} {row['kind']:<9} {row['model']} "
+            f"at {row['base_url']} [{key}]"
+        )
+    return EXIT_OK
 
 
 def run_prompt(args) -> int:

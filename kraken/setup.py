@@ -120,6 +120,17 @@ stream = true
 # Retry a provider error this many times; each retry is recorded as
 # provider.retry. Zero (the default) means a failed turn is final.
 retries = 0
+# Multi-provider: kind = "openai" (default) or "anthropic"; name picks a
+# [providers.<name>] table as the active one; fallbacks lists the tables
+# tried in order when the active provider fails before any text streams.
+# kind = "openai"
+# name = "default"
+# fallbacks = []
+#
+# [providers.backup]
+# base_url = "https://api.backup.test/v1"
+# model = "backup-model"
+# api_key_env = "BACKUP_API_KEY"
 
 [budget]
 max_tokens_per_turn = 100000

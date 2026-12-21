@@ -16,6 +16,7 @@ environment variable that holds it.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,7 +46,15 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
     "agent": {"on_blocked": "ask_user"},
     # why: zero retries is the default -- a retry is a decision the operator
     # makes in config, and each one is recorded as provider.retry (docs/05)
-    "provider": {"retries": 0},
+    "provider": {
+        "retries": 0,
+        # Which named [providers.<name>] table is active, and which to try in
+        # order when it fails. "default" means "no named table": the inline
+        # [provider] block is the whole provider.
+        "name": "default",
+        "fallbacks": [],
+        "kind": "openai",
+    },
     # why: 128k tokens is the smallest window among the models this targets, so
     # compaction starts early enough for every config that names one of them
     "context": {"window_tokens": 128000},
@@ -76,7 +85,26 @@ KINDS: dict[str, str] = {
     "agent.on_blocked": "str",
     "context.window_tokens": "posint",
     "provider.retries": "count",
+    "provider.name": "str",
+    "provider.fallbacks": "strlist",
+    "provider.kind": "str",
 }
+
+# [providers.<name>] tables: the same provider vocabulary as [provider], one
+# table per backend. Three levels is the deepest this config goes
+# (providers.<name>.<key>); anything deeper is refused in _flatten.
+PROVIDER_KINDS = ("openai", "anthropic")
+PROVIDER_TABLE_KINDS: dict[str, str] = {
+    "base_url": "str",
+    "model": "str",
+    "api_key_env": "str",
+    "kind": "str",
+    "timeout_s": "posint",
+    "stream": "bool",
+    "retries": "count",
+}
+PROVIDER_TABLE_REQUIRED = ("base_url", "model", "api_key_env")
+PROVIDER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 # Only two modes: `never` behaved exactly like `auto` while recording a
 # different story, and two names for one behaviour is a trap.
@@ -130,6 +158,14 @@ def load_config(path: Path | None = None) -> Config:
     return Config(values=values, path=target)
 
 
+def _put(flat: dict[str, ConfigValue], dotted: str, value: object) -> None:
+    if not isinstance(value, (str, int, bool, list)):
+        raise ConfigError(f"config: {dotted} has unsupported type {type(value).__name__}")
+    if isinstance(value, list) and not all(isinstance(item, str) for item in value):
+        raise ConfigError(f"config: {dotted} must be a list of strings")
+    flat[dotted] = value
+
+
 def _flatten(raw: dict[str, object], target: Path) -> dict[str, ConfigValue]:
     flat: dict[str, ConfigValue] = {}
     for section, entries in raw.items():
@@ -137,15 +173,26 @@ def _flatten(raw: dict[str, object], target: Path) -> dict[str, ConfigValue]:
             # A top-level scalar has no section to live in, and guessing a
             # section for it would hide the author's mistake.
             raise ConfigError(f"config: {section!r} must be a section ([{section}]), not a value")
+        if section == "providers":
+            # Named provider tables: [providers.<name>] with the same scalar
+            # keys as [provider]. This is the one place three levels are legal.
+            for name, table in entries.items():
+                if not isinstance(table, dict):
+                    raise ConfigError(
+                        f"config: providers.{name} must be a table ([providers.{name}]), not a value"
+                    )
+                for key, value in table.items():
+                    if isinstance(value, dict):
+                        raise ConfigError(
+                            f"config: providers.{name}.{key} is nested deeper than "
+                            "providers.<name>.<key>"
+                        )
+                    _put(flat, f"providers.{name}.{key}", value)
+            continue
         for key, value in entries.items():
             if isinstance(value, dict):
                 raise ConfigError(f"config: {section}.{key} is nested deeper than two levels (nesting stops at two)")
-            dotted = f"{section}.{key}"
-            if not isinstance(value, (str, int, bool, list)):
-                raise ConfigError(f"config: {dotted} has unsupported type {type(value).__name__}")
-            if isinstance(value, list) and not all(isinstance(item, str) for item in value):
-                raise ConfigError(f"config: {dotted} must be a list of strings")
-            flat[dotted] = value
+            _put(flat, f"{section}.{key}", value)
     return flat
 
 
@@ -170,7 +217,11 @@ def _validate(values: dict[str, ConfigValue]) -> None:
     for section, defaults in OPTIONAL.items():
         known.update(f"{section}.{key}" for key in defaults)
 
+    provider_tables = _validate_providers(values)
+
     for dotted in values:
+        if dotted.startswith("providers."):
+            continue  # checked in _validate_providers, key by key
         if dotted not in known:
             raise ConfigError(f"config: unknown key {dotted}")
 
@@ -200,6 +251,78 @@ def _validate(values: dict[str, ConfigValue]) -> None:
         raise ConfigError(
             f"config: agent.on_blocked must be one of {', '.join(ON_BLOCKED)}, got {blocked!r}"
         )
+
+    active = values.get("provider.name", "default")
+    if active != "default" and active not in provider_tables:
+        raise ConfigError(
+            f"config: provider.name names {active!r}, which has no [providers.{active}] table"
+        )
+    kind = values.get("provider.kind")
+    if kind is not None and kind not in PROVIDER_KINDS:
+        raise ConfigError(
+            f"config: provider.kind must be one of {', '.join(PROVIDER_KINDS)}, got {kind!r}"
+        )
+    fallbacks = values.get("provider.fallbacks") or []
+    seen: set[str] = set()
+    for name in fallbacks:
+        if name in seen:
+            raise ConfigError(f"config: provider.fallbacks lists {name!r} twice")
+        seen.add(name)
+        if name == active:
+            raise ConfigError(
+                f"config: provider.fallbacks includes {name!r}, which is already the active provider"
+            )
+        if name not in provider_tables:
+            raise ConfigError(
+                f"config: provider.fallbacks names {name!r}, which has no [providers.{name}] table"
+            )
+
+
+def _validate_providers(values: dict[str, ConfigValue]) -> dict[str, set[str]]:
+    """Check every [providers.<name>] table; return name -> keys seen.
+
+    A table that is the active provider may lean on [provider] for the three
+    required fields (the merge happens in resolve_specs); every other table
+    has to be complete on its own, because a fallback is exactly the thing
+    that must work when the primary's values are in doubt.
+    """
+    tables: dict[str, set[str]] = {}
+    active = values.get("provider.name", "default")
+    for dotted in values:
+        if not dotted.startswith("providers."):
+            continue
+        rest = dotted[len("providers."):]
+        name, _, key = rest.partition(".")
+        if not PROVIDER_NAME.match(name) or not key:
+            raise ConfigError(
+                f"config: {dotted} is not a valid provider key (names are "
+                "lowercase letters, digits, - and _; shape is providers.<name>.<key>)"
+            )
+        if key == "api_key":
+            raise ConfigError(
+                f"config: {dotted} is not allowed; use providers.{name}.api_key_env"
+            )
+        if key not in PROVIDER_TABLE_KINDS:
+            raise ConfigError(f"config: unknown key {dotted}")
+        _check_kind(dotted, values[dotted], PROVIDER_TABLE_KINDS[key])
+        tables.setdefault(name, set()).add(key)
+    for name, keys in tables.items():
+        if name == active:
+            continue
+        for key in PROVIDER_TABLE_REQUIRED:
+            if key not in keys:
+                raise ConfigError(f"config: providers.{name} is missing required key providers.{name}.{key}")
+        if "kind" in keys and values[f"providers.{name}.kind"] not in PROVIDER_KINDS:
+            raise ConfigError(
+                f"config: providers.{name}.kind must be one of {', '.join(PROVIDER_KINDS)}, "
+                f"got {values[f'providers.{name}.kind']!r}"
+            )
+    if active in tables and "kind" in tables[active] and values[f"providers.{active}.kind"] not in PROVIDER_KINDS:
+        raise ConfigError(
+            f"config: providers.{active}.kind must be one of {', '.join(PROVIDER_KINDS)}, "
+            f"got {values[f'providers.{active}.kind']!r}"
+        )
+    return tables
 
 
 def _check_kind(dotted: str, value: ConfigValue, kind: str) -> None:

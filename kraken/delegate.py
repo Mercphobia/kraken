@@ -44,6 +44,7 @@ class Delegator:
         max_depth: int = MAX_DEPTH,
         window_tokens: int = 0,
         retries: int = 0,
+        fallbacks: list[object] | None = None,
         tainted=None,
     ) -> None:
         self._journal = journal
@@ -56,6 +57,7 @@ class Delegator:
         self._max_depth = max_depth
         self._window_tokens = window_tokens
         self._retries = retries
+        self._fallbacks = list(fallbacks or [])
         self._tainted = tainted
         self._depth = 0
 
@@ -89,6 +91,7 @@ class Delegator:
             system=self._system,
             window_tokens=self._window_tokens,
             retries=self._retries,
+            fallbacks=list(self._fallbacks),
             tainted=self._tainted,
         )
         self._depth += 1

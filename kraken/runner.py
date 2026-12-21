@@ -35,7 +35,7 @@ from kraken.knowledge import KnowledgeStore
 from kraken.loop import Budget, Loop
 from kraken.memory import MemoryStore
 from kraken.prompt import build_from_config, identity_for
-from kraken.provider import ProviderError, build_provider
+from kraken.provider import ProviderError, build_chain
 from kraken.session import SessionStore
 from kraken.skills import SkillStore
 from kraken.tools import CATALOG
@@ -87,9 +87,12 @@ def _secrets(config: Config, env: dict[str, str]) -> tuple[str, ...]:
     has no `token=` name for the name-based redactor to see.
     """
     names = _str_list(config, "harness.redact_env")
-    key_env = config.get("provider.api_key_env")
-    if isinstance(key_env, str) and key_env and key_env not in names:
-        names.append(key_env)
+    for dotted, key_env in config.values.items():
+        if dotted in ("provider.api_key_env",) or (
+            dotted.startswith("providers.") and dotted.endswith(".api_key_env")
+        ):
+            if isinstance(key_env, str) and key_env and key_env not in names:
+                names.append(key_env)
     return tuple(value for name in names if (value := env.get(name)))
 
 
@@ -111,6 +114,7 @@ def build_loop(
     approver=None,
     env: dict[str, str] | None = None,
     session=None,
+    fallbacks=None,
 ) -> tuple[Loop, Journal]:
     """Wire one loop for a single prompt. Every detail is injected.
 
@@ -126,6 +130,18 @@ def build_loop(
 
     mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
     source_env = env if env is not None else dict(os.environ)
+    # No provider handed in: build the whole chain from config, active first.
+    # A loop can still be built with no provider (prompt assembly, panels);
+    # the missing key is reported when a turn actually needs the model.
+    if provider is None:
+        try:
+            chain = build_chain(config, dict(source_env))
+        except ProviderError:
+            chain = []
+        if chain:
+            provider = chain[0]
+            fallbacks = chain[1:]
+    fallback_providers = list(fallbacks or [])
     taint_enabled = str(config.get("harness.taint") or "on") != "off"
     try:
         journal_records = journal.read_all()
@@ -211,6 +227,7 @@ def build_loop(
         max_depth=_limit(config, "budget.max_delegation_depth", 3),
         window_tokens=window_tokens,
         retries=retries,
+        fallbacks=fallback_providers,
         tainted=lambda: taint_state.on,
     )
     loop = Loop(
@@ -228,6 +245,7 @@ def build_loop(
         prompt_builder=build_prompt,
         window_tokens=window_tokens,
         retries=retries,
+        fallbacks=fallback_providers,
         tainted=lambda: taint_state.on,
     )
     return loop, journal
@@ -240,6 +258,7 @@ def run_once(
     env: dict[str, str] | None = None,
     provider=None,
     approver=None,
+    provider_name: str | None = None,
 ) -> TurnRun:
     """One prompt, one turn. Raises ConfigError/ProviderError with the real text.
 
@@ -248,9 +267,16 @@ def run_once(
     """
     environment = dict(os.environ) if env is None else env
     config = load_config(Path(home) / "config.toml")
+    fallbacks: list[object] = []
     if provider is None:
-        provider = build_provider(config, environment)
-    loop, journal = build_loop(config, home, provider, approver=approver, env=environment)
+        chain_env = dict(environment)
+        if provider_name:
+            chain_env["KRAKEN_PROVIDER"] = provider_name
+        chain = build_chain(config, chain_env)
+        provider, fallbacks = chain[0], chain[1:]
+    loop, journal = build_loop(
+        config, home, provider, approver=approver, env=environment, fallbacks=fallbacks
+    )
     result = loop.run(prompt)
     return TurnRun(
         session=journal.session,
@@ -273,7 +299,12 @@ def run_command(args, out=None, err=None) -> int:
 
     home = Path(args.home) if getattr(args, "home", None) else config_home()
     try:
-        result = run_once(text, home, env=dict(os.environ))
+        result = run_once(
+            text,
+            home,
+            env=dict(os.environ),
+            provider_name=getattr(args, "provider", None),
+        )
     except (ConfigError, ProviderError) as error:
         # The config's or the provider's own words, whole: a summary here is the
         # operator losing the one line that explains the failure.

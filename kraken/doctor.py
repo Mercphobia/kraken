@@ -32,7 +32,7 @@ from kraken.provider import (
     CassetteProvider,
     EchoProvider,
     ProviderError,
-    build_provider,
+    build_chain,
 )
 
 
@@ -334,10 +334,11 @@ def _provider_check(
         return
     environ = dict(os.environ) if env is None else dict(env)
     try:
-        provider = build_provider(config, environ)
+        chain = build_chain(config, environ)
     except ProviderError as error:
         report.add("provider", "missing", str(error))
         return
+    provider = chain[0]
     if isinstance(provider, CassetteProvider):
         report.add("provider", "ok", "cassette (recorded, no network)")
         report.add("stream", "n/a", "cassette replay has no live stream")
@@ -345,7 +346,11 @@ def _provider_check(
         report.add("provider", "ok", "echo (scripted, no model)")
         report.add("stream", "n/a", "echo has no wire to stream over")
     else:
-        report.add("provider", "ok", f"{provider.model} at {provider.base_url}")
+        detail = f"{provider.model} at {provider.base_url}"
+        if len(chain) > 1:
+            names = ", ".join(getattr(item, "name", "?") for item in chain[1:])
+            detail += f" (fallback: {names})"
+        report.add("provider", "ok", detail)
         # `stream = false` is a server that cannot do SSE: events are emitted
         # whole once the reply arrives, and the report says so rather than
         # claiming a stream nobody is receiving.

@@ -34,7 +34,7 @@ from kraken.journal import JournalError, new_id
 from kraken.knowledge import KnowledgeStore
 from kraken.loop import Loop
 from kraken.prompt import identity_for
-from kraken.provider import Provider, ProviderError, ToolCall, build_provider
+from kraken.provider import Provider, ProviderError, ToolCall, build_chain
 from kraken.replay import summarize
 from kraken.session import Session, SessionStore
 from kraken.tools import CATALOG, ToolSpec
@@ -212,12 +212,15 @@ class StdioServer:
         from kraken.harness import isolation as isolation_mod
 
         self._isolation = isolation_mod.detect(env=dict(os.environ)).mode
+        fallbacks: list[Provider] = []
         if self.provider is None:
             try:
-                self.provider = build_provider(self.config, dict(os.environ))
+                chain = build_chain(self.config, dict(os.environ))
             except ProviderError as error:
                 self._provider_error = str(error)
                 return
+            self.provider = chain[0]
+            fallbacks = chain[1:]
         home = self.home if self.home is not None else config_home()
         from kraken.runner import build_loop
 
@@ -230,6 +233,7 @@ class StdioServer:
                 approver=self._ask,
                 env=dict(os.environ),
                 session=self._session,
+                fallbacks=fallbacks,
             )
         except Exception as error:  # noqa: BLE001 - reported, never swallowed
             # A broken identity, config or session journal blocks the turn; it

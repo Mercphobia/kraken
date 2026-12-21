@@ -42,6 +42,12 @@ from kraken.provider import (
 )
 
 
+def _provider_name(provider: object) -> str:
+    """A name for the journal: the configured one when the provider has it."""
+    name = getattr(provider, "name", None)
+    return name if isinstance(name, str) and name else type(provider).__name__
+
+
 class Budget:
     """Per-turn ceilings. Every field is checked before each model call."""
 
@@ -121,6 +127,9 @@ class Loop:
     # How many times a provider error is retried inside one turn. 0 means a
     # failed turn is final; every retry is recorded as `provider.retry`.
     retries: int = 0
+    # Providers to try, in order, when the active one fails before any text
+    # was streamed (docs/05). A failover is recorded as `provider.fallback`.
+    fallbacks: list[Provider] = field(default_factory=list)
     # The window compaction has to stay ahead of, in tokens. 0 turns compaction
     # off: a caller that was handed no window number did not ask for it.
     window_tokens: int = 0
@@ -199,6 +208,8 @@ class Loop:
                 request = CompletionRequest(
                     messages=context.as_messages(), tools=context.tools
                 )
+                chain = [self.provider, *self.fallbacks]
+                index = 0
                 attempt = 0
                 while True:
                     # Text that already reached the client cannot be unsaid: a
@@ -213,30 +224,60 @@ class Loop:
                     try:
                         reply = collect(
                             _forward(
-                                self.provider.stream(request),
+                                chain[index].stream(request),
                                 sink if self.delta_sink is not None else None,
                             )
                         )
                         break
                     except ProviderError as error:
-                        if self.retries > attempt and not streamed["text"]:
+                        limit = getattr(chain[index], "retries", None)
+                        if not isinstance(limit, int):
+                            limit = self.retries
+                        if limit > attempt and not streamed["text"]:
                             attempt += 1
                             self.journal.append(
                                 "provider.retry",
                                 {
                                     "attempt": attempt,
                                     "turn": turn,
+                                    "provider": _provider_name(chain[index]),
                                     "message": str(error),
                                     "status": error.status,
                                     "body": error.body,
                                 },
                             )
                             continue
+                        # Failover before giving up: only when nothing was
+                        # streamed (a half-printed answer cannot be retracted)
+                        # and another provider is configured. The switch is
+                        # kept for the rest of the session, so a dead primary
+                        # is not dialled again on every turn.
+                        if not streamed["text"] and index + 1 < len(chain):
+                            self.journal.append(
+                                "provider.fallback",
+                                {
+                                    "from": _provider_name(chain[index]),
+                                    "to": _provider_name(chain[index + 1]),
+                                    "reason": str(error),
+                                    "status": error.status,
+                                    "turn": turn,
+                                },
+                            )
+                            index += 1
+                            attempt = 0
+                            self.provider = chain[index]
+                            self.fallbacks = chain[index + 1 :]
+                            continue
                         # The provider's own words go to the journal unedited.
                         # Adding a "sorry" around them is a filter with steps.
                         self.journal.append(
                             "provider.error",
-                            {"message": str(error), "body": error.body, "turn": turn},
+                            {
+                                "provider": _provider_name(chain[index]),
+                                "message": str(error),
+                                "body": error.body,
+                                "turn": turn,
+                            },
                         )
                         reason = "provider_error"
                         answer = str(error)

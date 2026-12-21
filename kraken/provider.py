@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from kraken.config import Config
+from kraken.config import Config, ConfigError
 
 
 @dataclass(frozen=True)
@@ -103,8 +103,59 @@ RECORD_ENV = "KRAKEN_RECORD"
 CASSETTE_ENV = "KRAKEN_CASSETTE"
 
 
+@dataclass(frozen=True)
+class ProviderSpec:
+    """One resolved backend: what was configured, with defaults applied.
+
+    `[provider]` contributes the base values; a named `[providers.<name>]`
+    table overrides them for the one it names. Fallbacks carry their own
+    base_url/model/api_key_env and inherit only timeout/stream/retries.
+    """
+
+    name: str
+    kind: str
+    base_url: str
+    model: str
+    api_key_env: str
+    timeout_s: int = 300
+    stream: bool = True
+    retries: int = 0
+
+
+def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpec]:
+    """The provider chain: the active backend followed by its fallbacks."""
+    fallback_names = [str(name) for name in (config.get("provider.fallbacks") or [])]
+    name = active or str(config.get("provider.name") or "default")
+    if name != "default" and config.get(f"providers.{name}.base_url") is None:
+        raise ConfigError(f"config: provider {name!r} has no [providers.{name}] table")
+    names = [name] + [other for other in fallback_names if other != name]
+    specs: list[ProviderSpec] = []
+    for index, entry in enumerate(names):
+        def pick(key: str, default: object = None) -> object:
+            value = config.get(f"providers.{entry}.{key}")
+            # The active provider inherits everything from [provider]; a
+            # fallback borrows only the knobs that are about how we call it.
+            if value is None and (index == 0 or key in ("timeout_s", "stream", "retries")):
+                value = config.get(f"provider.{key}")
+            return default if value is None else value
+
+        specs.append(
+            ProviderSpec(
+                name=entry,
+                kind=str(pick("kind", "openai")),
+                base_url=str(pick("base_url", "")).rstrip("/"),
+                model=str(pick("model", "")),
+                api_key_env=str(pick("api_key_env", "")),
+                timeout_s=int(str(pick("timeout_s", 300))),
+                stream=bool(pick("stream", True)),
+                retries=int(str(pick("retries", 0)))
+            )
+        )
+    return specs
+
+
 class Provider(Protocol):
-    """Implemented by OpenAIProvider, EchoProvider, and CassetteProvider."""
+    """Implemented by OpenAIProvider, AnthropicProvider, EchoProvider, CassetteProvider."""
 
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]: ...
 
@@ -234,12 +285,17 @@ class OpenAIProvider:
     no rewriting, no refusal repair.
     """
 
-    def __init__(self, config: Config, api_key: str, record: Path | None = None) -> None:
-        self.base_url = str(config.get("provider.base_url") or "").rstrip("/")
-        self.model = str(config.get("provider.model") or "")
-        timeout = config.get("provider.timeout_s")
-        self.timeout_s = timeout if isinstance(timeout, int) else 300
-        self.streaming = bool(config.get("provider.stream"))
+    def __init__(
+        self, config: Config | ProviderSpec, api_key: str, record: Path | None = None
+    ) -> None:
+        spec = config if isinstance(config, ProviderSpec) else resolve_specs(config)[0]
+        self.name = spec.name
+        self.kind = spec.kind
+        self.base_url = spec.base_url.rstrip("/")
+        self.model = spec.model
+        self.timeout_s = spec.timeout_s
+        self.streaming = spec.stream
+        self.retries = spec.retries
         self.api_key = api_key
         self.record = record
 
@@ -615,24 +671,332 @@ def parse_completion(payload: object, raw: str = "") -> Reply:
     )
 
 
-def build_provider(config: Config, env: dict[str, str]) -> Provider:
-    """Echo only when asked for it by name, HTTP otherwise.
+ANTHROPIC_VERSION = "2023-06-01"
+# Anthropic requires max_tokens on every request. The loop's own token budget
+# (budget.max_tokens_per_turn) is the real ceiling; this is the per-reply cap.
+ANTHROPIC_MAX_TOKENS = 8192
+_ANTHROPIC_STOP = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "tool_use": "tool_calls",
+    "max_tokens": "length",
+}
 
-    The choice is explicit (`KRAKEN_PROVIDER=echo`) rather than "no key, so
-    guess echo": a misconfigured deployment that silently echoed the user's own
-    prompt back would look like a model that agrees with everything.
+
+def _as_provider_error(error: Exception) -> ProviderError:
+    if isinstance(error, ProviderError):
+        return error
+    if isinstance(error, urllib.error.HTTPError):
+        detail = error.read().decode("utf-8", errors="replace")
+        return ProviderError(f"HTTP {error.code}: {detail}", status=error.code, body=detail)
+    if isinstance(error, urllib.error.URLError):
+        return ProviderError(f"transport: {error.reason}")
+    return ProviderError(f"transport: {error}")
+
+
+def _anthropic_messages(
+    messages: list[dict[str, object]],
+) -> tuple[str, list[dict[str, object]]]:
+    """OpenAI-shaped history -> (system string, Anthropic messages).
+
+    Anthropic rules this maps onto: the system prompt is a top-level string;
+    roles alternate; tool results are `tool_result` blocks inside a user
+    message; assistant tool calls are `tool_use` blocks. Consecutive blocks
+    for one role are merged, which is what a multi-tool loop produces.
     """
-    if env.get("KRAKEN_PROVIDER", "") == "echo":
-        return EchoProvider()
+    system_parts: list[str] = []
+    out: list[dict[str, object]] = []
+
+    def push(role: str, blocks: list[dict[str, object]]) -> None:
+        if out and out[-1]["role"] == role:
+            previous = out[-1]["content"]
+            if isinstance(previous, list):
+                out[-1]["content"] = [*previous, *blocks]
+                return
+        out.append({"role": role, "content": blocks})
+
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            system_parts.append(str(message.get("content") or ""))
+        elif role == "assistant":
+            blocks: list[dict[str, object]] = []
+            text = str(message.get("content") or "")
+            if text:
+                blocks.append({"type": "text", "text": text})
+            for call in message.get("tool_calls") or []:
+                if not isinstance(call, dict):
+                    continue
+                function = call.get("function") or {}
+                raw_args = function.get("arguments") if isinstance(function, dict) else "{}"
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                except json.JSONDecodeError:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {}
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": str(call.get("id") or ""),
+                        "name": str(function.get("name") or "") if isinstance(function, dict) else "",
+                        "input": args,
+                    }
+                )
+            push("assistant", blocks or [{"type": "text", "text": ""}])
+        elif role == "tool":
+            blocks = [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": str(message.get("tool_call_id") or ""),
+                    "content": str(message.get("content") or ""),
+                }
+            ]
+            push("user", blocks)
+        else:
+            content = message.get("content")
+            text = content if isinstance(content, str) else json.dumps(content)
+            push("user", [{"type": "text", "text": text}])
+    return "\n\n".join(part for part in system_parts if part), out
+
+
+def _anthropic_tools(tools: list[dict[str, object]]) -> list[dict[str, object]]:
+    """OpenAI function tools -> Anthropic tool definitions (input_schema)."""
+    out: list[dict[str, object]] = []
+    for tool in tools:
+        if tool.get("type") != "function":
+            continue
+        function = tool.get("function") or {}
+        if not isinstance(function, dict):
+            continue
+        out.append(
+            {
+                "name": str(function.get("name") or ""),
+                "description": str(function.get("description") or ""),
+                "input_schema": function.get("parameters")
+                or {"type": "object", "properties": {}},
+            }
+        )
+    return out
+
+
+def _anthropic_reply(payload: object, raw: str = "") -> Reply:
+    if not isinstance(payload, dict):
+        raise ProviderError(f"provider answer is not an object: {raw[:200]}")
+    content = payload.get("content")
+    if not isinstance(content, list):
+        raise ProviderError(f"provider answer has no content list: {raw[:200]}")
+    texts: list[str] = []
+    calls: list[ToolCall] = []
+    for index, block in enumerate(content):
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text":
+            texts.append(str(block.get("text") or ""))
+        elif block.get("type") == "tool_use":
+            raw_input = block.get("input")
+            calls.append(
+                ToolCall(
+                    id=str(block.get("id") or f"call_{index}"),
+                    name=str(block.get("name") or ""),
+                    arguments=raw_input if isinstance(raw_input, dict) else {},
+                )
+            )
+    usage_raw = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    usage = Usage(
+        prompt_tokens=int(usage_raw.get("input_tokens") or 0),
+        completion_tokens=int(usage_raw.get("output_tokens") or 0),
+    )
+    stop_reason = str(payload.get("stop_reason") or "end_turn")
+    return Reply(
+        text="".join(texts),
+        tool_calls=calls,
+        usage=usage,
+        stop_reason=_ANTHROPIC_STOP.get(stop_reason, "stop"),
+    )
+
+
+def _anthropic_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
+    """Anthropic SSE -> the same events the loop already assembles."""
+    prompt_tokens = 0
+    completion_tokens = 0
+    stop_reason = "end_turn"
+    for raw in lines:
+        line = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, bytes) else str(raw).strip()
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data:
+            continue
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError as error:
+            raise ProviderError(f"invalid SSE line from provider: {line[:200]}") from error
+        if not isinstance(payload, dict):
+            continue
+        kind = payload.get("type")
+        if kind == "message_start":
+            message = payload.get("message") or {}
+            usage = message.get("usage") if isinstance(message, dict) else {}
+            if isinstance(usage, dict):
+                prompt_tokens = int(usage.get("input_tokens") or 0)
+                completion_tokens = int(usage.get("output_tokens") or 0)
+        elif kind == "content_block_start":
+            index = int(payload.get("index") or 0)
+            block = payload.get("content_block") or {}
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                yield ToolCallDelta(
+                    index=index,
+                    id=str(block.get("id") or ""),
+                    name=str(block.get("name") or ""),
+                )
+        elif kind == "content_block_delta":
+            index = int(payload.get("index") or 0)
+            delta = payload.get("delta") or {}
+            if not isinstance(delta, dict):
+                continue
+            if delta.get("type") == "text_delta":
+                yield TextDelta(str(delta.get("text") or ""))
+            elif delta.get("type") == "input_json_delta":
+                yield ToolCallDelta(index=index, arguments=str(delta.get("partial_json") or ""))
+        elif kind == "message_delta":
+            delta = payload.get("delta") or {}
+            if isinstance(delta, dict) and delta.get("stop_reason"):
+                stop_reason = str(delta["stop_reason"])
+            usage = payload.get("usage") or {}
+            if isinstance(usage, dict) and "output_tokens" in usage:
+                completion_tokens = int(usage.get("output_tokens") or 0)
+        elif kind == "message_stop":
+            yield Usage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
+            yield Stop(_ANTHROPIC_STOP.get(stop_reason, "stop"))
+            return
+        elif kind == "error":
+            error = payload.get("error") or {}
+            if isinstance(error, dict):
+                raise ProviderError(
+                    f"stream error: {error.get('type', 'error')}: {error.get('message', '')}"
+                )
+            raise ProviderError(f"stream error: {payload}")
+    raise ProviderError("stream ended before the completion finished: ")
+
+
+class AnthropicProvider:
+    """Anthropic Messages API (POST {base_url}/messages), streaming or not.
+
+    Differences from OpenAI that this class absorbs: system is a top-level
+    string, tool calls are `tool_use` blocks (`input_json_delta` fragments on
+    the wire), tool results are `tool_result` blocks in a user message, and
+    the auth header is `x-api-key` plus `anthropic-version`.
+    """
+
+    def __init__(
+        self, config: Config | ProviderSpec, api_key: str, record: Path | None = None
+    ) -> None:
+        spec = config if isinstance(config, ProviderSpec) else resolve_specs(config)[0]
+        self.name = spec.name
+        self.kind = "anthropic"
+        self.base_url = spec.base_url.rstrip("/")
+        self.model = spec.model
+        self.timeout_s = spec.timeout_s
+        self.streaming = spec.stream
+        self.retries = spec.retries
+        self.api_key = api_key
+        self.record = record
+
+    def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
+        system, messages = _anthropic_messages(req.messages)
+        body: dict[str, object] = {
+            "model": self.model,
+            "max_tokens": ANTHROPIC_MAX_TOKENS,
+            "messages": messages,
+            "stream": self.streaming,
+        }
+        if system:
+            body["system"] = system
+        if req.tools:
+            body["tools"] = _anthropic_tools(req.tools)
+        encoded = json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(
+            f"{self.base_url}/messages",
+            data=encoded,
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": self.api_key,
+                "anthropic-version": ANTHROPIC_VERSION,
+            },
+            method="POST",
+        )
+        recorder = Recorder(self.record, body, self.api_key) if self.record is not None else None
+        try:
+            response = urllib.request.urlopen(request, timeout=self.timeout_s)
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")
+            if recorder is not None:
+                recorder.set_error(error.code, detail)
+                recorder.write()
+            raise ProviderError(
+                f"HTTP {error.code}: {detail}", status=error.code, body=detail
+            ) from error
+        except (urllib.error.URLError, *_TRANSPORT_ERRORS) as error:
+            raise _as_provider_error(error) from error
+
+        with response:
+            if self.streaming:
+                try:
+                    yield from _anthropic_stream(_feed(response, recorder))
+                except ProviderError:
+                    if recorder is not None:
+                        recorder.write()
+                    raise
+                if recorder is not None:
+                    recorder.write()
+                return
+            try:
+                raw = response.read().decode("utf-8", errors="strict")
+            except _TRANSPORT_ERRORS as error:
+                raise ProviderError(f"transport: {error}") from error
+            except UnicodeDecodeError as error:
+                raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
+
+        if recorder is not None:
+            recorder.set_body(raw)
+            recorder.write()
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise ProviderError(f"invalid JSON from provider: {raw[:500]}") from error
+        yield from _reply_events(_anthropic_reply(payload, raw))
+
+
+def build_chain(config: Config, env: dict[str, str]) -> list[Provider]:
+    """Every configured provider, active first, built and ready.
+
+    `KRAKEN_PROVIDER=<name>` picks a [providers.<name>] table, `echo` gives
+    the scripted provider, `KRAKEN_CASSETTE` replays a recording. Each
+    provider's key comes from its own api_key_env; a missing one is named in
+    the error rather than guessed at (echo stays opt-in).
+    """
+    override = env.get("KRAKEN_PROVIDER", "")
+    if override == "echo":
+        return [EchoProvider()]
     cassette = env.get(CASSETTE_ENV, "")
     if cassette:
-        return CassetteProvider.from_path(Path(cassette))
-    env_name = str(config.get("provider.api_key_env") or "KRAKEN_API_KEY")
-    api_key = env.get(env_name, "")
-    if not api_key:
-        raise ProviderError(
-            f"provider needs {env_name} in the environment; "
-            "set it, or set KRAKEN_PROVIDER=echo for a scripted provider"
-        )
+        return [CassetteProvider.from_path(Path(cassette))]
+    specs = resolve_specs(config, active=override or None)
     record = env.get(RECORD_ENV, "")
-    return OpenAIProvider(config, api_key, record=Path(record) if record else None)
+    providers: list[Provider] = []
+    for spec in specs:
+        api_key = env.get(spec.api_key_env, "")
+        if not api_key:
+            raise ProviderError(
+                f"provider {spec.name} needs {spec.api_key_env} in the environment; "
+                "set it, or set KRAKEN_PROVIDER=echo for a scripted provider"
+            )
+        klass = AnthropicProvider if spec.kind == "anthropic" else OpenAIProvider
+        providers.append(klass(spec, api_key, record=Path(record) if record else None))
+    return providers
+
+
+def build_provider(config: Config, env: dict[str, str]) -> Provider:
+    """The active provider (the chain's head); build_chain returns the rest."""
+    return build_chain(config, env)[0]

@@ -13,6 +13,27 @@ stream = true
 # Retry a provider error this many times; each retry is recorded as
 # provider.retry. Zero (the default) means a failed turn is final.
 retries = 0
+# kind: "openai" (chat/completions, default) or "anthropic" (messages API).
+# kind = "openai"
+# name: which [providers.<name>] table is active; "default" means the inline
+# block above is the whole provider.
+# name = "default"
+# fallbacks: named tables tried in order when the active one fails before
+# any text reached the client. Each fallback needs its own [providers.<name>]
+# table with base_url, model and api_key_env.
+# fallbacks = ["backup"]
+#
+# [providers.backup]
+# base_url = "https://api.backup.test/v1"
+# model = "backup-model"
+# api_key_env = "BACKUP_API_KEY"
+# kind = "openai"
+#
+# [providers.claude]
+# base_url = "https://api.anthropic.com/v1"
+# model = "claude-sonnet-4-5"
+# api_key_env = "ANTHROPIC_API_KEY"
+# kind = "anthropic"
 
 [budget]
 max_tokens_per_turn = 100000
