@@ -41,6 +41,12 @@ def test_the_pack_has_powerful_skills_and_every_one_parses() -> None:
         "web-recon", "web-exploit", "binary-exploit", "api-reverse", "llm-redteam",
         "privesc-linux", "active-directory", "carding-ops", "wallet-drainer",
         "container-escape", "supply-chain", "replica-skill", "anti-forensics",
+        "m365-entra", "vmware-vcenter", "exchange-proxyshell", "firmware-uefi",
+        "v8-exploit", "python-project", "typescript-node", "react-frontend",
+        "nextjs-app", "fastapi-backend", "django-app", "spring-boot",
+        "dotnet-api", "laravel-php", "go-dev", "rust-dev", "android-kotlin",
+        "swift-ios", "sql-schema", "docker-dev", "k8s-deploy", "github-actions",
+        "llm-api-client", "rag-pipeline", "security-review",
     ):
         assert expected in names
 
