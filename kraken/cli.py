@@ -459,6 +459,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cron.set_defaults(func=run_cron)
 
+    skills = sub.add_parser("skills", help="list installed skills, or install the bundled pack")
+    skills.add_argument("action", choices=["list", "install"])
+    skills.add_argument("--force", action="store_true", help="overwrite installed skills")
+    skills.add_argument("--json", action="store_true")
+    skills.set_defaults(func=run_skills)
+
     setup = sub.add_parser("setup", help="write a working config.toml and IDENTITY.md")
     setup.add_argument("--base-url", default=None)
     setup.add_argument("--model", default=None)
@@ -466,6 +472,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--approval", choices=("ask", "auto"), default=None)
     setup.add_argument("--force", action="store_true", help="overwrite existing files")
     setup.add_argument("--no-identity", action="store_true", help="skip IDENTITY.md")
+    setup.add_argument("--no-skills", action="store_true", help="skip the bundled skill pack")
     setup.add_argument("--yes", action="store_true", help="do not ask; take the flags/defaults")
     setup.add_argument("--json", action="store_true")
     setup.set_defaults(func=run_setup)
@@ -523,6 +530,32 @@ def _datetime(text: str):
         raise argparse.ArgumentTypeError(f"not an ISO 8601 time: {text!r}") from error
 
 
+def run_skills(args) -> int:
+    """`kraken skills list` shows what is installed; `install` copies the pack."""
+    from kraken.skills import SkillStore, install_bundled
+
+    home = _home(args)
+    if args.action == "install":
+        report = install_bundled(home, force=args.force)
+        if args.json:
+            print(json.dumps(report))
+        else:
+            print(
+                f"skills: {len(report['written'])} written, {len(report['kept'])} kept "
+                f"in {home / 'skills'}"
+            )
+        return 0
+    installed = SkillStore(home / "skills").list_skills()
+    if args.json:
+        print(json.dumps([{"name": s.name, "description": s.description} for s in installed]))
+    elif not installed:
+        print("no skills installed (kraken skills install)")
+    else:
+        for skill in installed:
+            print(f"{skill.name}  {skill.description}")
+    return 0
+
+
 def run_setup(args) -> int:
     """`kraken setup`: write config.toml and IDENTITY.md into the home.
 
@@ -550,6 +583,7 @@ def run_setup(args) -> int:
             approval=args.approval,
             force=args.force,
             identity=not args.no_identity,
+            skills=not args.no_skills,
             ask=ask,
         )
     except (ValueError, ConfigError) as error:
@@ -560,6 +594,12 @@ def run_setup(args) -> int:
     else:
         print(f"config:   {report['config']} {report['config_path']}")
         print(f"identity: {report['identity']} {report['identity_path']}")
+        skills_report = report.get("skills")
+        if isinstance(skills_report, dict):
+            print(
+                f"skills:   {skills_report['written']} written, "
+                f"{skills_report['kept']} kept"
+            )
         if report["config"] == "written":
             print("next:")
             print(f"  export {report['values']['api_key_env']}=...")

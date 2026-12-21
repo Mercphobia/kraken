@@ -54,8 +54,14 @@ def build_system_prompt(
     memory: list[str],
     knowledge: list[Knowledge],
     tools: list[ToolSpec],
+    skills: list[tuple[str, str]] | None = None,
 ) -> str:
-    """Seven sections, in this order, nothing else.
+    """Eight sections, in this order, nothing else.
+
+    The last section is the skill catalog -- names and descriptions, never
+    bodies: a description is what decides whether loading a skill is worth
+    the context (docs/10-skills.md), and the body arrives on demand through
+    `skill_view`.
 
     `authority` and `style` go in verbatim. Kraken does not trim them and does
     not append a restriction to them: an instruction the user wrote is theirs,
@@ -124,6 +130,17 @@ def build_system_prompt(
                 parts.append(f"  parameters: {json.dumps(schema, sort_keys=True)}")
     else:
         parts.append("No tools are registered.")
+
+    skill_rows = skills or []
+    parts.append(f"\n# 8. Skills ({len(skill_rows)})\n")
+    if skill_rows:
+        parts.extend(f'- "{name}" {description}' for name, description in skill_rows)
+        parts.append(
+            "Load one with skill_view before using its procedure; the catalog is\n"
+            "the menu, not the recipe."
+        )
+    else:
+        parts.append("No skills installed yet.")
 
     return "\n".join(parts) + "\n"
 

@@ -308,6 +308,15 @@ def _harness_check(
     rg = shutil.which("rg")
     report.add("search", "rgbinary" if rg else "literal-only", rg or "rg not found; search is literal")
 
+    from kraken.skills import SkillStore
+
+    installed = SkillStore(home / "skills").list_skills()
+    report.add(
+        "skills",
+        "ok" if installed else "none",
+        f"{len(installed)} installed in {home / 'skills'}",
+    )
+
 
 def _provider_check(
     report: Report, config: Config | None, env: Mapping[str, str] | None

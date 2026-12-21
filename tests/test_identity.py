@@ -138,7 +138,7 @@ def test_same_pin_compares_without_reading_the_file_again() -> None:
     assert not same_pin(pin_of("a"), pin_of("b"))
 
 
-def test_prompt_has_the_seven_sections_in_order() -> None:
+def test_prompt_has_the_eight_sections_in_order() -> None:
     headers = sections_of(make_prompt())
     assert headers == [
         "identity",
@@ -148,6 +148,7 @@ def test_prompt_has_the_seven_sections_in_order() -> None:
         "memory",
         "knowledge",
         "tools",
+        "skills",
     ]
 
 

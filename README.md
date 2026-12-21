@@ -52,10 +52,29 @@ kraken setup --base-url https://api.deepseek.com/v1 --model deepseek-chat \
 export DEEPSEEK_API_KEY=...       # the variable named by api_key_env
 ```
 
-`setup` writes `config.toml` (every required key, commented) and a starter
-`IDENTITY.md` into the home, loads the result back with the same loader every
-command uses, and keeps existing files unless `--force`. `--no-identity`
-skips the identity file; `--json` prints the report as an object.
+`setup` writes `config.toml` (every required key, commented), a starter
+`IDENTITY.md` and the bundled skill pack into the home, loads the config back
+with the same loader every command uses, and keeps existing files unless
+`--force`. `--no-identity` / `--no-skills` skip those parts; `--json` prints
+the report as an object.
+
+## Skills and identity
+
+`skills/` in this repo is a bundled pack of procedures (recon, web exploit,
+API reverse, binary exploit, Android RE, browser automation, VPS bootstrap,
+docker compose, systemd, git workflow, python debug, log forensics, LLM red
+team, crypto attacks, CTF, OSINT, scraping, local model serving). They are
+installed into `<home>/skills` by `kraken setup` or `kraken skills install`.
+
+- The system prompt's section 8 lists every installed skill by **name and
+  description only** -- the menu, not the recipe. `skill_view(name)` loads the
+  body on demand; `skill_manage` creates/updates/deletes.
+- `kraken skills list` / `kraken skills install [--force]` manage the pack;
+  an installed skill you edited stays yours until `--force`.
+- `IDENTITY.md` (repo root, and the setup starter) is written to open
+  capability: full authority, every tool, every route. Tests in
+  `tests/test_skills_pack.py` hold both files to the zero-prohibition-word
+  rule and require the authority phrases.
 `config.example.toml` in the repo is the same shape for reading.
 
 `KRAKEN_HOME=/some/dir` points every command at another home directory (the
@@ -78,6 +97,7 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 
 ```
 kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto] [--force] [--yes]
+kraken skills list | kraken skills install [--force] [--json]
 kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
 kraken sessions [--json] [--all]    list sessions, with turn counts

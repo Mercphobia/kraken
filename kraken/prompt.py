@@ -55,8 +55,9 @@ def build_from_config(
     environment: dict[str, str] | None = None,
     memory: list[str] | None = None,
     knowledge: list[tuple[str, str]] | None = None,
+    skills: list[tuple[str, str]] | None = None,
 ) -> str:
-    """Assemble the seven-section prompt from config plus live facts.
+    """Assemble the eight-section prompt from config plus live facts.
 
     `identity` is passed in when the caller already loaded it (and therefore
     already knows the pin); otherwise the configured file is read here.
@@ -74,4 +75,5 @@ def build_from_config(
         memory=memory or [],
         knowledge=knowledge or [],
         tools=wire_specs(),
+        skills=skills or [],
     )

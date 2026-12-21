@@ -126,3 +126,45 @@ class SkillStore:
             raise SkillError(f"skill: no skill named {name!r}")
         shutil.rmtree(path.parent)
         self._notify("delete", name)
+
+
+def bundled_root() -> Path:
+    """Where the shipped skill pack lives: `<repo>/skills`, beside the package.
+
+    Editable installs (what bootstrap.sh does) point at the checkout, so the
+    pack is the repo's own `skills/` directory.
+    """
+    return Path(__file__).resolve().parent.parent / "skills"
+
+
+def bundled_skills() -> list[Skill]:
+    root = bundled_root()
+    if not root.is_dir():
+        return []
+    skills: list[Skill] = []
+    for path in sorted(root.glob("*/SKILL.md")):
+        skills.append(parse_skill(path.read_text(encoding="utf-8"), path))
+    return skills
+
+
+def install_bundled(home: Path, force: bool = False) -> dict[str, list[str]]:
+    """Copy the shipped pack into `<home>/skills`; existing skills stay.
+
+    Returns {"written": [...], "kept": [...]} so the caller can say what
+    happened. A skill the user edited is theirs: `force` is the one way to
+    replace it with the shipped copy.
+    """
+    store = SkillStore(Path(home) / "skills")
+    written: list[str] = []
+    kept: list[str] = []
+    for skill in bundled_skills():
+        existing = store._path(skill.name)
+        if existing.exists():
+            if not force:
+                kept.append(skill.name)
+                continue
+            store.update(skill.name, description=skill.description, body=skill.body)
+        else:
+            store.create(skill.name, skill.description, skill.body)
+        written.append(skill.name)
+    return {"written": written, "kept": kept}

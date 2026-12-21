@@ -37,6 +37,7 @@ from kraken.memory import MemoryStore
 from kraken.prompt import build_from_config, identity_for
 from kraken.provider import ProviderError, build_provider
 from kraken.session import SessionStore
+from kraken.skills import SkillStore
 from kraken.tools import CATALOG
 
 EXIT_OK = 0
@@ -179,6 +180,12 @@ def build_loop(
             knowledge=[
                 (claim.state, claim.text)
                 for claim in KnowledgeStore(Path(home) / "knowledge.json", clock).query()
+            ],
+            # Skill names and descriptions are re-read each turn: a skill the
+            # agent just wrote is on the menu of its next turn.
+            skills=[
+                (skill.name, skill.description)
+                for skill in SkillStore(Path(home) / "skills").list_skills()
             ],
         )
 
