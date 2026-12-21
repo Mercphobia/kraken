@@ -473,3 +473,79 @@ api_key_env = "BACKUP_KEY"
     assert cli.main(["--home", str(home), "providers", "list"]) == 0
     text = capsys.readouterr().out
     assert "backup" in text and "key missing (BACKUP_KEY)" in text
+
+
+# ---------------------------------------------------------------- presets
+
+
+def test_a_preset_fills_base_url_key_and_kind_and_its_own_keys_win(tmp_path: Path) -> None:
+    config = write(
+        tmp_path,
+        '''
+[providers.router]
+preset = "openrouter"
+model = "deepseek/deepseek-chat"
+
+[providers.local]
+preset = "ollama"
+model = "qwen2.5-coder:7b"
+base_url = "http://127.0.0.1:11435/v1"
+api_key_env = "MY_LOCAL_KEY"
+
+[providers.claude]
+preset = "minimax"
+model = "MiniMax-M3"
+''',
+    )
+    config.values["provider.fallbacks"] = ["router", "local", "claude"]
+    specs = resolve_specs(config)
+    assert [spec.name for spec in specs] == ["default", "router", "local", "claude"]
+    router = specs[1]
+    assert router.base_url == "https://openrouter.ai/api/v1"
+    assert router.api_key_env == "OPENROUTER_API_KEY" and router.kind == "openai"
+    local = specs[2]
+    assert local.base_url == "http://127.0.0.1:11435/v1" and local.api_key_env == "MY_LOCAL_KEY"
+    claude = specs[3]
+    assert claude.kind == "anthropic" and claude.base_url == "https://api.minimax.io/anthropic"
+
+
+def test_unknown_preset_and_preset_without_model_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as error:
+        write(
+            tmp_path / "a",
+            '\n[providers.x]\npreset = "nope"\nmodel = "m"\n',
+        )
+    assert "providers presets" in str(error.value)
+    with pytest.raises(ConfigError) as error:
+        write(tmp_path / "b", '\n[providers.y]\npreset = "openrouter"\n')
+    assert "providers.y.model" in str(error.value)
+
+
+def test_every_preset_is_wellformed() -> None:
+    from kraken.provider_presets import PRESETS, UNSUPPORTED, preset_rows
+
+    assert len(PRESETS) >= 40
+    for name, entry in PRESETS.items():
+        assert name.replace("-", "").replace("_", "").isalnum() and name == name.lower(), name
+        assert entry["base_url"].startswith(("https://", "http://127.0.0.1:")), name
+        assert entry["kind"] in ("openai", "anthropic"), name
+        assert entry["api_key_env"].isupper() or "_" in entry["api_key_env"], name
+        assert entry["api_key_env"] not in PRESETS or entry["api_key_env"] == name, name
+    for name in UNSUPPORTED:
+        assert name not in PRESETS
+    rows = preset_rows()
+    assert [row["name"] for row in rows] == sorted(PRESETS)
+
+
+def test_cli_providers_presets_lists_supported_and_unsupported(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cli.main(["providers", "presets"]) == 0
+    text = capsys.readouterr().out
+    assert "openrouter" in text and "OPENROUTER_API_KEY" in text
+    assert "bedrock" in text and "not dialable" in text
+    assert cli.main(["providers", "presets", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    names = [row["name"] for row in payload["supported"]]
+    assert "anthropic" in names and "ollama" in names and "openrouter" in names
+    assert any(row["name"] == "bedrock" for row in payload["unsupported"])

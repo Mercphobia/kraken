@@ -95,6 +95,7 @@ KINDS: dict[str, str] = {
 # (providers.<name>.<key>); anything deeper is refused in _flatten.
 PROVIDER_KINDS = ("openai", "anthropic")
 PROVIDER_TABLE_KINDS: dict[str, str] = {
+    "preset": "str",
     "base_url": "str",
     "model": "str",
     "api_key_env": "str",
@@ -306,12 +307,26 @@ def _validate_providers(values: dict[str, ConfigValue]) -> dict[str, set[str]]:
             raise ConfigError(f"config: unknown key {dotted}")
         _check_kind(dotted, values[dotted], PROVIDER_TABLE_KINDS[key])
         tables.setdefault(name, set()).add(key)
+    from kraken.provider_presets import PRESETS
+
     for name, keys in tables.items():
+        preset_used = "preset" in keys
+        if preset_used:
+            preset = values[f"providers.{name}.preset"]
+            if preset not in PRESETS:
+                raise ConfigError(
+                    f"config: providers.{name}.preset {preset!r} is unknown; "
+                    "run `kraken providers presets` for the list"
+                )
         if name == active:
-            continue
-        for key in PROVIDER_TABLE_REQUIRED:
+            needed: tuple[str, ...] = ("model",) if preset_used else ()
+        else:
+            needed = ("model",) if preset_used else PROVIDER_TABLE_REQUIRED
+        for key in needed:
             if key not in keys:
-                raise ConfigError(f"config: providers.{name} is missing required key providers.{name}.{key}")
+                raise ConfigError(
+                    f"config: providers.{name} is missing required key providers.{name}.{key}"
+                )
         if "kind" in keys and values[f"providers.{name}.kind"] not in PROVIDER_KINDS:
             raise ConfigError(
                 f"config: providers.{name}.kind must be one of {', '.join(PROVIDER_KINDS)}, "

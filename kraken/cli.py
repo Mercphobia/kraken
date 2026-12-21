@@ -467,7 +467,7 @@ def build_parser() -> argparse.ArgumentParser:
     skills.set_defaults(func=run_skills)
 
     providers = sub.add_parser("providers", help="list the provider chain from config")
-    providers.add_argument("action", choices=["list"], nargs="?", default="list")
+    providers.add_argument("action", choices=["list", "presets"], nargs="?", default="list")
     providers.add_argument("--json", action="store_true")
     providers.set_defaults(func=run_providers)
 
@@ -663,6 +663,33 @@ def run_providers(args) -> int:
     """
     from kraken.config import ConfigError, load_config
     from kraken.provider import resolve_specs
+
+    if args.action == "presets":
+        from kraken.provider_presets import UNSUPPORTED, preset_rows
+
+        rows = preset_rows()
+        if getattr(args, "json", False):
+            print(
+                json.dumps(
+                    {
+                        "supported": rows,
+                        "unsupported": [
+                            {"name": name, "reason": reason}
+                            for name, reason in sorted(UNSUPPORTED.items())
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return EXIT_OK
+        for row in rows:
+            print(
+                f"{row['name']:<20} {row['kind']:<9} {row['base_url']:<58} {row['api_key_env']}"
+            )
+        print("\nnot dialable with the openai/anthropic wires:")
+        for name, reason in sorted(UNSUPPORTED.items()):
+            print(f"  {name}: {reason}")
+        return EXIT_OK
 
     home = _home(args)
     try:

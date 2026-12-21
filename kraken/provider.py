@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Protocol
 
 from kraken.config import Config, ConfigError
+from kraken.provider_presets import PRESETS
 
 
 @dataclass(frozen=True)
@@ -131,10 +132,16 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
     names = [name] + [other for other in fallback_names if other != name]
     specs: list[ProviderSpec] = []
     for index, entry in enumerate(names):
+        preset_name = config.get(f"providers.{entry}.preset")
+        preset = PRESETS.get(str(preset_name), {}) if isinstance(preset_name, str) else {}
+
         def pick(key: str, default: object = None) -> object:
             value = config.get(f"providers.{entry}.{key}")
-            # The active provider inherits everything from [provider]; a
-            # fallback borrows only the knobs that are about how we call it.
+            # Precedence: the table's own key, then its preset's base_url /
+            # api_key_env / kind, then [provider] for the active entry (all
+            # fields) or for the call knobs of a fallback; then the default.
+            if value is None and key in ("base_url", "api_key_env", "kind"):
+                value = preset.get(key)
             if value is None and (index == 0 or key in ("timeout_s", "stream", "retries")):
                 value = config.get(f"provider.{key}")
             return default if value is None else value

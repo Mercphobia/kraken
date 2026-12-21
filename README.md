@@ -134,6 +134,25 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
 - `kind = "anthropic"` speaks the Messages API (`x-api-key`,
   `anthropic-version`, `tool_use` / `tool_result`, `input_json_delta`).
 
+Short form: `preset` names one of the Hermes provider entries (44 of them:
+openai, anthropic, gemini, deepseek, xai, groq, perplexity, nous, actual,
+xiaomi, openrouter, ai-gateway, kilocode, opencode-zen/go, commandcode,
+qwen-oauth, alibaba, alibaba-coding-plan, tencent-tokenhub/tokenplan, zai,
+kimi-coding(-cn), minimax(-cn), fireworks, deepinfra, novita, nebius,
+nvidia, huggingface, arcee, gmi, stepfun, upstage, ollama-cloud, ollama,
+lmstudio, vllm, llamacpp) and fills base_url, api_key_env and kind; the
+table still names its model and may override any field:
+
+```toml
+[providers.router]
+preset = "openrouter"
+model = "deepseek/deepseek-chat"
+```
+
+`kraken providers presets [--json]` prints the roster and the six Hermes
+providers that need another wire (Bedrock, Vertex, Azure Foundry, Codex
+backend, Meta AI, router) with the reason.
+
 `KRAKEN_HOME=/some/dir` points every command at another home directory (the
 directory that holds `config.toml`, `sessions/`, `anchors/`, ...). The API key
 is never stored in a config file: `api_key_env` names an environment variable.

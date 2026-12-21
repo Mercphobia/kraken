@@ -131,6 +131,12 @@ retries = 0
 # base_url = "https://api.backup.test/v1"
 # model = "backup-model"
 # api_key_env = "BACKUP_API_KEY"
+#
+# Shorthand: preset names a catalog entry and fills base_url/api_key_env/kind
+#   [providers.router]
+#   preset = "openrouter"
+#   model = "deepseek/deepseek-chat"
+#   (`kraken providers presets` lists them all)
 
 [budget]
 max_tokens_per_turn = 100000
