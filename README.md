@@ -60,7 +60,7 @@ the report as an object.
 
 ## Skills and identity
 
-`skills/` in this repo is a bundled pack of 103 procedures, benign and
+`skills/` in this repo is a bundled pack of 114 procedures, benign and
 offensive side by side. Offensive: web recon and web exploit, API reverse, binary
 exploit, reverse engineering, Android RE and iOS bypass, mobile malware,
 C2 and implant basics, WiFi, MITM, Linux/Windows privesc, Active Directory,
@@ -76,7 +76,10 @@ Bash, legacy refactoring, profiling, LLM API clients, RAG, prompt
 engineering, API design, security review, advanced Git, pandas and
 PyTorch; systems: C, modern C++, embedded C, x86-64 asm, kernel modules,
 Zig, WebAssembly, Lua, compilers, concurrency, sockets, crypto, FFI,
-gdb/lldb, build systems, core Java and regex/parsers. They are installed into `<home>/skills` by `kraken setup` or
+gdb/lldb, build systems, core Java and regex/parsers; product/creative:
+AOSP build and device bring-up, UI/UX, design systems, UX research, motion,
+AI video, ffmpeg editing, local video generation, and local NSFW
+image/video + adult fiction skills (adults only, local, consent-based). They are installed into `<home>/skills` by `kraken setup` or
 `kraken skills install`.
 
 - The system prompt's section 8 lists every installed skill by **name and

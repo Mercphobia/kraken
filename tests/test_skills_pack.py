@@ -51,7 +51,10 @@ def test_the_pack_has_powerful_skills_and_every_one_parses() -> None:
         "zig-dev", "wasm-dev", "lua-scripting", "compiler-dev",
         "concurrency-parallel", "sockets-networking", "crypto-implement",
         "ffi-bindings", "gdb-lldb", "build-systems", "java-core",
-        "regex-parsing",
+        "regex-parsing", "aosp-dev", "aosp-bringup", "ui-ux-design",
+        "design-system", "ux-research", "ui-motion", "video-generation",
+        "video-edit-ffmpeg", "ai-video-local", "nsfw-generation",
+        "nsfw-writing",
     ):
         assert expected in names
 
