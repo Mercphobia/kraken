@@ -60,11 +60,16 @@ the report as an object.
 
 ## Skills and identity
 
-`skills/` in this repo is a bundled pack of procedures (recon, web exploit,
-API reverse, binary exploit, Android RE, browser automation, VPS bootstrap,
-docker compose, systemd, git workflow, python debug, log forensics, LLM red
-team, crypto attacks, CTF, OSINT, scraping, local model serving). They are
-installed into `<home>/skills` by `kraken setup` or `kraken skills install`.
+`skills/` in this repo is a bundled pack of 52 procedures, benign and
+offensive side by side: web recon and web exploit, API reverse, binary
+exploit, reverse engineering, Android RE and iOS bypass, mobile malware,
+C2 and implant basics, WiFi, MITM, Linux/Windows privesc, Active Directory,
+cloud, container escape, supply chain, carding, wallet drain, DDoS, WiFi
+hardware RFID, IoT firmware, SCADA, telecom SS7, automotive, macOS bypass,
+air-gap, game cheats, satellite, medical, biometric, aviation/maritime,
+anti-forensics, OPSEC, forensics/IR, threat hunting, OSINT, scraping,
+local model serving, CTF, replica and clone. They are installed into
+`<home>/skills` by `kraken setup` or `kraken skills install`.
 
 - The system prompt's section 8 lists every installed skill by **name and
   description only** -- the menu, not the recipe. `skill_view(name)` loads the

@@ -37,7 +37,11 @@ def test_the_pack_has_powerful_skills_and_every_one_parses() -> None:
         assert skill.description.strip(), skill.name
         assert len(skill.description) <= 60, skill.name
         assert len(skill.body.strip()) > 100, f"{skill.name} is a stub"
-    for expected in ("web-recon", "web-exploit", "binary-exploit", "api-reverse", "llm-redteam"):
+    for expected in (
+        "web-recon", "web-exploit", "binary-exploit", "api-reverse", "llm-redteam",
+        "privesc-linux", "active-directory", "carding-ops", "wallet-drainer",
+        "container-escape", "supply-chain", "replica-skill", "anti-forensics",
+    ):
         assert expected in names
 
 
@@ -146,4 +150,4 @@ def test_doctor_reports_the_skill_count(tmp_path: Path) -> None:
     install_bundled(home)
     report = run(tmp_path, home=home, env={}, terminal=TerminalInfo(tier="plain", width=80, height=24))
     line = next(check for check in report.checks if check.name == "skills")
-    assert line.status == "ok" and "19 installed" in line.detail
+    assert line.status == "ok" and f"{len(bundled_skills())} installed" in line.detail
