@@ -46,9 +46,9 @@ the Rust binary still runs the engine.
 ## Configure
 
 ```sh
-kraken setup                      # asks 4 questions (or --yes takes the defaults)
-kraken setup --base-url https://api.deepseek.com/v1 --model deepseek-chat \
-              --api-key-env DEEPSEEK_API_KEY --approval auto --yes
+kraken setup                                    # asks: provider preset, model, key env, approval
+kraken setup --preset deepseek --model deepseek-chat --yes
+kraken setup --base-url https://api.example/v1 --model m --api-key-env K --yes   # custom
 export DEEPSEEK_API_KEY=...       # the variable named by api_key_env
 ```
 
@@ -57,6 +57,16 @@ export DEEPSEEK_API_KEY=...       # the variable named by api_key_env
 with the same loader every command uses, and keeps existing files unless
 `--force`. `--no-identity` / `--no-skills` skip those parts; `--json` prints
 the report as an object.
+
+`--preset` takes any of the 44 provider presets (`kraken providers presets`):
+the interactive prompt prints the numbered roster with key-set status (the
+way `hermes` asks) and accepts a number or a name; the preset fills base_url,
+api_key_env and kind, so `--model` is the only other thing it needs
+(`--model` is required with `--preset` because the catalog carries no default
+models). Flags still override any preset field, and an empty preset answer
+keeps the custom-endpoint questions. The written config carries the active
+`[providers.<preset>]` table plus `provider.name`, so `kraken providers list`
+shows it as active.
 
 ## Skills and identity
 

@@ -105,8 +105,44 @@ def _quote(value: str) -> str:
     return f'"{escaped}"'
 
 
-def render_config(base_url: str, model: str, api_key_env: str, approval: str) -> str:
-    """The config.toml text, with every required key present and commented."""
+def _resolve_preset(answer: str) -> str:
+    """A preset by name, or by its 1-based number in `kraken providers presets`."""
+    from kraken.provider_presets import PRESETS, preset_rows
+
+    text = answer.strip()
+    if text.isdigit():
+        rows = preset_rows()
+        index = int(text)
+        if not 1 <= index <= len(rows):
+            raise ValueError(f"setup: preset number {index} is out of range (1-{len(rows)})")
+        return rows[index - 1]["name"]
+    if text in PRESETS:
+        return text
+    raise ValueError(f"setup: unknown preset {text!r}; run `kraken providers presets` for the list")
+
+
+def render_config(
+    base_url: str,
+    model: str,
+    api_key_env: str,
+    approval: str,
+    preset: str | None = None,
+    kind: str = "openai",
+) -> str:
+    """The config.toml text, with every required key present and commented.
+
+    With `preset`, the active provider is a [providers.<preset>] table whose
+    preset fills base_url / api_key_env / kind; the [provider] block still
+    carries the required keys so the file reads the same either way.
+    """
+    provider_extra = "" if not preset else f'name = {_quote(preset)}\nkind = {_quote(kind)}\n'
+    provider_table = "" if not preset else f"""
+# The active provider comes from the preset catalog: base_url, api_key_env
+# and kind are filled by preset; the model is this table's own.
+[providers.{preset}]
+preset = {_quote(preset)}
+model = {_quote(model)}
+"""
     return f"""\
 # Written by `kraken setup`. Edit freely; `kraken doctor` checks the result.
 # The API key itself is never here -- only the name of the variable holding it.
@@ -120,7 +156,7 @@ stream = true
 # Retry a provider error this many times; each retry is recorded as
 # provider.retry. Zero (the default) means a failed turn is final.
 retries = 0
-# Multi-provider: kind = "openai" (default) or "anthropic"; name picks a
+{provider_extra}# Multi-provider: kind = "openai" (default) or "anthropic"; name picks a
 # [providers.<name>] table as the active one; fallbacks lists the tables
 # tried in order when the active provider fails before any text streams.
 # kind = "openai"
@@ -175,7 +211,7 @@ style = \"\"\"
 {STYLE.strip()}
 \"\"\"
 on_blocked = "ask_user"
-"""
+{provider_table}"""
 
 
 def run_setup(
@@ -185,39 +221,68 @@ def run_setup(
     model: str | None = None,
     api_key_env: str | None = None,
     approval: str | None = None,
+    preset: str | None = None,
     force: bool = False,
     identity: bool = True,
     skills: bool = True,
     ask: Callable[[str, str], str] | None = None,
 ) -> dict[str, object]:
-    """Write config.toml and IDENTITY.md into `home`; report what happened.
+    """Write config.toml, IDENTITY.md and the skill pack into `home`.
 
-    `ask`, when given, is called as ask(label, default) for the four provider
-    answers -- the CLI passes a terminal prompt, tests pass nothing. Existing
-    files are kept unless `force`, and a config this run wrote is loaded back
-    with the normal loader before setup reports success.
+    `preset` names a catalog entry (or its 1-based number when `ask` prompts):
+    it fills base_url, api_key_env and kind, so only the model is asked. With
+    no preset the four provider answers are asked as before. Flags always win
+    over a preset; `ask`, when given, is called as ask(label, default) and the
+    CLI passes a terminal prompt. Existing files are kept unless `force`, and
+    a config this run wrote is loaded back with the normal loader before setup
+    reports success.
     """
-    values = dict(DEFAULTS)
-    given = {
-        "base_url": base_url,
-        "model": model,
-        "api_key_env": api_key_env,
-        "approval": approval,
-    }
-    if ask is not None:
-        values["base_url"] = ask("provider base_url", given["base_url"] or values["base_url"])
-        values["model"] = ask("provider model", given["model"] or values["model"])
-        values["api_key_env"] = ask(
-            "name of the env var holding the API key", given["api_key_env"] or values["api_key_env"]
-        )
-        values["approval"] = ask("approval mode (ask|auto)", given["approval"] or values["approval"])
-    else:
-        # An explicitly blank flag is an error (the validation below says so),
-        # not a silent fall back to the default: the user typed something.
-        for key, value in given.items():
-            if value is not None:
-                values[key] = value.strip()
+    from kraken.provider_presets import PRESETS
 
+    values = dict(DEFAULTS)
+    chosen: str | None = None
+    if ask is not None:
+        answer = ask(
+            "provider preset (number, name, or empty for a custom endpoint)",
+            preset or "",
+        )
+        chosen = _resolve_preset(answer) if answer.strip() else None
+    elif preset is not None:
+        chosen = _resolve_preset(preset)
+    kind = PRESETS[chosen]["kind"] if chosen else "openai"
+    if chosen:
+        values["base_url"] = PRESETS[chosen]["base_url"]
+        values["api_key_env"] = PRESETS[chosen]["api_key_env"]
+        # The catalog carries no default model: do not offer another vendor's.
+        values["model"] = ""
+
+    # Explicit flags win over the preset (and over the defaults).
+    for key, value in (
+        ("base_url", base_url),
+        ("model", model),
+        ("api_key_env", api_key_env),
+        ("approval", approval),
+    ):
+        if value is not None:
+            values[key] = value.strip()
+
+    if ask is not None:
+        if not chosen:
+            values["base_url"] = ask("provider base_url", values["base_url"])
+            values["api_key_env"] = ask(
+                "name of the env var holding the API key", values["api_key_env"]
+            )
+        # The catalog carries no default model: for a preset the bracket is
+        # empty (or the --model flag) rather than a model from another vendor.
+        model_default = values["model"] if (not chosen or model) else ""
+        values["model"] = ask("provider model", model_default)
+        values["approval"] = ask("approval mode (ask|auto)", values["approval"])
+
+    if chosen and ask is None and not values["model"].strip():
+        raise ValueError(
+            f"setup: --model is required with --preset {chosen} "
+            "(the catalog carries no default model)"
+        )
     for key in ("base_url", "model", "api_key_env"):
         if not values[key].strip():
             raise ValueError(f"setup: {key} must not be empty")
@@ -234,7 +299,12 @@ def run_setup(
     else:
         config_path.write_text(
             render_config(
-                values["base_url"], values["model"], values["api_key_env"], values["approval"]
+                values["base_url"],
+                values["model"],
+                values["api_key_env"],
+                values["approval"],
+                preset=chosen,
+                kind=kind,
             ),
             encoding="utf-8",
         )
@@ -264,6 +334,7 @@ def run_setup(
 
     return {
         "home": str(home),
+        "preset": chosen or "",
         "skills": skills_report,
         "config": config_status,
         "config_path": str(config_path),

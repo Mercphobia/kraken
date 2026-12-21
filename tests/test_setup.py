@@ -73,6 +73,7 @@ def test_no_identity_skips_the_file(tmp_path: Path) -> None:
 
 def test_ask_is_called_with_each_default(tmp_path: Path) -> None:
     answers = {
+        "provider preset": "",
         "provider base_url": "https://example.test/v1",
         "provider model": "picked-model",
         "name of the env var holding the API key": "PICKED_KEY",
@@ -82,16 +83,20 @@ def test_ask_is_called_with_each_default(tmp_path: Path) -> None:
 
     def ask(label: str, default: str) -> str:
         asked.append((label, default))
-        return answers[label]
+        for key, value in answers.items():
+            if key in label:
+                return value
+        return default
 
     report = run_setup(tmp_path / "kh", ask=ask)
     values = report["values"]
+    assert report["preset"] == ""
     assert values["base_url"] == "https://example.test/v1"
     assert values["model"] == "picked-model"
     assert values["api_key_env"] == "PICKED_KEY"
     assert values["approval"] == "auto"
-    assert len(asked) == 4
-    assert asked[0][1] == DEFAULTS["base_url"], "the default is offered with the question"
+    assert len(asked) == 5
+    assert asked[1][1] == DEFAULTS["base_url"], "the default is offered with the question"
 
 
 def test_empty_values_and_bad_approval_are_refused(tmp_path: Path) -> None:
@@ -153,3 +158,106 @@ def test_cli_setup_rejects_a_bad_approval_mode(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as caught:
         cli.main(["--home", str(tmp_path / "kh"), "setup", "--approval", "never", "--yes"])
     assert caught.value.code == 2
+
+
+def test_setup_with_a_preset_fills_the_provider_fields(tmp_path: Path) -> None:
+    from kraken.provider import resolve_specs
+
+    home = tmp_path / "kh"
+    report = run_setup(home, preset="openrouter", model="deepseek/deepseek-chat")
+    assert report["preset"] == "openrouter"
+    config = load_config(home / "config.toml")
+    assert config.get("provider.name") == "openrouter"
+    assert config.get("providers.openrouter.preset") == "openrouter"
+    spec = resolve_specs(config)[0]
+    assert spec.name == "openrouter"
+    assert spec.base_url == "https://openrouter.ai/api/v1"
+    assert spec.api_key_env == "OPENROUTER_API_KEY" and spec.kind == "openai"
+    assert spec.model == "deepseek/deepseek-chat"
+
+
+def test_an_anthropic_preset_sets_the_wire_kind(tmp_path: Path) -> None:
+    from kraken.provider import resolve_specs
+
+    home = tmp_path / "kh"
+    report = run_setup(home, preset="anthropic", model="claude-sonnet-4-5")
+    assert report["preset"] == "anthropic"
+    spec = resolve_specs(load_config(home / "config.toml"))[0]
+    assert spec.kind == "anthropic" and spec.base_url == "https://api.anthropic.com"
+    assert spec.api_key_env == "ANTHROPIC_API_KEY"
+
+
+def test_flags_override_the_preset_and_the_env_name(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    report = run_setup(
+        home,
+        preset="ollama",
+        model="qwen2.5-coder:7b",
+        base_url="http://127.0.0.1:11435/v1",
+        api_key_env="MY_LOCAL_KEY",
+    )
+    assert report["values"]["base_url"] == "http://127.0.0.1:11435/v1"
+    assert report["values"]["api_key_env"] == "MY_LOCAL_KEY"
+    assert "http://127.0.0.1:11435/v1" in (home / "config.toml").read_text(encoding="utf-8")
+
+
+def test_a_preset_needs_a_model_and_must_exist(tmp_path: Path) -> None:
+    with pytest.raises(ValueError) as error:
+        run_setup(tmp_path / "a", preset="openrouter")
+    assert "--model" in str(error.value)
+    with pytest.raises(ValueError) as error:
+        run_setup(tmp_path / "b", preset="not-a-preset", model="m")
+    assert "providers presets" in str(error.value)
+
+
+def test_the_ask_flow_takes_a_preset_number(tmp_path: Path) -> None:
+    from kraken.provider import resolve_specs
+    from kraken.provider_presets import preset_rows
+
+    names = [row["name"] for row in preset_rows()]
+    number = names.index("anthropic") + 1
+    answers = {
+        "preset": str(number),
+        "model": "claude-sonnet-4-5",
+        "approval": "auto",
+    }
+    asked: list[tuple[str, str]] = []
+
+    def ask(label: str, default: str) -> str:
+        asked.append((label, default))
+        for key, value in answers.items():
+            if key in label:
+                return value
+        return default
+
+    report = run_setup(tmp_path / "kh", ask=ask)
+    assert report["preset"] == "anthropic"
+    # the model question is asked with an empty bracket for a preset
+    model_labels = [default for label, default in asked if "model" in label]
+    assert model_labels == [""]
+    config = load_config(tmp_path / "kh" / "config.toml")
+    spec = resolve_specs(config)[0]
+    assert spec.kind == "anthropic" and spec.model == "claude-sonnet-4-5"
+
+
+def test_cli_setup_preset_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "kh"
+    code = cli.main(
+        [
+            "--home",
+            str(home),
+            "setup",
+            "--preset",
+            "deepseek",
+            "--model",
+            "deepseek-chat",
+            "--yes",
+            "--json",
+        ]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["preset"] == "deepseek"
+    config = load_config(home / "config.toml")
+    assert config.get("provider.name") == "deepseek"
+    assert config.get("providers.deepseek.preset") == "deepseek"

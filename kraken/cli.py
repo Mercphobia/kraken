@@ -476,6 +476,9 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--model", default=None)
     setup.add_argument("--api-key-env", default=None)
     setup.add_argument("--approval", choices=("ask", "auto"), default=None)
+    # A catalog entry (see `kraken providers presets`): fills base_url,
+    # api_key_env and kind, so --model is the only other thing it needs.
+    setup.add_argument("--preset", default=None, metavar="NAME")
     setup.add_argument("--force", action="store_true", help="overwrite existing files")
     setup.add_argument("--no-identity", action="store_true", help="skip IDENTITY.md")
     setup.add_argument("--no-skills", action="store_true", help="skip the bundled skill pack")
@@ -578,6 +581,17 @@ def run_setup(args) -> int:
     home = _home(args)
     ask = None
     if sys.stdin.isatty() and not args.yes and not args.json:
+        from kraken.provider_presets import preset_rows
+
+        rows = preset_rows()
+        print(f"providers ({len(rows)} presets; a key var counts as set when it is in this shell):")
+        for number, row in enumerate(rows, 1):
+            key = "key set" if os.environ.get(row["api_key_env"]) else "key missing"
+            print(
+                f"  {number:>2}. {row['name']:<20} {row['kind']:<9} "
+                f"{row['base_url']}  [{key}: {row['api_key_env']}]"
+            )
+
         def ask(label: str, default: str) -> str:
             answer = input(f"{label} [{default}]: ").strip()
             return answer or default
@@ -589,6 +603,7 @@ def run_setup(args) -> int:
             model=args.model,
             api_key_env=args.api_key_env,
             approval=args.approval,
+            preset=args.preset,
             force=args.force,
             identity=not args.no_identity,
             skills=not args.no_skills,
@@ -601,6 +616,11 @@ def run_setup(args) -> int:
         print(json.dumps(report, ensure_ascii=False))
     else:
         print(f"config:   {report['config']} {report['config_path']}")
+        if report.get("preset"):
+            print(
+                f"provider: {report['preset']} (preset; model {report['values']['model']}, "
+                f"key {report['values']['api_key_env']})"
+            )
         print(f"identity: {report['identity']} {report['identity_path']}")
         skills_report = report.get("skills")
         if isinstance(skills_report, dict):

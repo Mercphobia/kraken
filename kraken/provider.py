@@ -127,7 +127,9 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
     """The provider chain: the active backend followed by its fallbacks."""
     fallback_names = [str(name) for name in (config.get("provider.fallbacks") or [])]
     name = active or str(config.get("provider.name") or "default")
-    if name != "default" and config.get(f"providers.{name}.base_url") is None:
+    if name != "default" and not any(
+        dotted.startswith(f"providers.{name}.") for dotted in config.values
+    ):
         raise ConfigError(f"config: provider {name!r} has no [providers.{name}] table")
     names = [name] + [other for other in fallback_names if other != name]
     specs: list[ProviderSpec] = []
