@@ -481,6 +481,7 @@ def build_parser() -> argparse.ArgumentParser:
     # api_key_env and kind, so --model is the only other thing it needs.
     setup.add_argument("--preset", default=None, metavar="NAME")
     setup.add_argument("--api-key", default=None, help="store the key in <home>/secrets.env")
+    setup.add_argument("--plain", action="store_true", help="line prompts instead of the setup screen")
     setup.add_argument("--force", action="store_true", help="overwrite existing files")
     setup.add_argument("--no-identity", action="store_true", help="skip IDENTITY.md")
     setup.add_argument("--no-skills", action="store_true", help="skip the bundled skill pack")
@@ -587,6 +588,18 @@ def run_setup(args) -> int:
     from kraken.setup import run_setup as setup_home
 
     home = _home(args)
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    if interactive and not args.yes and not args.json and not getattr(args, "plain", False):
+        from kraken.setupui import run as setup_screen
+
+        return setup_screen(
+            home,
+            preset=args.preset,
+            model=args.model,
+            api_key_env=args.api_key_env,
+            approval=args.approval,
+            api_key=args.api_key,
+        )
     ask = None
     if sys.stdin.isatty() and not args.yes and not args.json:
         from kraken.provider_presets import preset_rows

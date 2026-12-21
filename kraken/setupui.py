@@ -1,0 +1,600 @@
+# allow-non-ascii: box drawing and marks for the setup wizard screen, with an
+# ASCII fallback when the terminal or locale cannot show them (same rule as
+# tui/src/glyphs.ts).
+"""The interactive `kraken setup` screen: a five-step wizard over the roster.
+
+Pure parts (state, key handling, rendering to styled lines) live on `Wizard`
+so they are tested without a terminal; the thin `run()` at the bottom is the
+only code that touches raw mode, the alternate screen and stdout. The plain
+line-prompt flow stays available with `kraken setup --plain` and for piped
+output, where a screen would be noise.
+
+Steps: 1 provider (filterable roster with key state) -> 2 model -> 3 api key
+(masked, skipped for oauth providers) -> 4 approval -> 5 confirm.
+"""
+
+from __future__ import annotations
+
+import os
+import select
+import sys
+import termios
+import tty
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from kraken import oauth, secrets
+from kraken.provider_presets import PRESETS, preset_rows
+
+STEPS = ("provider", "endpoint", "model", "api key", "approval", "confirm")
+STEP_PROVIDER, STEP_URL, STEP_MODEL, STEP_KEY, STEP_APPROVAL, STEP_CONFIRM = range(6)
+
+UNICODE = {
+    "tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│",
+    "mark": "▸", "check": "✓", "dot": "·", "arrow": "→", "key_off": "○",
+    "key_on": "●",
+}
+ASCII = {
+    "tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|",
+    "mark": ">", "check": "*", "dot": ".", "arrow": "->", "key_off": "o",
+    "key_on": "@",
+}
+
+
+def glyphs() -> dict[str, str]:
+    """Unicode when the locale can carry it, ASCII for TERM=dumb or C locale."""
+    encoding = (sys.stdout.encoding or "").lower()
+    term = os.environ.get("TERM", "")
+    if term == "dumb" or "utf" not in encoding:
+        return ASCII
+    return UNICODE
+
+
+def provider_rows(home: Path, env: dict[str, str]) -> list[dict[str, str]]:
+    """The roster with each entry's credential state, trailing custom row."""
+    stored = secrets.load(home)
+    rows: list[dict[str, str]] = []
+    for row in preset_rows():
+        auth = PRESETS[row["name"]].get("auth", "api_key")
+        if auth == "oauth":
+            state = "oauth ok" if oauth.read_tokens(home, row["name"]) else "oauth login"
+        elif env.get(row["api_key_env"]) or stored.get(row["api_key_env"]):
+            state = "key set"
+        else:
+            state = "key missing"
+        rows.append({**row, "auth": auth, "state": state})
+    rows.append(
+        {
+            "name": "custom",
+            "kind": "openai",
+            "base_url": "(your own endpoint)",
+            "api_key_env": "KRAKEN_API_KEY",
+            "auth": "api_key",
+            "state": "manual",
+        }
+    )
+    return rows
+
+
+class Wizard:
+    """State machine for the setup screen; no I/O in here."""
+
+    def __init__(
+        self,
+        rows: list[dict[str, str]],
+        *,
+        preset: str | None = None,
+        model: str | None = None,
+        api_key_env: str | None = None,
+        approval: str | None = None,
+        api_key: str | None = None,
+    ) -> None:
+        self.rows = rows
+        self.step = STEP_PROVIDER
+        self.query = ""
+        self.index = 0
+        self.model = (model or "").strip()
+        self.api_key = (api_key or "").strip()
+        self.api_key_env_flag = (api_key_env or "").strip()
+        self.base_url = ""
+        self.approval = approval if approval in ("ask", "auto") else "ask"
+        self.error = ""
+        self.selected: dict[str, str] | None = None
+        # Default cursor: the named preset, else the familiar `openai` row.
+        wanted = preset or "openai"
+        for position, row in enumerate(rows):
+            if row["name"] == wanted:
+                self.index = position
+                break
+
+    # -- navigation -----------------------------------------------------
+
+    def filtered(self) -> list[dict[str, str]]:
+        query = self.query.strip().lower()
+        if not query:
+            return self.rows
+        return [
+            row
+            for row in self.rows
+            if query in row["name"].lower()
+            or query in row["base_url"].lower()
+            or query in row["kind"].lower()
+        ]
+
+    def current(self) -> dict[str, str] | None:
+        visible = self.filtered()
+        if not visible:
+            return None
+        return visible[self.index % len(visible)]
+
+    def uses_oauth(self) -> bool:
+        return bool(self.selected and self.selected.get("auth") == "oauth")
+
+    def is_custom(self) -> bool:
+        return bool(self.selected and self.selected.get("name") == "custom")
+
+    def result(self) -> dict[str, str | None]:
+        """What run_setup needs; preset is None for the custom endpoint."""
+        row = self.selected or {}
+        name = row.get("name", "custom")
+        return {
+            "preset": None if name == "custom" else name,
+            "base_url": self.base_url if name == "custom" else None,
+            "model": self.model,
+            "api_key_env": self.api_key_env_flag or None,
+            "api_key": None if self.uses_oauth() or not self.api_key else self.api_key,
+            "approval": self.approval,
+        }
+
+    # -- keys -----------------------------------------------------------
+
+    def handle(self, key: str) -> str:
+        """Apply one key token; returns 'redraw', 'done' or 'cancel'."""
+        self.error = ""
+        if key == "ctrl-c":
+            return "cancel"
+        if self.step == STEP_PROVIDER:
+            return self._key_provider(key)
+        if self.step == STEP_URL:
+            return self._key_url(key)
+        if self.step == STEP_MODEL:
+            return self._key_text(key, "model", next_step=STEP_KEY if not self.uses_oauth() else STEP_APPROVAL)
+        if self.step == STEP_KEY:
+            return self._key_text(key, "api_key", next_step=STEP_APPROVAL)
+        if self.step == STEP_APPROVAL:
+            return self._key_approval(key)
+        return self._key_confirm(key)
+
+    def _key_provider(self, key: str) -> str:
+        visible = self.filtered()
+        if key == "esc":
+            return "cancel"
+        if key == "up" and visible:
+            self.index = (self.index - 1) % len(visible)
+        elif key == "down" and visible:
+            self.index = (self.index + 1) % len(visible)
+        elif key == "backspace":
+            if self.query:
+                self.query = self.query[:-1]
+                self.index = 0
+        elif key == "enter":
+            row = self.current()
+            if row is None:
+                self.error = "no provider matches that filter"
+            else:
+                self.selected = row
+                self.step = STEP_URL if row.get("name") == "custom" else STEP_MODEL
+                self.index = 0
+        elif len(key) == 1 and key.isprintable():
+            self.query += key
+            self.index = 0
+        return "redraw"
+
+    def _key_url(self, key: str) -> str:
+        if key == "esc":
+            self.step = STEP_PROVIDER
+            self.error = ""
+            return "redraw"
+        if key == "enter":
+            text = self.base_url.strip()
+            if not text.startswith(("http://", "https://")):
+                self.error = "base_url must start with http:// or https://"
+                return "redraw"
+            self.base_url = text
+            self.step = STEP_MODEL
+            return "redraw"
+        if key == "backspace":
+            self.base_url = self.base_url[:-1]
+            return "redraw"
+        if key == "space":
+            self.base_url += " "
+            return "redraw"
+        if len(key) == 1 and key.isprintable():
+            self.base_url += key
+        return "redraw"
+
+    def _key_text(self, key: str, field: str, *, next_step: int) -> str:
+        if key == "esc":
+            if self.step == STEP_KEY:
+                self.step = STEP_MODEL
+            elif self.is_custom() and self.step == STEP_MODEL:
+                self.step = STEP_URL
+            else:
+                self.step = STEP_PROVIDER
+            self.error = ""
+            return "redraw"
+        if key == "enter":
+            if field == "model" and not self.model.strip():
+                self.error = "model is required"
+                return "redraw"
+            self.step = next_step
+            return "redraw"
+        if key == "backspace":
+            setattr(self, field, getattr(self, field)[:-1])
+            return "redraw"
+        if key == "space":
+            setattr(self, field, getattr(self, field) + " ")
+            return "redraw"
+        if len(key) == 1 and key.isprintable():
+            setattr(self, field, getattr(self, field) + key)
+        return "redraw"
+
+    def _key_approval(self, key: str) -> str:
+        if key == "esc":
+            self.step = STEP_KEY if not self.uses_oauth() else STEP_MODEL
+            return "redraw"
+        if key in ("left", "right", "space", "tab"):
+            self.approval = "auto" if self.approval == "ask" else "ask"
+        elif key == "enter":
+            self.step = STEP_CONFIRM
+        return "redraw"
+
+    def _key_confirm(self, key: str) -> str:
+        if key == "esc":
+            self.step = STEP_APPROVAL
+            return "redraw"
+        if key == "enter":
+            return "done"
+        return "redraw"
+
+    # -- rendering ------------------------------------------------------
+
+    def render(self, width: int, height: int, style: dict[str, str] | None = None) -> list[tuple[str, str]]:
+        """Styled text lines: (text, style) where style is '', dim, title, sel, ok, err."""
+        g = dict(UNICODE)
+        for name, value in (style or {}).items():
+            if name in g:
+                g[name] = value
+        frame_w = max(44, min(width, 88))
+        inner = frame_w - 4
+        out: list[tuple[str, str]] = []
+
+        def raw_line(text: str, kind: str = "") -> None:
+            out.append((text, kind))
+
+        def bar(left: str, right: str) -> None:
+            raw_line(left + g["h"] * (frame_w - 2) + right, "dim")
+
+        def row(text: str, kind: str = "") -> None:
+            body = text[:inner].ljust(inner)
+            out.append((f"{g['v']} {body} {g['v']}", kind))
+
+        bar(g["tl"], g["tr"])
+        row("KRAKEN SETUP", "title")
+        bar("├", "┤")
+
+        step_line = " ".join(
+            f"[{index + 1} {name}]" if index == self.step else f" {index + 1} {name} "
+            for index, name in enumerate(STEPS)
+        )
+        row(step_line, "dim")
+        row("", "")
+
+        if self.step == STEP_PROVIDER:
+            self._render_provider(row, inner, height, g)
+        elif self.step == STEP_URL:
+            self._render_url(row)
+        elif self.step == STEP_MODEL:
+            self._render_model(row, g)
+        elif self.step == STEP_KEY:
+            self._render_key(row, g)
+        elif self.step == STEP_APPROVAL:
+            self._render_approval(row, g)
+        else:
+            self._render_confirm(row, g)
+
+        if self.error:
+            row("")
+            row(f"! {self.error}", "err")
+        row("")
+        hint = self._hint(g)
+        row(hint, "dim")
+        bar(g["bl"], g["br"])
+        return out
+
+    def _hint(self, g: dict[str, str]) -> str:
+        if self.step == STEP_PROVIDER:
+            return f"type to filter {g['dot']} up/down move {g['dot']} {g['arrow']} enter: pick {g['dot']} esc: quit"
+        if self.step in (STEP_URL, STEP_MODEL, STEP_KEY):
+            return f"type to edit {g['dot']} {g['arrow']} enter: next {g['dot']} esc: back"
+        if self.step == STEP_APPROVAL:
+            return f"left/right or space: toggle {g['dot']} {g['arrow']} enter: next {g['dot']} esc: back"
+        return f"{g['arrow']} enter: write config {g['dot']} esc: back"
+
+    def _render_provider(self, row: Callable[[str, str], None], inner: int, height: int, g: dict[str, str]) -> None:
+        visible = self.filtered()
+        # keep the viewport around the cursor; header/footer use ~9 rows
+        window = max(3, height - 13)
+        start = 0
+        if self.index >= window:
+            start = self.index - window + 1
+        shown = visible[start : start + window]
+        row(f"filter: {self.query or '(all)'}")
+        row("")
+        if not visible:
+            row("  (nothing matches)", "dim")
+        wide = inner >= 68
+        base_w = max(12, inner - 20 - 9 - 13 - 8) if wide else 0
+        for offset, entry in enumerate(shown):
+            position = start + offset
+            selected = position == (self.index % len(visible)) if visible else False
+            marker = g["mark"] if selected else " "
+            if wide:
+                cols = (
+                    f"{entry['name']:<20} {entry['kind']:<9} "
+                    f"{entry['base_url'][:base_w]:<{base_w}} {entry['state']:<13}"
+                )
+            else:
+                cols = f"{entry['name']:<20} {entry['state']}"
+            style = "sel" if selected else ("dim" if entry["name"] == "custom" else "")
+            row(f"{marker} {cols}", style)
+        row("")
+        row(f"{len(visible)} of {len(self.rows)} providers {g['dot']} {self.index + 1}/{len(visible) or 1}", "dim")
+
+    def _render_url(self, row: Callable[[str, str], None]) -> None:
+        row("endpoint")
+        row("")
+        row("base_url of your OpenAI-compatible or Anthropic server")
+        row(f"> {self.base_url}_", "accent")
+        row("")
+        row("e.g. http://127.0.0.1:11434/v1 or https://api.example.com/v1", "dim")
+
+    def _render_model(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+        entry = self.selected or {}
+        row(f"provider  {entry.get('name', 'custom')}", "dim")
+        row(f"base_url  {entry.get('base_url', '')}", "dim")
+        if self.uses_oauth():
+            row(f"auth      oauth {g['dot']} sign in after setup: kraken auth login {entry.get('name', '')}", "dim")
+        row("")
+        row("model")
+        row(f"> {self.model}_", "accent")
+        row("")
+        row("the catalog carries no default model: type the model id", "dim")
+
+    def _render_key(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+        entry = self.selected or {}
+        row(f"env var   {self.api_key_env_flag or entry.get('api_key_env', '')}", "dim")
+        row("")
+        row("api key (stored in <home>/secrets.env, never in config.toml)")
+        masked = "*" * len(self.api_key)
+        row(f"> {masked}_", "accent")
+        row("")
+        row("blank = skip (then `export <name>=...` yourself) " + g["dot"] + " paste with right click", "dim")
+
+    def _render_approval(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+        row("approval mode")
+        row("")
+        for option in ("ask", "auto"):
+            chosen = option == self.approval
+            mark = g["key_on"] if chosen else g["key_off"]
+            label = {
+                "ask": "confirm what cannot be undone",
+                "auto": "run it, still journaled",
+            }[option]
+            row(f"{mark} {option:<5} {label}", "sel" if chosen else "dim")
+
+    def _render_confirm(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+        entry = self.selected or {}
+        name = entry.get("name", "custom")
+        row("summary")
+        row("")
+        row(f"provider  {name} ({entry.get('kind', 'openai')})")
+        if name != "custom":
+            row(f"preset    {name}")
+        base_url = self.base_url if name == "custom" else entry.get("base_url", "")
+        row(f"base_url  {base_url}")
+        row(f"model     {self.model}")
+        if self.uses_oauth():
+            row(f"auth      oauth ({g['arrow']} kraken auth login {name})")
+        else:
+            env_name = self.api_key_env_flag or entry.get("api_key_env", "")
+            stored = "will be stored in secrets.env" if self.api_key else "not stored (export it yourself)"
+            row(f"api key   {env_name} {g['dot']} {stored}")
+        row(f"approval  {self.approval}")
+        row("")
+        row("enter writes config.toml, IDENTITY.md and the skill pack", "dim")
+
+
+# ------------------------------------------------------------------ terminal
+
+
+@contextmanager
+def _raw(stream) -> Iterator[None]:
+    fd = stream.fileno()
+    saved = termios.tcgetattr(fd)
+    tty.setraw(fd)
+    try:
+        yield
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+def read_key(stream) -> str:
+    """One key token: multi-byte escapes collapse to names like 'up'."""
+    fd = stream.fileno()
+    first = os.read(fd, 1)
+    if not first:
+        return "ctrl-c"
+    if first in (b"\r", b"\n"):
+        return "enter"
+    if first in (b"\x7f", b"\x08"):
+        return "backspace"
+    if first == b"\x03":
+        return "ctrl-c"
+    if first == b"\x04":
+        return "ctrl-c"
+    if first == b" ":
+        return "space"
+    if first == b"\t":
+        return "tab"
+    if first == b"\x1b":
+        ready, _, _ = select.select([fd], [], [], 0.05)
+        if not ready:
+            return "esc"
+        tail = os.read(fd, 1)
+        if tail in (b"[", b"O"):
+            ready, _, _ = select.select([fd], [], [], 0.05)
+            if not ready:
+                return "esc"
+            code = os.read(fd, 1)
+            return {
+                b"A": "up",
+                b"B": "down",
+                b"C": "right",
+                b"D": "left",
+                b"H": "home",
+                b"F": "end",
+            }.get(code, "")
+        return "esc"
+    # a pasted multi-byte character can arrive in pieces; decode a whole one
+    buffer = first
+    while True:
+        try:
+            return buffer.decode("utf-8")
+        except UnicodeDecodeError:
+            ready, _, _ = select.select([fd], [], [], 0.05)
+            if not ready:
+                return ""
+            buffer += os.read(fd, 1)
+
+
+def _style(text: str, style: str) -> str:
+    codes = {
+        "dim": "\x1b[2m",
+        "title": "\x1b[1;36m",
+        "sel": "\x1b[7m",
+        "accent": "\x1b[36m",
+        "ok": "\x1b[32m",
+        "err": "\x1b[31m",
+    }
+    code = codes.get(style, "")
+    return f"{code}{text}\x1b[0m" if code else text
+
+
+def draw(lines: list[tuple[str, str]], out) -> None:
+    out.write("\x1b[H")
+    for text, style in lines:
+        out.write(_style(text, style) + "\x1b[K\n")
+    out.write("\x1b[J")
+    out.flush()
+
+
+def run(
+    home: Path,
+    *,
+    preset: str | None = None,
+    model: str | None = None,
+    api_key_env: str | None = None,
+    approval: str | None = None,
+    api_key: str | None = None,
+    stdin=None,
+    stdout=None,
+) -> int:
+    """Drive the wizard on a real terminal; returns the CLI exit code."""
+    from kraken.setup import run_setup
+
+    source = stdin if stdin is not None else sys.stdin
+    sink = stdout if stdout is not None else sys.stdout
+    rows = provider_rows(home, dict(os.environ))
+    wizard = Wizard(
+        rows,
+        preset=preset,
+        model=model,
+        api_key_env=api_key_env,
+        approval=approval,
+        api_key=api_key,
+    )
+    palette = {key: value for key, value in glyphs().items()}
+    sink.write("\x1b[?1049h\x1b[?25l")
+    sink.flush()
+    verdict = "redraw"
+    try:
+        with _raw(source):
+            while True:
+                size = os.get_terminal_size(sink.fileno() if hasattr(sink, "fileno") else 1)
+                draw(wizard.render(size.columns, size.lines, palette), sink)
+                key = read_key(source)
+                verdict = wizard.handle(key)
+                if verdict in ("done", "cancel"):
+                    break
+    finally:
+        sink.write("\x1b[?25h\x1b[?1049l")
+        sink.flush()
+
+    if verdict == "cancel":
+        sink.write("setup cancelled; nothing was written\n")
+        sink.flush()
+        return 1
+
+    answer = wizard.result()
+    try:
+        report = run_setup(
+            home,
+            base_url=answer["base_url"],
+            model=answer["model"],
+            api_key_env=answer["api_key_env"],
+            approval=answer["approval"],
+            preset=answer["preset"],
+            api_key=answer["api_key"],
+        )
+    except (ValueError, OSError) as error:
+        sink.write(f"{error}\n")
+        sink.flush()
+        return 2
+    _print_report(report, sink)
+    return 0
+
+
+def _print_report(report: dict[str, object], sink) -> None:
+    """The same plain result lines the flag-driven setup prints."""
+    values = report.get("values") if isinstance(report.get("values"), dict) else {}
+    sink.write(f"config:   {report['config']} {report['config_path']}\n")
+    api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
+    if api.get("status") == "stored":
+        sink.write(f"api key:  stored in {api['file']} ({api['env']}, {api['masked']})\n")
+    elif api.get("status") == "oauth":
+        sink.write(f"auth:     oauth (run: {api.get('hint')})\n")
+    elif api.get("status") == "skipped":
+        sink.write(f"api key:  not stored (export {api.get('env')}=... or pass --api-key)\n")
+    if report.get("preset"):
+        sink.write(
+            f"provider: {report['preset']} (preset; model {values.get('model', '')}, "
+            f"key {values.get('api_key_env', '')})\n"
+        )
+    sink.write(f"identity: {report['identity']} {report['identity_path']}\n")
+    skills_report = report.get("skills")
+    if isinstance(skills_report, dict):
+        sink.write(f"skills:   {skills_report['written']} written, {skills_report['kept']} kept\n")
+    if report["config"] == "written":
+        sink.write("next:\n")
+        if api.get("status") == "oauth":
+            sink.write(f"  {api.get('hint')}\n")
+        elif api.get("status") != "stored":
+            sink.write(f"  export {values.get('api_key_env', 'KRAKEN_API_KEY')}=...\n")
+        sink.write("  kraken doctor\n")
+        sink.write('  kraken run "hello"\n')
+    sink.flush()
+
+
+__all__ = ["ASCII", "STEPS", "UNICODE", "Wizard", "draw", "glyphs", "provider_rows", "read_key", "run"]

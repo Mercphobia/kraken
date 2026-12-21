@@ -46,7 +46,8 @@ the Rust binary still runs the engine.
 ## Configure
 
 ```sh
-kraken setup                                    # asks: provider preset, model, key env, approval
+kraken setup                                    # full-screen wizard in a terminal
+kraken setup --plain                            # line prompts (no screen)
 kraken setup --preset deepseek --model deepseek-chat --yes
 kraken setup --base-url https://api.example/v1 --model m --api-key-env K --yes   # custom
 export DEEPSEEK_API_KEY=...       # the variable named by api_key_env
@@ -57,6 +58,15 @@ export DEEPSEEK_API_KEY=...       # the variable named by api_key_env
 with the same loader every command uses, and keeps existing files unless
 `--force`. `--no-identity` / `--no-skills` skip those parts; `--json` prints
 the report as an object.
+
+In a terminal `kraken setup` opens a six-step screen (`kraken/setupui.py`,
+stdlib only): alternate screen, framed box, a filterable roster of the 41
+presets with each entry's credential state (`key set` / `key missing` /
+`oauth login`), then endpoint (custom only), model, masked api key, approval
+toggle, and a summary you confirm with Enter. Up/down move, typing filters,
+Enter picks, Esc goes back or cancels on the first step; the screen falls
+back to ASCII box glyphs on `TERM=dumb` or a non-UTF-8 locale. `--plain` keeps the line prompts, and piped/`--yes`/`--json` runs
+never draw a screen.
 
 `--api-key` stores the key the way hermes does, minus the config file: it
 goes into `<home>/secrets.env` (mode 600, `KEY=VALUE`), never into
