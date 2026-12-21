@@ -47,6 +47,11 @@ def test_the_pack_has_powerful_skills_and_every_one_parses() -> None:
         "dotnet-api", "laravel-php", "go-dev", "rust-dev", "android-kotlin",
         "swift-ios", "sql-schema", "docker-dev", "k8s-deploy", "github-actions",
         "llm-api-client", "rag-pipeline", "security-review",
+        "c-dev", "cpp-modern", "embedded-c", "asm-x86-64", "kernel-module",
+        "zig-dev", "wasm-dev", "lua-scripting", "compiler-dev",
+        "concurrency-parallel", "sockets-networking", "crypto-implement",
+        "ffi-bindings", "gdb-lldb", "build-systems", "java-core",
+        "regex-parsing",
     ):
         assert expected in names
 
