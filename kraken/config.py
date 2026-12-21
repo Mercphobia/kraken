@@ -96,6 +96,7 @@ KINDS: dict[str, str] = {
 PROVIDER_KINDS = ("openai", "anthropic")
 PROVIDER_TABLE_KINDS: dict[str, str] = {
     "preset": "str",
+    "auth": "str",
     "base_url": "str",
     "model": "str",
     "api_key_env": "str",
@@ -106,6 +107,7 @@ PROVIDER_TABLE_KINDS: dict[str, str] = {
 }
 PROVIDER_TABLE_REQUIRED = ("base_url", "model", "api_key_env")
 PROVIDER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+AUTH_MODES = ("api_key", "oauth")
 
 # Only two modes: `never` behaved exactly like `auto` while recording a
 # different story, and two names for one behaviour is a trap.
@@ -327,11 +329,21 @@ def _validate_providers(values: dict[str, ConfigValue]) -> dict[str, set[str]]:
                 raise ConfigError(
                     f"config: providers.{name} is missing required key providers.{name}.{key}"
                 )
+        if "auth" in keys and values[f"providers.{name}.auth"] not in AUTH_MODES:
+            raise ConfigError(
+                f"config: providers.{name}.auth must be one of {', '.join(AUTH_MODES)}, "
+                f"got {values[f'providers.{name}.auth']!r}"
+            )
         if "kind" in keys and values[f"providers.{name}.kind"] not in PROVIDER_KINDS:
             raise ConfigError(
                 f"config: providers.{name}.kind must be one of {', '.join(PROVIDER_KINDS)}, "
                 f"got {values[f'providers.{name}.kind']!r}"
             )
+    if active in tables and "auth" in tables[active] and values[f"providers.{active}.auth"] not in AUTH_MODES:
+        raise ConfigError(
+            f"config: providers.{active}.auth must be one of {', '.join(AUTH_MODES)}, "
+            f"got {values[f'providers.{active}.auth']!r}"
+        )
     if active in tables and "kind" in tables[active] and values[f"providers.{active}.kind"] not in PROVIDER_KINDS:
         raise ConfigError(
             f"config: providers.{active}.kind must be one of {', '.join(PROVIDER_KINDS)}, "

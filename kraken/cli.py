@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Sequence
 
@@ -479,12 +480,19 @@ def build_parser() -> argparse.ArgumentParser:
     # A catalog entry (see `kraken providers presets`): fills base_url,
     # api_key_env and kind, so --model is the only other thing it needs.
     setup.add_argument("--preset", default=None, metavar="NAME")
+    setup.add_argument("--api-key", default=None, help="store the key in <home>/secrets.env")
     setup.add_argument("--force", action="store_true", help="overwrite existing files")
     setup.add_argument("--no-identity", action="store_true", help="skip IDENTITY.md")
     setup.add_argument("--no-skills", action="store_true", help="skip the bundled skill pack")
     setup.add_argument("--yes", action="store_true", help="do not ask; take the flags/defaults")
     setup.add_argument("--json", action="store_true")
     setup.set_defaults(func=run_setup)
+
+    auth = sub.add_parser("auth", help="oauth device-code login, status, logout")
+    auth.add_argument("action", choices=["login", "status", "logout"])
+    auth.add_argument("name", nargs="?", default=None, help="oauth provider (e.g. nous)")
+    auth.add_argument("--json", action="store_true")
+    auth.set_defaults(func=run_auth)
 
     run = sub.add_parser("run", help="send one prompt through the engine")
     # Optional so `echo "..." | kraken run` reads the prompt from stdin, which is
@@ -604,6 +612,7 @@ def run_setup(args) -> int:
             api_key_env=args.api_key_env,
             approval=args.approval,
             preset=args.preset,
+            api_key=args.api_key,
             force=args.force,
             identity=not args.no_identity,
             skills=not args.no_skills,
@@ -616,6 +625,13 @@ def run_setup(args) -> int:
         print(json.dumps(report, ensure_ascii=False))
     else:
         print(f"config:   {report['config']} {report['config_path']}")
+        api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
+        if api.get("status") == "stored":
+            print(f"api key:  stored in {api['file']} ({api['env']}, {api['masked']})")
+        elif api.get("status") == "oauth":
+            print(f"auth:     oauth (run: {api.get('hint')})")
+        elif api.get("status") == "skipped":
+            print(f"api key:  not stored (export {api.get('env')}=... or pass --api-key)")
         if report.get("preset"):
             print(
                 f"provider: {report['preset']} (preset; model {report['values']['model']}, "
@@ -630,10 +646,55 @@ def run_setup(args) -> int:
             )
         if report["config"] == "written":
             print("next:")
-            print(f"  export {report['values']['api_key_env']}=...")
+            if api.get("status") == "oauth":
+                print(f"  {api.get('hint')}")
+            elif api.get("status") != "stored":
+                print(f"  export {report['values']['api_key_env']}=...")
             print("  kraken doctor")
             print('  kraken run "hello"')
     return 0
+
+
+def run_auth(args) -> int:
+    """`kraken auth login <name>`: OAuth device code; tokens in <home>/auth.
+
+    Hermes signs in to the Nous Portal with a device code and needs no
+    browser callback, which is the flow that also works on a headless VPS:
+    open the printed URL on any device, approve, the poll lands the token.
+    """
+    from kraken import oauth
+
+    home = _home(args)
+    if args.action == "status":
+        rows = oauth.status(home)
+        if getattr(args, "json", False):
+            print(json.dumps(rows, ensure_ascii=False))
+            return EXIT_OK
+        for row in rows:
+            if row["logged_in"]:
+                expires = row.get("expires_at")
+                when = (
+                    time.strftime("%Y-%m-%d %H:%M", time.gmtime(expires)) + " UTC"
+                    if isinstance(expires, (int, float))
+                    else "no expiry"
+                )
+                print(f"{row['provider']:<10} logged in (expires {when})")
+            else:
+                print(f"{row['provider']:<10} not logged in (kraken auth login {row['provider']})")
+        return EXIT_OK
+    if not args.name:
+        print(f"auth {args.action}: a provider name is required (e.g. nous)", file=sys.stderr)
+        return EXIT_BAD_CALL
+    try:
+        if args.action == "login":
+            oauth.login(home, args.name, output=lambda line: print(line, flush=True))
+        else:
+            removed = oauth.logout(home, args.name)
+            print(f"{args.name}: {'logged out' if removed else 'was not logged in'}")
+    except oauth.OAuthError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_OK
 
 
 def run_cron(args) -> int:
@@ -681,6 +742,7 @@ def run_providers(args) -> int:
     first, then fallbacks. `key` says whether the named environment variable is
     set in this shell -- the one thing that decides if the entry can be built.
     """
+    from kraken import oauth, secrets
     from kraken.config import ConfigError, load_config
     from kraken.provider import resolve_specs
 
@@ -719,8 +781,19 @@ def run_providers(args) -> int:
         print(str(error), file=sys.stderr)
         return EXIT_BAD_CALL
 
+    stored = secrets.load(home)
     rows = []
     for index, spec in enumerate(specs):
+        if spec.auth == "oauth":
+            logged_in = oauth.read_tokens(home, spec.name) is not None if spec.name in oauth.OAUTH_PROVIDERS else False
+            credential = "oauth" if logged_in else f"oauth login needed (kraken auth login {spec.name})"
+            key_present = logged_in
+        elif os.environ.get(spec.api_key_env, ""):
+            credential, key_present = "key set", True
+        elif stored.get(spec.api_key_env, ""):
+            credential, key_present = "secret stored", True
+        else:
+            credential, key_present = f"key missing ({spec.api_key_env})", False
         rows.append(
             {
                 "name": spec.name,
@@ -729,7 +802,9 @@ def run_providers(args) -> int:
                 "model": spec.model,
                 "base_url": spec.base_url,
                 "api_key_env": spec.api_key_env,
-                "key_present": bool(os.environ.get(spec.api_key_env, "")),
+                "auth": spec.auth,
+                "key_present": key_present,
+                "credential": credential,
                 "timeout_s": spec.timeout_s,
                 "stream": spec.stream,
                 "retries": spec.retries,
@@ -739,10 +814,9 @@ def run_providers(args) -> int:
         print(json.dumps(rows, ensure_ascii=False))
         return EXIT_OK
     for row in rows:
-        key = "key set" if row["key_present"] else f"key missing ({row['api_key_env']})"
         print(
             f"{row['name']:<16} {row['role']:<8} {row['kind']:<9} {row['model']} "
-            f"at {row['base_url']} [{key}]"
+            f"at {row['base_url']} [{row['credential']}]"
         )
     return EXIT_OK
 

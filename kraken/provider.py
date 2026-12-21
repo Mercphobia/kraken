@@ -121,6 +121,9 @@ class ProviderSpec:
     timeout_s: int = 300
     stream: bool = True
     retries: int = 0
+    # "api_key": the key comes from env/<home>/secrets.env; "oauth": from the
+    # token cache written by `kraken auth login <name>`.
+    auth: str = "api_key"
 
 
 def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpec]:
@@ -142,7 +145,7 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
             # Precedence: the table's own key, then its preset's base_url /
             # api_key_env / kind, then [provider] for the active entry (all
             # fields) or for the call knobs of a fallback; then the default.
-            if value is None and key in ("base_url", "api_key_env", "kind"):
+            if value is None and key in ("base_url", "api_key_env", "kind", "auth"):
                 value = preset.get(key)
             if value is None and (index == 0 or key in ("timeout_s", "stream", "retries")):
                 value = config.get(f"provider.{key}")
@@ -157,7 +160,8 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
                 api_key_env=str(pick("api_key_env", "")),
                 timeout_s=int(str(pick("timeout_s", 300))),
                 stream=bool(pick("stream", True)),
-                retries=int(str(pick("retries", 0)))
+                retries=int(str(pick("retries", 0))),
+                auth=str(pick("auth", "api_key")),
             )
         )
     return specs
@@ -977,13 +981,47 @@ class AnthropicProvider:
         yield from _reply_events(_anthropic_reply(payload, raw))
 
 
-def build_chain(config: Config, env: dict[str, str]) -> list[Provider]:
+def _provider_key(spec: ProviderSpec, env: dict[str, str], home: Path | None) -> str:
+    """The credential for one provider: oauth token, env value, or stored secret."""
+    if spec.auth == "oauth":
+        from kraken.oauth import OAuthError, access_token
+
+        if home is None:
+            raise ProviderError(
+                f"provider {spec.name} uses oauth and needs a home to read its token; "
+                f"run `kraken auth login {spec.name}`"
+            )
+        try:
+            token = access_token(home, spec.name)
+        except OAuthError as error:
+            raise ProviderError(f"provider {spec.name}: {error}") from error
+        if not token:
+            raise ProviderError(
+                f"provider {spec.name} has no oauth access token; run `kraken auth login {spec.name}`"
+            )
+        return token
+    api_key = env.get(spec.api_key_env, "")
+    if not api_key and home is not None:
+        from kraken.secrets import load as load_secrets
+
+        api_key = load_secrets(home).get(spec.api_key_env, "")
+    if not api_key:
+        raise ProviderError(
+            f"provider {spec.name} needs {spec.api_key_env} in the environment; "
+            "set it, or set KRAKEN_PROVIDER=echo for a scripted provider"
+        )
+    return api_key
+
+
+def build_chain(config: Config, env: dict[str, str], home: Path | None = None) -> list[Provider]:
     """Every configured provider, active first, built and ready.
 
     `KRAKEN_PROVIDER=<name>` picks a [providers.<name>] table, `echo` gives
-    the scripted provider, `KRAKEN_CASSETTE` replays a recording. Each
-    provider's key comes from its own api_key_env; a missing one is named in
-    the error rather than guessed at (echo stays opt-in).
+    the scripted provider, `KRAKEN_CASSETTE` replays a recording. The key
+    comes from the provider's own api_key_env (environment, then
+    `<home>/secrets.env`) or, when `auth = "oauth"`, from the token cache
+    `kraken auth login` wrote. A missing credential is named in the error
+    rather than guessed at (echo stays opt-in).
     """
     override = env.get("KRAKEN_PROVIDER", "")
     if override == "echo":
@@ -995,17 +1033,12 @@ def build_chain(config: Config, env: dict[str, str]) -> list[Provider]:
     record = env.get(RECORD_ENV, "")
     providers: list[Provider] = []
     for spec in specs:
-        api_key = env.get(spec.api_key_env, "")
-        if not api_key:
-            raise ProviderError(
-                f"provider {spec.name} needs {spec.api_key_env} in the environment; "
-                "set it, or set KRAKEN_PROVIDER=echo for a scripted provider"
-            )
+        api_key = _provider_key(spec, env, home)
         klass = AnthropicProvider if spec.kind == "anthropic" else OpenAIProvider
         providers.append(klass(spec, api_key, record=Path(record) if record else None))
     return providers
 
 
-def build_provider(config: Config, env: dict[str, str]) -> Provider:
+def build_provider(config: Config, env: dict[str, str], home: Path | None = None) -> Provider:
     """The active provider (the chain's head); build_chain returns the rest."""
-    return build_chain(config, env)[0]
+    return build_chain(config, env, home=home)[0]

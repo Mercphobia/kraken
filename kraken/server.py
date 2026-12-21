@@ -212,16 +212,16 @@ class StdioServer:
         from kraken.harness import isolation as isolation_mod
 
         self._isolation = isolation_mod.detect(env=dict(os.environ)).mode
+        home = self.home if self.home is not None else config_home()
         fallbacks: list[Provider] = []
         if self.provider is None:
             try:
-                chain = build_chain(self.config, dict(os.environ))
+                chain = build_chain(self.config, dict(os.environ), home=home)
             except ProviderError as error:
                 self._provider_error = str(error)
                 return
             self.provider = chain[0]
             fallbacks = chain[1:]
-        home = self.home if self.home is not None else config_home()
         from kraken.runner import build_loop
 
         try:

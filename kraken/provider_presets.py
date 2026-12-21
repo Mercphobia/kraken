@@ -23,7 +23,8 @@ PRESETS: dict[str, dict[str, str]] = {
     "xai": {"base_url": "https://api.x.ai/v1", "api_key_env": "XAI_API_KEY", "kind": "openai"},
     "groq": {"base_url": "https://api.groq.com/openai/v1", "api_key_env": "GROQ_API_KEY", "kind": "openai"},
     "perplexity": {"base_url": "https://api.perplexity.ai", "api_key_env": "PERPLEXITY_API_KEY", "kind": "openai"},
-    "nous": {"base_url": "https://inference-api.nousresearch.com/v1", "api_key_env": "NOUS_API_KEY", "kind": "openai"},
+    # Hermes signs in to the Portal with a device code; `kraken auth login nous`.
+    "nous": {"base_url": "https://inference-api.nousresearch.com/v1", "api_key_env": "NOUS_API_KEY", "kind": "openai", "auth": "oauth"},
     "actual": {"base_url": "https://api.actual.inc/v1", "api_key_env": "ACTUAL_API_KEY", "kind": "openai"},
     "xiaomi": {"base_url": "https://api.xiaomimimo.com/v1", "api_key_env": "XIAOMI_API_KEY", "kind": "openai"},
     # -- aggregators and gateways ------------------------------------------

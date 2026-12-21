@@ -222,6 +222,7 @@ def run_setup(
     api_key_env: str | None = None,
     approval: str | None = None,
     preset: str | None = None,
+    api_key: str | None = None,
     force: bool = False,
     identity: bool = True,
     skills: bool = True,
@@ -266,6 +267,7 @@ def run_setup(
         if value is not None:
             values[key] = value.strip()
 
+    uses_oauth = bool(chosen and PRESETS[chosen].get("auth") == "oauth")
     if ask is not None:
         if not chosen:
             values["base_url"] = ask("provider base_url", values["base_url"])
@@ -276,6 +278,12 @@ def run_setup(
         # empty (or the --model flag) rather than a model from another vendor.
         model_default = values["model"] if (not chosen or model) else ""
         values["model"] = ask("provider model", model_default)
+        if not uses_oauth:
+            # Hermes stores the key; this stores it in secrets.env (mode 600),
+            # never in config.toml. Blank keeps the export-a-variable flow.
+            answer = ask("API key (blank to only write the env var name)", "")
+            if answer.strip():
+                api_key = answer
         values["approval"] = ask("approval mode (ask|auto)", values["approval"])
 
     if chosen and ask is None and not values["model"].strip():
@@ -293,6 +301,25 @@ def run_setup(
 
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)
+    if uses_oauth:
+        api_key_report: dict[str, object] = {
+            "status": "oauth",
+            "env": "",
+            "hint": f"kraken auth login {chosen}",
+        }
+    elif api_key is not None and api_key.strip():
+        from kraken import secrets
+
+        file = secrets.save(home, values["api_key_env"], api_key.strip())
+        api_key_report = {
+            "status": "stored",
+            "env": values["api_key_env"],
+            "masked": secrets.mask(api_key.strip()),
+            "file": str(file),
+        }
+    else:
+        api_key_report = {"status": "skipped", "env": values["api_key_env"]}
+
     config_path = home / "config.toml"
     if config_path.exists() and not force:
         config_status = "kept"
@@ -335,6 +362,7 @@ def run_setup(
     return {
         "home": str(home),
         "preset": chosen or "",
+        "api_key": api_key_report,
         "skills": skills_report,
         "config": config_status,
         "config_path": str(config_path),

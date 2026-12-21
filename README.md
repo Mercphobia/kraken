@@ -58,6 +58,13 @@ with the same loader every command uses, and keeps existing files unless
 `--force`. `--no-identity` / `--no-skills` skip those parts; `--json` prints
 the report as an object.
 
+`--api-key` stores the key the way hermes does, minus the config file: it
+goes into `<home>/secrets.env` (mode 600, `KEY=VALUE`), never into
+`config.toml`; the interactive prompt asks for it too (blank = write only the
+env var name). The engine reads that file when resolving a provider key and
+the shell environment still wins over it, so `export FOO=other` overrides
+what was stored. Journal redaction includes stored keys and oauth tokens.
+
 `--preset` takes any of the 41 provider presets (`kraken providers presets`):
 the interactive prompt prints the numbered roster with key-set status (the
 way `hermes` asks) and accepts a number or a name; the preset fills base_url,
@@ -143,6 +150,13 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
   session. All providers down = one `provider.error` with the last words.
 - `kind = "anthropic"` speaks the Messages API (`x-api-key`,
   `anthropic-version`, `tool_use` / `tool_result`, `input_json_delta`).
+- OAuth: the `nous` preset (Nous Portal) defaults to `auth = "oauth"`, and
+  any table may set `auth = "oauth"`. `kraken auth login nous` runs the
+  device-code flow hermes uses (client `hermes-cli`, scope `inference:invoke`):
+  it prints a URL + code, polls until approved, and writes
+  `<home>/auth/nous.json` (mode 600) with access + refresh tokens.
+  `kraken auth status [--json]` and `kraken auth logout nous` manage it; the
+  access token refreshes itself when it is within a minute of expiry.
 
 Short form: `preset` names one of the Hermes provider entries (41 of them:
 openai, anthropic, gemini, deepseek, xai, groq, perplexity, nous, actual,

@@ -194,7 +194,7 @@ def run(
     report.add("terminal", info.tier, f"{info.width}x{info.height}")
 
     _journal_check(report, home_path)
-    _provider_check(report, config, env)
+    _provider_check(report, config, env, home_path)
     _harness_check(report, config, home_path, env)
 
     return report
@@ -319,7 +319,10 @@ def _harness_check(
 
 
 def _provider_check(
-    report: Report, config: Config | None, env: Mapping[str, str] | None
+    report: Report,
+    config: Config | None,
+    env: Mapping[str, str] | None,
+    home: Path | None = None,
 ) -> None:
     """Build the provider the engine would build. Building makes no request.
 
@@ -334,7 +337,7 @@ def _provider_check(
         return
     environ = dict(os.environ) if env is None else dict(env)
     try:
-        chain = build_chain(config, environ)
+        chain = build_chain(config, environ, home=home)
     except ProviderError as error:
         report.add("provider", "missing", str(error))
         return

@@ -95,8 +95,9 @@ def test_ask_is_called_with_each_default(tmp_path: Path) -> None:
     assert values["model"] == "picked-model"
     assert values["api_key_env"] == "PICKED_KEY"
     assert values["approval"] == "auto"
-    assert len(asked) == 5
+    assert len(asked) == 6
     assert asked[1][1] == DEFAULTS["base_url"], "the default is offered with the question"
+    assert any("API key" in label and default == "" for label, default in asked)
 
 
 def test_empty_values_and_bad_approval_are_refused(tmp_path: Path) -> None:

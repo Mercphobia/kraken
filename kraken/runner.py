@@ -35,6 +35,7 @@ from kraken.knowledge import KnowledgeStore
 from kraken.loop import Budget, Loop
 from kraken.memory import MemoryStore
 from kraken.prompt import build_from_config, identity_for
+from kraken import secrets
 from kraken.provider import ProviderError, build_chain
 from kraken.session import SessionStore
 from kraken.skills import SkillStore
@@ -79,7 +80,26 @@ def _str_list(config: Config, key: str) -> list[str]:
     return []
 
 
-def _secrets(config: Config, env: dict[str, str]) -> tuple[str, ...]:
+def _oauth_tokens(home: Path) -> list[str]:
+    """Access and refresh tokens cached under `<home>/auth`, for redaction."""
+    values: list[str] = []
+    directory = Path(home) / "auth"
+    if not directory.is_dir():
+        return values
+    for file in sorted(directory.glob("*.json")):
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(record, dict):
+            for field in ("access_token", "refresh_token"):
+                value = record.get(field)
+                if isinstance(value, str) and value:
+                    values.append(value)
+    return values
+
+
+def _secrets(config: Config, env: dict[str, str], home: Path | None = None) -> tuple[str, ...]:
     """Exact values the journal must redact wherever they appear.
 
     `harness.redact_env` names variables; the provider's API key variable is
@@ -93,7 +113,11 @@ def _secrets(config: Config, env: dict[str, str]) -> tuple[str, ...]:
         ):
             if isinstance(key_env, str) and key_env and key_env not in names:
                 names.append(key_env)
-    return tuple(value for name in names if (value := env.get(name)))
+    stored = secrets.load(home) if home is not None else {}
+    values = [value for name in names if (value := env.get(name) or stored.get(name))]
+    if home is not None:
+        values.extend(_oauth_tokens(home))
+    return tuple(values)
 
 
 def _binary_hint() -> str:
@@ -135,7 +159,7 @@ def build_loop(
     # the missing key is reported when a turn actually needs the model.
     if provider is None:
         try:
-            chain = build_chain(config, dict(source_env))
+            chain = build_chain(config, dict(source_env), home=home)
         except ProviderError:
             chain = []
         if chain:
@@ -151,7 +175,7 @@ def build_loop(
         journal_records = []
     taint_state = taint.TaintState.from_records(journal_records)
     tools = wiring.AuditedTools(
-        audit.Audit(journal, clock, secrets=_secrets(config, source_env)),
+        audit.Audit(journal, clock, secrets=_secrets(config, source_env, home)),
         mode=mode,
         approver=approver,
         home=home,
@@ -272,7 +296,7 @@ def run_once(
         chain_env = dict(environment)
         if provider_name:
             chain_env["KRAKEN_PROVIDER"] = provider_name
-        chain = build_chain(config, chain_env)
+        chain = build_chain(config, chain_env, home=home)
         provider, fallbacks = chain[0], chain[1:]
     loop, journal = build_loop(
         config, home, provider, approver=approver, env=environment, fallbacks=fallbacks
