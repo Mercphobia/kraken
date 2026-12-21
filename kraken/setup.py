@@ -133,7 +133,7 @@ retries = 0
 # api_key_env = "BACKUP_API_KEY"
 #
 # Shorthand: preset names a catalog entry and fills base_url/api_key_env/kind
-#   [providers.router]
+#   [providers.openrouter]
 #   preset = "openrouter"
 #   model = "deepseek/deepseek-chat"
 #   (`kraken providers presets` lists them all)

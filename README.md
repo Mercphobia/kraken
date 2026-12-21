@@ -144,7 +144,7 @@ lmstudio, vllm, llamacpp) and fills base_url, api_key_env and kind; the
 table still names its model and may override any field:
 
 ```toml
-[providers.router]
+[providers.openrouter]
 preset = "openrouter"
 model = "deepseek/deepseek-chat"
 ```

@@ -33,7 +33,7 @@ retries = 0
 # preset = "anthropic"            # fills base_url, api_key_env and kind
 # model = "claude-sonnet-4-5"
 #
-# [providers.router]
+# [providers.openrouter]
 # preset = "openrouter"
 # model = "deepseek/deepseek-chat"
 #
