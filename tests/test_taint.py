@@ -128,7 +128,6 @@ def test_taint_off_does_not_mark_or_wrap(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 def _exec_with_text(tmp_path: Path, specs: dict[str, ToolSpec], name: str, text: str, monkeypatch):
-    from kraken.harness import execute as execute_mod
 
     monkeypatch.setattr(
         "kraken.harness.execute.run.run_tool",

@@ -26,7 +26,7 @@ from kraken import __version__, toolproc
 from kraken.clock import SystemClock
 from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.identity import IdentityError, load_identity, numbered_pin
-from kraken.journal import Journal, JournalError
+from kraken.journal import Journal
 from kraken.prompt import identity_for
 from kraken.provider import (
     CassetteProvider,

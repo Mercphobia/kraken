@@ -10,7 +10,6 @@ and `auth = "oauth"` providers take their key from there.
 from __future__ import annotations
 
 import json
-import os
 import stat
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer

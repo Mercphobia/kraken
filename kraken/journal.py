@@ -212,7 +212,7 @@ class Journal:
         for index, (number, line) in enumerate(lines):
             try:
                 record = self._parse(line, number)
-            except JournalError as error:
+            except JournalError:
                 return (records, False, index)
             expected = hashlib.sha256(
                 self.canonical(record.body()).encode("utf-8")

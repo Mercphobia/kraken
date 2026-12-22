@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Sequence
 
-from kraken import __version__, wire
+from kraken import __version__
 from kraken.clock import SystemClock
 from kraken.config import ConfigError, config_home, load_config
 from kraken.journal import GENESIS, Journal, JournalError
@@ -523,7 +523,7 @@ def run_anchor(args) -> int:
     """Sign the current head of a session journal, or check an existing anchor."""
     from kraken.anchor import Anchor, read_anchor, sign, verify, write_anchor
     from kraken.clock import SystemClock
-    from kraken.journal import GENESIS, Journal, JournalError
+    from kraken.journal import Journal
 
     home = _home(args)
     path = home / "sessions" / f"{args.session}.ndjson"

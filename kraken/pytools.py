@@ -32,6 +32,9 @@ from kraken.pytools_fallback import (
 )
 from kraken.skills import SkillError, SkillStore
 from kraken.todo import TodoStore
+
+# Re-exported for the wire layer (harness/run.py reads the fallback table).
+__all__ = ["PYTHON_FALLBACK", "run_fallback"]
 from kraken.toolproc import ToolResult
 from kraken.web import SEARCH_ENDPOINT, WebError, extract_text, fetch_url, search
 

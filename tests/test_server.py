@@ -13,7 +13,7 @@ from typing import IO
 
 import pytest
 
-from kraken import server, wire
+from kraken import server
 
 
 class Sink(IO[str]):

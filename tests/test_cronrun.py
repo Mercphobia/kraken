@@ -15,7 +15,7 @@ from _helpers import config_home
 from kraken.clock import FixedClock
 from kraken.config import load_config
 from kraken.cron import CronJob, CronStore
-from kraken.cronrun import ApprovalUnavailable, due, journal_for, tick
+from kraken.cronrun import due, journal_for, tick
 
 FIXED = datetime(2026, 12, 20, 10, 30)  # a Sunday
 

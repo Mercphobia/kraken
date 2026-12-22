@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 from kraken.harness.approval import (
-    Decision,
     Mode,
     Request,
     approve,

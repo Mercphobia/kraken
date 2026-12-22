@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from kraken import cli
-from kraken.config import ConfigError, load_config
+from kraken.config import load_config
 from kraken.setup import DEFAULTS, render_config, run_setup
 
 REPO = Path(__file__).resolve().parent.parent

@@ -129,6 +129,23 @@ class ProviderSpec:
     headers: tuple[str, ...] = ()
 
 
+def _pick_provider_value(
+    config: Config,
+    entry: str,
+    preset: dict[str, str],
+    index: int,
+    key: str,
+    default: object = None,
+) -> object:
+    """One resolved field: table key, then preset, then [provider], then default."""
+    value = config.get(f"providers.{entry}.{key}")
+    if value is None and key in ("base_url", "api_key_env", "kind", "auth"):
+        value = preset.get(key)
+    if value is None and (index == 0 or key in ("timeout_s", "stream", "retries", "headers")):
+        value = config.get(f"provider.{key}")
+    return default if value is None else value
+
+
 def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpec]:
     """The provider chain: the active backend followed by its fallbacks."""
     fallback_names = [str(name) for name in (config.get("provider.fallbacks") or [])]
@@ -142,32 +159,27 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
     for index, entry in enumerate(names):
         preset_name = config.get(f"providers.{entry}.preset")
         preset = PRESETS.get(str(preset_name), {}) if isinstance(preset_name, str) else {}
-
-        def pick(key: str, default: object = None) -> object:
-            value = config.get(f"providers.{entry}.{key}")
-            # Precedence: the table's own key, then its preset's base_url /
-            # api_key_env / kind, then [provider] for the active entry (all
-            # fields) or for the call knobs of a fallback; then the default.
-            if value is None and key in ("base_url", "api_key_env", "kind", "auth"):
-                value = preset.get(key)
-            if value is None and (
-                index == 0 or key in ("timeout_s", "stream", "retries", "headers")
-            ):
-                value = config.get(f"provider.{key}")
-            return default if value is None else value
-
+        headers = _pick_provider_value(config, entry, preset, index, "headers", [])
         specs.append(
             ProviderSpec(
                 name=entry,
-                kind=str(pick("kind", "openai")),
-                base_url=str(pick("base_url", "")).rstrip("/"),
-                model=str(pick("model", "")),
-                api_key_env=str(pick("api_key_env", "")),
-                timeout_s=int(str(pick("timeout_s", 300))),
-                stream=bool(pick("stream", True)),
-                retries=int(str(pick("retries", 0))),
-                auth=str(pick("auth", "api_key")),
-                headers=tuple(str(item) for item in (pick("headers", []) or [])),
+                kind=str(_pick_provider_value(config, entry, preset, index, "kind", "openai")),
+                base_url=str(
+                    _pick_provider_value(config, entry, preset, index, "base_url", "")
+                ).rstrip("/"),
+                model=str(_pick_provider_value(config, entry, preset, index, "model", "")),
+                api_key_env=str(
+                    _pick_provider_value(config, entry, preset, index, "api_key_env", "")
+                ),
+                timeout_s=int(
+                    str(_pick_provider_value(config, entry, preset, index, "timeout_s", 300))
+                ),
+                stream=bool(_pick_provider_value(config, entry, preset, index, "stream", True)),
+                retries=int(
+                    str(_pick_provider_value(config, entry, preset, index, "retries", 0))
+                ),
+                auth=str(_pick_provider_value(config, entry, preset, index, "auth", "api_key")),
+                headers=tuple(str(item) for item in (headers or [])),
             )
         )
     return specs
@@ -390,7 +402,7 @@ class OpenAIProvider:
         yield from _reply_events(parse_completion(payload, raw))
 
 
-def _feed(response: Iterable[bytes], recorder: "Recorder | None") -> Iterator[bytes]:
+def _feed(response: Iterable[bytes], recorder: Recorder | None) -> Iterator[bytes]:
     """Yield response lines unchanged, noting each one the recorder sees."""
     iterator = iter(response)
     while True:
@@ -472,7 +484,7 @@ class CassetteProvider:
         self.seen: list[dict[str, object]] = []
 
     @classmethod
-    def from_path(cls, path: Path) -> "CassetteProvider":
+    def from_path(cls, path: Path) -> CassetteProvider:
         exchanges: list[dict[str, object]] = []
         text = Path(path).read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), 1):

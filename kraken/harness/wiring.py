@@ -9,6 +9,7 @@ same three steps is two chances for the journal to disagree with itself.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from kraken.harness import approval, audit, sandbox, taint

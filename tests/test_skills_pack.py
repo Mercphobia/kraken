@@ -17,7 +17,6 @@ from kraken import cli
 from kraken.clock import FixedClock
 from kraken.config import load_config
 from kraken.context import build_system_prompt
-from kraken.prompt import build_from_config
 from kraken.runner import build_loop
 from kraken.skills import SkillError, SkillStore, bundled_skills, install_bundled
 from kraken.setup import IDENTITY_STARTER, run_setup

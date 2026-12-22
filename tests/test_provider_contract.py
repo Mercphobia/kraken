@@ -9,7 +9,6 @@ provider a person actually runs.
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest

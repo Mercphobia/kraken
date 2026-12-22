@@ -21,7 +21,6 @@ import ast
 import re
 from pathlib import Path
 
-import pytest
 
 from kraken.clock import FixedClock
 from kraken.harness import Mode
