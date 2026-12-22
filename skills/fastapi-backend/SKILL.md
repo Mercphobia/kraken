@@ -50,3 +50,9 @@ def create(item: ItemIn):
 ## Output
 
 `/docs` reachable, tests green, one request logged with its status.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -300,6 +300,14 @@ def _harness_check(
     taint = str(config.get("harness.taint")) if config is not None else "on"
     report.add("taint", taint, "origin-based; sources: web_search, web_extract, fetch, browser")
 
+    approval_mode = str(config.get("harness.approval")) if config is not None else "ask"
+    approval_detail = {
+        "ask": "confirms what cannot be undone",
+        "auto": "runs without asking; still journaled",
+        "wild": "no prompt for any call -- the yolo switch",
+    }.get(approval_mode, "")
+    report.add("approval", approval_mode, approval_detail)
+
     found = isolation_mod.detect(env=dict(env) if env is not None else None)
     report.add("isolation", found.mode, isolation_mod.describe(found))
 

@@ -36,3 +36,12 @@ description: Hunt: hypothesis, IOC sweeps, Sigma, anomaly queries
 
 Hypothesis, query, hits, verdict per hit (true/false positive, why),
 and the new detection rule it produced.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `write`, `list`, `search`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

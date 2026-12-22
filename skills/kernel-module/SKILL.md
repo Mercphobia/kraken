@@ -56,3 +56,12 @@ MODULE_LICENSE("GPL");
 ## Output
 
 Module loads, dmesg prints, the device read/write works, rmmod clean.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -42,3 +42,9 @@ description: FFI: ctypes, cffi, pyo3, napi, JNI, bindgen
 
 A binding that builds, a test calling native from the host, and the
 ownership rule written at the top of the file.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

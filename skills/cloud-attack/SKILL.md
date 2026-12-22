@@ -36,3 +36,9 @@ description: AWS/GCP/Azure: S3, metadata SSRF, IAM escalation
 ## Output
 
 Identity (arn), permissions, the escalation path, and the proof resource.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -32,3 +32,9 @@ description: Understand a binary: Ghidra, r2, gdb, strings workflow
 ## Output
 
 The call graph of decision points and the input that passes them.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

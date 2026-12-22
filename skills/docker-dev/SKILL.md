@@ -49,3 +49,9 @@ volumes: { pgdata: }
 ## Output
 
 Image builds, container runs as the app user, and the stack is up.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

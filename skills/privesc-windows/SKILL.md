@@ -31,3 +31,9 @@ description: Windows PE: tokens, Potato, services, Unquoted path
 ## Output
 
 The vector, the command that produced `nt authority\system`, and proof.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

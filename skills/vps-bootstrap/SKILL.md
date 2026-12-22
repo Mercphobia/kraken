@@ -24,3 +24,9 @@ description: Harden a fresh VPS: ssh, user, ufw, fail2ban, keys
 ## Output
 
 A checklist with the state of each step after it ran.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

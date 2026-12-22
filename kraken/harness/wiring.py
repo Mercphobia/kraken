@@ -13,7 +13,16 @@ from collections.abc import Callable
 from pathlib import Path
 
 from kraken.harness import approval, audit, sandbox, taint
-from kraken.harness.execute import Approver, Executed, execute_tool
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from kraken.harness.execute import (
+    Approver,
+    Executed,
+    Prepared,
+    execute_tool,
+    finish_tool,
+    prepare_tool,
+)
 from kraken.loop import ToolOutcome
 from kraken.provider import ToolCall
 from kraken.tools import CATALOG, ToolSpec
@@ -80,8 +89,11 @@ class AuditedTools:
         control_root: Path | None = None,
         taint_state: taint.TaintState | None = None,
         taint_enabled: bool = True,
+        binary: Path | None = None,
     ) -> None:
         self.audit_trail = audit_trail
+        # Injected tool binary; None means "discover it" (toolproc.find_binary).
+        self.binary = Path(binary) if binary is not None else None
         self.mode = mode
         self.approver = approver
         self.specs = specs if specs is not None else catalog_specs()
@@ -107,7 +119,8 @@ class AuditedTools:
         self.delegator = None
         self.executed: list[Executed] = []
 
-    def __call__(self, call: ToolCall) -> ToolOutcome:
+    def _call_arguments(self, call: ToolCall) -> dict[str, object]:
+        """The context one call runs with: guard, cleaned env, taint, control."""
         outside = (
             outside_workspace(self.workspace, call.name, call.arguments)
             if self.workspace is not None
@@ -129,6 +142,18 @@ class AuditedTools:
                     return None
                 return f"sandbox: {blocked!r} resolves outside {workspace}"
 
+        return {
+            "inside_workspace": outside is None,
+            "guard": guard,
+            "env": environment,
+            "allow": self.allow,
+            "tainted": _is_tainted(self),
+            "control_file": _is_control_file(call, self.control_root),
+            "taint_state": self.taint_state,
+            "taint_enabled": self.taint_enabled,
+        }
+
+    def __call__(self, call: ToolCall) -> ToolOutcome:
         result = execute_tool(
             call,
             self.specs,
@@ -138,17 +163,79 @@ class AuditedTools:
             timeout_s=self.timeout_s,
             home=self.home,
             delegate_fn=self.delegator,
-            inside_workspace=outside is None,
-            guard=guard,
-            env=environment,
-            allow=self.allow,
-            tainted=_is_tainted(self),
-            control_file=_is_control_file(call, self.control_root),
-            taint_state=self.taint_state,
-            taint_enabled=self.taint_enabled,
+            binary=self.binary,
+            **self._call_arguments(call),
         )
         self.executed.append(result)
         return ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+
+    def batchable(self, call: ToolCall) -> bool:
+        """Whether this call may run beside its neighbours: read-only tools.
+
+        A `read` has no effect a parallel sibling could race with, so the loop
+        is allowed to group consecutive reads. Everything else -- exec, net,
+        write, destructive -- keeps the strictly sequential order.
+        """
+        spec = self.specs.get(call.name)
+        return spec is not None and spec.risk == "read"
+
+    def execute_many(
+        self, calls: list[ToolCall], workers: int = 4
+    ) -> list[ToolOutcome]:
+        """Read-only calls: decisions and journal in call order, processes in parallel.
+
+        Each call is prepared (validated, approved, `tool.call` written) in
+        call order before any process starts, so the journal keeps call before
+        its own result and the approval questions still come one at a time.
+        The results that come back keep the call order regardless of which
+        worker finished first, so history and the wire do not depend on timing.
+        """
+        prepare_keys = ("inside_workspace", "guard", "allow", "tainted", "control_file")
+        prepared = []
+        for call in calls:
+            args = self._call_arguments(call)
+            prepared.append(
+                prepare_tool(
+                    call,
+                    self.specs,
+                    mode=self.mode,
+                    audit_trail=self.audit_trail,
+                    approver=self.approver,
+                    **{key: args[key] for key in prepare_keys},
+                )
+            )
+        outcomes: dict[int, Executed] = {}
+        pending: list[tuple[int, Prepared]] = []
+        for index, item in enumerate(prepared):
+            if item.skipped is not None:
+                outcomes[index] = item.skipped
+            else:
+                pending.append((index, item))
+        finish = {
+            "audit_trail": self.audit_trail,
+            "binary": self.binary,
+            "timeout_s": self.timeout_s,
+            "home": self.home,
+            "delegate_fn": self.delegator,
+            "taint_state": self.taint_state,
+            "taint_enabled": self.taint_enabled,
+        }
+        if len(pending) > 1 and workers > 1:
+            with ThreadPoolExecutor(max_workers=min(workers, len(pending))) as pool:
+                futures = {
+                    pool.submit(finish_tool, item, **finish): index for index, item in pending
+                }
+                for future in as_completed(futures):
+                    outcomes[futures[future]] = future.result()
+        else:
+            for index, item in pending:
+                outcomes[index] = finish_tool(item, **finish)
+        results = [outcomes[index] for index in range(len(prepared))]
+        rendered: list[ToolOutcome] = []
+        for result in results:
+            self.executed.append(result)
+            rendered.append(ToolOutcome(ok=result.ran, text=result.text, ms=result.ms))
+        return rendered
 
 
 def _is_tainted(tools: AuditedTools) -> bool:

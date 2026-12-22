@@ -23,3 +23,9 @@ description: Compose a stack, expose it, watch logs, roll back
 
 The compose file, the env keys (never their values), the URLs, and the
 one-line rollback.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -44,3 +44,9 @@ description: Local video gen: ComfyUI, AnimateDiff, Wan, upscale
 ## Output
 
 The workflow JSON, output MP4 path, and the prompt/seed table used.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -36,3 +36,10 @@ description: Code review for security: OWASP, secrets, deps, SAST
 ## Output
 
 Findings with file:line, the exploit input, severity, and the fix diff.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `shell`, `list`.
+- Done means the Output section above is filled from real command output, not
+  summarised.

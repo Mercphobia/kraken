@@ -50,3 +50,9 @@ description: UX research: interviews, usability tests, heuristics
 
 Decision, method, 3-5 insights with quotes, prioritized fixes, and
 the next experiment with its success metric.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

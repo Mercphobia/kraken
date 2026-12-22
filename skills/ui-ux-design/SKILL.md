@@ -58,3 +58,11 @@ description: UI/UX: flows, hierarchy, spacing, color, type, a11y
 
 Wireframe/mock HTML or Figma frame, a token table, and the four states
 of each key component.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

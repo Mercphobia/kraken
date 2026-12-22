@@ -35,3 +35,12 @@ description: React UI: components, state, tailwind, build, test
 ## Output
 
 Rendered screens from a real server, tests green, build ok.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `list`, `fetch`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Done means the Output section above is filled from real command output, not
+  summarised.

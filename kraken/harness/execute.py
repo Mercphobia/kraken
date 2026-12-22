@@ -54,6 +54,114 @@ class Executed:
     ran: bool
 
 
+@dataclass(frozen=True)
+class Prepared:
+    """A call past the decision and the `tool.call` record, ready to run."""
+
+    call: Call
+    spec: ToolSpec | None
+    skipped: Executed | None = None
+
+
+def prepare_tool(
+    call: Call,
+    specs: dict[str, ToolSpec],
+    *,
+    mode: approval.Mode,
+    audit_trail: audit.Audit,
+    approver: Approver | None = None,
+    inside_workspace: bool = True,
+    guard: Callable[[Call], str | None] | None = None,
+    allow: tuple[str, ...] = (),
+    tainted: bool = False,
+    control_file: bool = False,
+) -> Prepared:
+    """Everything up to and including the `tool.call` record.
+
+    Returns a Prepared whose `skipped` holds the reason the call will not run,
+    or None when a worker may proceed. Approvals happen here, in call order,
+    so a batch of tool calls still asks its questions one at a time.
+    """
+    spec = specs.get(call.name)
+    if spec is None:
+        return Prepared(call, None, _skip(call, audit_trail, f"unknown tool {call.name!r}"))
+
+    # A call that does not fit the declaration is refused before approval and
+    # before any process starts: the schema is all the model was shown.
+    problem = args_check.validate_arguments(spec.schema, call.arguments)
+    if problem is not None:
+        return Prepared(call, spec, _skip(call, audit_trail, f"invalid arguments: {problem}"))
+
+    # A guard is a refusal by space, not by text: it may look at where a path
+    # resolves and must never read the command string. It runs before approval
+    # because a call the sandbox will not run should not ask a person either.
+    if guard is not None:
+        blocked = guard(call)
+        if blocked is not None:
+            return Prepared(call, spec, _skip(call, audit_trail, blocked))
+
+    request = approval.Request(call_id=call.id, tool=spec, arguments=call.arguments)
+    decision = _decide(
+        request,
+        mode,
+        approver,
+        inside_workspace,
+        audit_trail,
+        allow=allow,
+        tainted=tainted,
+        control_file=control_file,
+    )
+    audit_trail.approval_decision(call.id, decision.allowed, decision.reason)
+    if not decision.allowed:
+        return Prepared(call, spec, _skip(call, audit_trail, decision.reason))
+
+    # Recorded before it runs: an action that is not in the journal did not
+    # happen, so it must not happen before the journal can hold it.
+    audit_trail.tool_call_record_note(call.id, spec.name, call.arguments, spec.risk)
+    return Prepared(call, spec)
+
+
+def finish_tool(
+    prepared: Prepared,
+    *,
+    audit_trail: audit.Audit,
+    binary: Path | None = None,
+    timeout_s: int = 120,
+    home: Path | None = None,
+    delegate_fn=None,  # Callable[[str], str] | None, forwarded to the tool runner
+    env: dict[str, str] | None = None,
+    taint_state: taint.TaintState | None = None,
+    taint_enabled: bool = True,
+) -> Executed:
+    """Run a prepared call and record its outcome."""
+    if prepared.skipped is not None:
+        return prepared.skipped
+    spec = prepared.spec
+    call = prepared.call
+    if spec is None:
+        return _skip(call, audit_trail, f"unknown tool {call.name!r}")
+    try:
+        result = run.run_tool(
+            spec, call.arguments, binary=binary, timeout_s=timeout_s, home=home, delegate_fn=delegate_fn, env=env
+        )
+    except run.ToolNotRun as error:
+        return _skip(call, audit_trail, str(error))
+
+    text = run.text_for_model(result)
+    if audit_trail.secrets:
+        # Exact secret values (provider key, redact_env) never reach the model
+        # or the journal: docs/18 section 7 says secrets stay out of both.
+        text = audit.scrub(text, audit_trail.secrets)
+    if spec.taint_origin and taint_state is not None and taint_enabled:
+        # Record the origin before the model sees the text. The wrapped form is
+        # what goes into the journal too: it is what the model was given.
+        taint_state.mark()
+        audit_trail.journal.append("taint.set", {"tool": spec.name, "call_id": call.id})
+        text = taint.wrap(text, tool=spec.name, call_id=call.id, nonce=taint.new_nonce())
+    audit_trail.tool_result_note(call.id, spec.name, result.ok, text)
+    return Executed(text=text, ms=0, ran=True)
+
+
 def execute_tool(
     call: Call,
     specs: dict[str, ToolSpec],
@@ -81,62 +189,29 @@ def execute_tool(
     failure; it becomes `tool.skipped`, and the loop reports it as a call that
     produced no result.
     """
-    spec = specs.get(call.name)
-    if spec is None:
-        return _skip(call, audit_trail, f"unknown tool {call.name!r}")
-
-    # A call that does not fit the declaration is refused before approval and
-    # before any process starts: the schema is all the model was shown.
-    problem = args_check.validate_arguments(spec.schema, call.arguments)
-    if problem is not None:
-        return _skip(call, audit_trail, f"invalid arguments: {problem}")
-
-    # A guard is a refusal by space, not by text: it may look at where a path
-    # resolves and must never read the command string. It runs before approval
-    # because a call the sandbox will not run should not ask a person either.
-    if guard is not None:
-        blocked = guard(call)
-        if blocked is not None:
-            return _skip(call, audit_trail, blocked)
-
-    request = approval.Request(call_id=call.id, tool=spec, arguments=call.arguments)
-    decision = _decide(
-        request,
-        mode,
-        approver,
-        inside_workspace,
-        audit_trail,
+    prepared = prepare_tool(
+        call,
+        specs,
+        mode=mode,
+        audit_trail=audit_trail,
+        approver=approver,
+        inside_workspace=inside_workspace,
+        guard=guard,
         allow=allow,
         tainted=tainted,
         control_file=control_file,
     )
-    audit_trail.approval_decision(call.id, decision.allowed, decision.reason)
-    if not decision.allowed:
-        return _skip(call, audit_trail, decision.reason)
-
-    # Recorded before it runs: an action that is not in the journal did not
-    # happen, so it must not happen before the journal can hold it.
-    audit_trail.tool_call_record_note(call.id, spec.name, call.arguments, spec.risk)
-    try:
-        result = run.run_tool(
-            spec, call.arguments, binary=binary, timeout_s=timeout_s, home=home, delegate_fn=delegate_fn, env=env
-        )
-    except run.ToolNotRun as error:
-        return _skip(call, audit_trail, str(error))
-
-    text = run.text_for_model(result)
-    if audit_trail.secrets:
-        # Exact secret values (provider key, redact_env) never reach the model
-        # or the journal: docs/18 section 7 says secrets stay out of both.
-        text = audit.scrub(text, audit_trail.secrets)
-    if spec.taint_origin and taint_state is not None and taint_enabled:
-        # Record the origin before the model sees the text. The wrapped form is
-        # what goes into the journal too: it is what the model was given.
-        taint_state.mark()
-        audit_trail.journal.append("taint.set", {"tool": spec.name, "call_id": call.id})
-        text = taint.wrap(text, tool=spec.name, call_id=call.id, nonce=taint.new_nonce())
-    audit_trail.tool_result_note(call.id, spec.name, result.ok, text)
-    return Executed(text=text, ms=0, ran=True)
+    return finish_tool(
+        prepared,
+        audit_trail=audit_trail,
+        binary=binary,
+        timeout_s=timeout_s,
+        home=home,
+        delegate_fn=delegate_fn,
+        env=env,
+        taint_state=taint_state,
+        taint_enabled=taint_enabled,
+    )
 
 
 def _decide(
@@ -159,6 +234,9 @@ def _decide(
         allow=allow,
     )
     if reason is None:
+        if mode is approval.Mode.WILD:
+            # Distinct from "approved": nobody was asked, and the journal says so.
+            return approval.Decision(request.call_id, True, "wild")
         # An exact allow rule only removes the question; the decision still says
         # which way it was removed (`allow-rule`), so the journal can tell an
         # operator-written rule from a person pressing yes.

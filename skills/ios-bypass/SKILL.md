@@ -35,3 +35,10 @@ description: iOS: Frida, keychain dump, jailbreak detection bypass
 ## Output
 
 The bypass (script), dumped secrets, and the API calls you unlocked.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `list`, `delegate`.
+- Done means the Output section above is filled from real command output, not
+  summarised.

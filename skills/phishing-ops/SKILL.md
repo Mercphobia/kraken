@@ -35,3 +35,14 @@ description: Phishing: clone page, evilginx, OTP capture, delivery
 ## Output
 
 Working page URL, captured credential/session proof, and takeover result.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `edit`, `browser`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

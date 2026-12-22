@@ -44,3 +44,9 @@ description: Design tokens, components, variants, Figma handoff
 
 Token table, component inventory with states, and a live styleguide
 page rendering each component.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

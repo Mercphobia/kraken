@@ -39,3 +39,9 @@ description: Make, CMake, Ninja, Meson, Bazel: fast correct builds
 
 A clean build from scratch in one command, tests run via the build
 tool, and the compile time noted.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -34,3 +34,9 @@ description: Profile CPU and memory: py-spy, perf, flame graphs
 ## Output
 
 Before/after numbers, the hot function, and the one change that moved it.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

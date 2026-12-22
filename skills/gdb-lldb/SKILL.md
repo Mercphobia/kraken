@@ -39,3 +39,10 @@ description: gdb/lldb: breakpoints, watchpoints, scripting, core
 
 The breakpoint/command list that showed the bug, with the register
 and memory evidence.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `list`.
+- Done means the Output section above is filled from real command output, not
+  summarised.

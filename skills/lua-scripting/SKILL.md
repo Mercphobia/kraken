@@ -38,3 +38,9 @@ description: Lua: tables, metatables, closures, C embedding
 ## Output
 
 Script runs, metatable behavior demonstrated, embedding call works.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

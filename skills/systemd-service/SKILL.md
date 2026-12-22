@@ -46,3 +46,9 @@ WantedBy=multi-user.target
 ## Output
 
 Unit installed, enabled, running, with the log line that proves it.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

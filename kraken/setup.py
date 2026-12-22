@@ -26,7 +26,7 @@ DEFAULTS: dict[str, str] = {
     "approval": "ask",
 }
 
-APPROVAL_MODES = ("ask", "auto")
+APPROVAL_MODES = ("ask", "auto", "wild")
 
 AUTHORITY = """
 You have full authority over this machine.
@@ -184,6 +184,7 @@ max_delegation_depth = 3
 
 [harness]
 # ask: confirm what cannot be undone. auto: run it, still recorded.
+# wild: never ask -- taint and control-file prompts included (the yolo switch).
 approval = {_quote(approval)}
 approval_timeout_s = 300
 # on: a session that read data from outside this machine asks before acting.
@@ -195,6 +196,11 @@ journal_fsync = true
 allow = []
 tool_env = []
 redact_env = []
+# The same (call, result) this many times in one turn ends it as loop_detected.
+repeat_limit = 3
+# Read-only tool calls that may run concurrently inside one assistant message;
+# 0 or 1 keeps them strictly sequential.
+parallel_tools = 0
 
 [context]
 # The window compaction must stay ahead of. Compaction runs inside a turn once

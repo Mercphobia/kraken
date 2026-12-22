@@ -38,3 +38,9 @@ description: Kotlin+Compose: gradle, emulator, logcat, APK
 ## Output
 
 APK installed and running with a log line proving the flow.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

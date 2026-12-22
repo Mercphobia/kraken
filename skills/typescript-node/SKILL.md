@@ -38,3 +38,9 @@ npx tsc --init --module NodeNext --moduleResolution NodeNext \
 ## Output
 
 `npm test` green, build runs, entry script in package.json.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

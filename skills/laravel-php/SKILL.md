@@ -39,3 +39,9 @@ php artisan serve
 ## Output
 
 Route works, validation errors show, tests green.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

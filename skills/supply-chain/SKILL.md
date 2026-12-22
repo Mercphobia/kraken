@@ -39,3 +39,14 @@ description: Dep confusion, typosquat, CI poisoning, malicious pkg
 
 The package/PR/pipeline entry point, the proof of execution, and the
 reachable secrets.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `shell`, `write`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -44,3 +44,14 @@ description: WebAssembly: WAT, wasmtime, bindgen, memory, ABI
 ## Output
 
 Module builds, runs its export, and a test vector passes.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `write`, `list`, `fetch`, `browser`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

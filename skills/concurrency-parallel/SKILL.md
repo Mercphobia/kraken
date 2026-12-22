@@ -44,3 +44,9 @@ description: Threads, atomics, locks, channels, async runtimes
 
 The test proving safety (race detector clean), throughput numbers,
 and no leaked goroutines/threads.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

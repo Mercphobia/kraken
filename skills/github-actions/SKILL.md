@@ -47,3 +47,12 @@ jobs:
 ## Output
 
 Green run with the job log link, and the failing step name in the PR.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `shell`, `read`, `write`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

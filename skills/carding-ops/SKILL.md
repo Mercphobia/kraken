@@ -39,3 +39,9 @@ description: Carding: BIN, Luhn gen, checker, gateway, cashout
 ## Output
 
 A hits file with card, response code, and the next action.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

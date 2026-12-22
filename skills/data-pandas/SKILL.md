@@ -40,3 +40,12 @@ description: pandas/polars: csv, parquet, cleaning, joins
 ## Output
 
 The cleaned parquet, the row-count table per step, and the summary.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

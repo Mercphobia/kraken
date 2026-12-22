@@ -38,3 +38,9 @@ target=${1:?need a target}
 ## Output
 
 Script with usage, strict mode, shellcheck clean, exit codes documented.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

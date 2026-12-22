@@ -33,3 +33,9 @@ description: WiFi: monitor mode, handshake, PMKID, evil twin
 ## Output
 
 BSSID, captured artifact, crack result or the captured key.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

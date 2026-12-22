@@ -42,3 +42,12 @@ description: Refactor legacy code: seams, tests, strangler, safe
 
 The characterization test, the step list, and the diff that proves the
 behavior is the same (or intentionally different).
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `write`, `list`, `search`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

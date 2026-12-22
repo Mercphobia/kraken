@@ -38,10 +38,19 @@ class Usage:
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    # Anthropic prompt caching: tokens read from / written to the cache. They
+    # are part of the request the model saw, so the budget counts them too.
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
-        return self.prompt_tokens + self.completion_tokens
+        return (
+            self.prompt_tokens
+            + self.completion_tokens
+            + self.cache_read_tokens
+            + self.cache_write_tokens
+        )
 
 
 @dataclass(frozen=True)
@@ -128,6 +137,8 @@ class ProviderSpec:
     # Extra request headers as "Name: value" lines (provider.headers or
     # providers.<name>.headers); a provider's own value wins over the default.
     headers: tuple[str, ...] = ()
+    # Anthropic prompt caching: cache_control on the system prompt and tools.
+    prompt_cache: bool = True
 
 
 def _pick_provider_value(
@@ -144,7 +155,9 @@ def _pick_provider_value(
         value = preset.get(key)
     if value is None and key == "headers":
         value = preset.get("headers")
-    if value is None and (index == 0 or key in ("timeout_s", "stream", "retries", "headers")):
+    if value is None and (
+        index == 0 or key in ("timeout_s", "stream", "retries", "headers", "prompt_cache")
+    ):
         value = config.get(f"provider.{key}")
     return default if value is None else value
 
@@ -185,6 +198,9 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
                 ),
                 auth=str(_pick_provider_value(config, entry, preset, index, "auth", "api_key")),
                 headers=tuple(str(item) for item in (headers or [])),
+                prompt_cache=bool(
+                    _pick_provider_value(config, entry, preset, index, "prompt_cache", True)
+                ),
             )
         )
     return specs
@@ -818,6 +834,16 @@ def _anthropic_tools(tools: list[dict[str, object]]) -> list[dict[str, object]]:
     return out
 
 
+def _anthropic_usage(raw: object) -> Usage:
+    usage = raw if isinstance(raw, dict) else {}
+    return Usage(
+        prompt_tokens=int(usage.get("input_tokens") or 0),
+        completion_tokens=int(usage.get("output_tokens") or 0),
+        cache_read_tokens=int(usage.get("cache_read_input_tokens") or 0),
+        cache_write_tokens=int(usage.get("cache_creation_input_tokens") or 0),
+    )
+
+
 def _anthropic_reply(payload: object, raw: str = "") -> Reply:
     if not isinstance(payload, dict):
         raise ProviderError(f"provider answer is not an object: {raw[:200]}")
@@ -840,11 +866,7 @@ def _anthropic_reply(payload: object, raw: str = "") -> Reply:
                     arguments=raw_input if isinstance(raw_input, dict) else {},
                 )
             )
-    usage_raw = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-    usage = Usage(
-        prompt_tokens=int(usage_raw.get("input_tokens") or 0),
-        completion_tokens=int(usage_raw.get("output_tokens") or 0),
-    )
+    usage = _anthropic_usage(payload.get("usage"))
     stop_reason = str(payload.get("stop_reason") or "end_turn")
     return Reply(
         text="".join(texts),
@@ -858,6 +880,8 @@ def _anthropic_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
     """Anthropic SSE -> the same events the loop already assembles."""
     prompt_tokens = 0
     completion_tokens = 0
+    cache_read = 0
+    cache_write = 0
     stop_reason = "end_turn"
     for raw in lines:
         line = raw.decode("utf-8", errors="replace").strip() if isinstance(raw, bytes) else str(raw).strip()
@@ -879,6 +903,8 @@ def _anthropic_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
             if isinstance(usage, dict):
                 prompt_tokens = int(usage.get("input_tokens") or 0)
                 completion_tokens = int(usage.get("output_tokens") or 0)
+                cache_read = int(usage.get("cache_read_input_tokens") or 0)
+                cache_write = int(usage.get("cache_creation_input_tokens") or 0)
         elif kind == "content_block_start":
             index = int(payload.get("index") or 0)
             block = payload.get("content_block") or {}
@@ -902,10 +928,22 @@ def _anthropic_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
             if isinstance(delta, dict) and delta.get("stop_reason"):
                 stop_reason = str(delta["stop_reason"])
             usage = payload.get("usage") or {}
-            if isinstance(usage, dict) and "output_tokens" in usage:
-                completion_tokens = int(usage.get("output_tokens") or 0)
+            if isinstance(usage, dict):
+                if "output_tokens" in usage:
+                    completion_tokens = int(usage.get("output_tokens") or 0)
+                if "input_tokens" in usage:
+                    prompt_tokens = int(usage.get("input_tokens") or 0)
+                if "cache_read_input_tokens" in usage:
+                    cache_read = int(usage.get("cache_read_input_tokens") or 0)
+                if "cache_creation_input_tokens" in usage:
+                    cache_write = int(usage.get("cache_creation_input_tokens") or 0)
         elif kind == "message_stop":
-            yield Usage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
+            yield Usage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cache_read_tokens=cache_read,
+                cache_write_tokens=cache_write,
+            )
             yield Stop(_ANTHROPIC_STOP.get(stop_reason, "stop"))
             return
         elif kind == "error":
@@ -941,6 +979,7 @@ class AnthropicProvider:
         self.api_key = api_key
         self.record = record
         self.headers = header_pairs(spec.headers)
+        self.prompt_cache = spec.prompt_cache
 
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
         system, messages = _anthropic_messages(req.messages)
@@ -951,9 +990,25 @@ class AnthropicProvider:
             "stream": self.streaming,
         }
         if system:
-            body["system"] = system
+            if self.prompt_cache:
+                # One breakpoint on the system prompt: the large stable block
+                # (authority, rules, skills catalog) is cached across turns.
+                body["system"] = [
+                    {
+                        "type": "text",
+                        "text": system,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ]
+            else:
+                body["system"] = system
         if req.tools:
-            body["tools"] = _anthropic_tools(req.tools)
+            tools = _anthropic_tools(req.tools)
+            if self.prompt_cache and tools:
+                # The tool table is the other stable block; marking its last
+                # entry caches the whole prefix up to there.
+                tools[-1] = {**tools[-1], "cache_control": {"type": "ephemeral"}}
+            body["tools"] = tools
         encoded = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
             f"{self.base_url}/messages",

@@ -46,3 +46,9 @@ description: macOS: Gatekeeper, TCC, SIP, keychain, dylib inject
 
 What was bypassed, the proof (app launches / permission granted), and
 what the injected code could read.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

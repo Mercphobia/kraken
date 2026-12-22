@@ -34,3 +34,9 @@ description: C2: beacon design, redirector, malleable profiles
 ## Output
 
 Listener list, beacon proof (first check-in), and the redirector chain.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

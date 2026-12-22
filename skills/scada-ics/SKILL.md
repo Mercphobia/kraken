@@ -38,3 +38,12 @@ description: Modbus/DNP3 read-write, PLC ladder, HMI default creds
 ## Output
 
 Device list, protocol, the point you changed, and the observed effect.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`, `list`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

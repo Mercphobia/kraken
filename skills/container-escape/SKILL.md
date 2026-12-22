@@ -38,3 +38,14 @@ description: Docker/K8s escape: priv caps, sockets, kubelet, RBAC
 
 The escape path, the host proof (`hostname`/`id` from the host), and the
 cleanup you did.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`, `list`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

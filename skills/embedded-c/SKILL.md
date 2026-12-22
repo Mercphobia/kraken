@@ -42,3 +42,12 @@ description: Bare metal: registers, GPIO/I2C/SPI, STM32/ESP32, SWD
 ## Output
 
 ELF/bin built, flashed, and a log/UART line proving the peripheral works.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

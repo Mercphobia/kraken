@@ -42,7 +42,17 @@ REQUIRED: dict[str, tuple[str, ...]] = {
 # every list. Empty is the only default used here: an allow-list nobody wrote
 # has to be empty, not generous.
 OPTIONAL: dict[str, dict[str, ConfigValue]] = {
-    "harness": {"allow": [], "tool_env": [], "redact_env": []},
+    "harness": {
+        "allow": [],
+        "tool_env": [],
+        "redact_env": [],
+        # Identical (call, result) this many times in a row ends the turn as
+        # loop_detected; 3 is what the loop did before it was configurable.
+        "repeat_limit": 3,
+        # Concurrent read-only tool calls in one assistant message; 0 or 1
+        # keeps them strictly sequential (the default: no surprises).
+        "parallel_tools": 0,
+    },
     "agent": {"on_blocked": "ask_user"},
     # why: zero retries is the default -- a retry is a decision the operator
     # makes in config, and each one is recorded as provider.retry (docs/05)
@@ -57,6 +67,9 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
         # Extra request headers, "Name: value" each (OpenRouter's HTTP-Referer
         # and X-Title, a gateway's tenant header). Empty by default.
         "headers": [],
+        # Anthropic prompt caching: cache_control breakpoints on the system
+        # prompt and the tool table. Other wires cache on their own.
+        "prompt_cache": True,
     },
     # why: 128k tokens is the smallest window among the models this targets, so
     # compaction starts early enough for every config that names one of them
@@ -81,6 +94,8 @@ KINDS: dict[str, str] = {
     "harness.allow": "strlist",
     "harness.tool_env": "strlist",
     "harness.redact_env": "strlist",
+    "harness.repeat_limit": "posint",
+    "harness.parallel_tools": "count",
     "tui.theme": "str",
     "agent.identity_file": "str",
     "agent.authority": "str",
@@ -92,6 +107,7 @@ KINDS: dict[str, str] = {
     "provider.fallbacks": "strlist",
     "provider.kind": "str",
     "provider.headers": "strlist",
+    "provider.prompt_cache": "bool",
 }
 
 # [providers.<name>] tables: the same provider vocabulary as [provider], one
@@ -109,6 +125,7 @@ PROVIDER_TABLE_KINDS: dict[str, str] = {
     "stream": "bool",
     "retries": "count",
     "headers": "strlist",
+    "prompt_cache": "bool",
 }
 PROVIDER_TABLE_REQUIRED = ("base_url", "model", "api_key_env")
 PROVIDER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -117,7 +134,7 @@ HEADER_LINE = re.compile(r"^[A-Za-z0-9-]+:\s*\S.*$")
 
 # Only two modes: `never` behaved exactly like `auto` while recording a
 # different story, and two names for one behaviour is a trap.
-APPROVAL_MODES = ("ask", "auto")
+APPROVAL_MODES = ("ask", "auto", "wild")
 TAINT_MODES = ("on", "off")
 ON_BLOCKED = ("ask_user", "stop")
 
@@ -250,6 +267,12 @@ def _validate(values: dict[str, ConfigValue]) -> None:
     if mode not in APPROVAL_MODES:
         raise ConfigError(
             f"config: harness.approval must be one of {', '.join(APPROVAL_MODES)}, got {mode!r}"
+        )
+
+    parallel = values.get("harness.parallel_tools")
+    if isinstance(parallel, int) and parallel > 16:
+        raise ConfigError(
+            f"config: harness.parallel_tools is {parallel}; the cap is 16 concurrent reads"
         )
 
     taint = values.get("harness.taint")

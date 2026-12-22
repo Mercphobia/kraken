@@ -98,7 +98,7 @@ class Wizard:
         self.api_key = (api_key or "").strip()
         self.api_key_env_flag = (api_key_env or "").strip()
         self.base_url = ""
-        self.approval = approval if approval in ("ask", "auto") else "ask"
+        self.approval = approval if approval in ("ask", "auto", "wild") else "ask"
         self.error = ""
         self.selected: dict[str, str] | None = None
         # Default cursor: the named preset, else the familiar `openai` row.
@@ -245,7 +245,8 @@ class Wizard:
             self.step = STEP_KEY if not self.uses_oauth() else STEP_MODEL
             return "redraw"
         if key in ("left", "right", "space", "tab"):
-            self.approval = "auto" if self.approval == "ask" else "ask"
+            cycle = ("ask", "auto", "wild")
+            self.approval = cycle[(cycle.index(self.approval) + 1) % len(cycle)]
         elif key == "enter":
             self.step = STEP_CONFIRM
         return "redraw"
@@ -385,12 +386,13 @@ class Wizard:
     def _render_approval(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
         row("approval mode")
         row("")
-        for option in ("ask", "auto"):
+        for option in ("ask", "auto", "wild"):
             chosen = option == self.approval
             mark = g["key_on"] if chosen else g["key_off"]
             label = {
                 "ask": "confirm what cannot be undone",
                 "auto": "run it, still journaled",
+                "wild": "never ask (the yolo switch)",
             }[option]
             row(f"{mark} {option:<5} {label}", "sel" if chosen else "dim")
 

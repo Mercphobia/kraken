@@ -33,3 +33,11 @@ description: CTF: triage the challenge, identify, exploit, flag
 ## Output
 
 The flag and the shortest command path to it.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Done means the Output section above is filled from real command output, not
+  summarised.

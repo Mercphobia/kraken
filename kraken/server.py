@@ -755,6 +755,89 @@ class StdioServer:
         if command == "files":
             self.emit(wire.slash_result(True, 0, stdout=json.dumps(_workspace_files(args))))
             return
+        if command == "providers":
+            if self.config is None:
+                self.emit(wire.slash_result(False, 2, stderr="providers: config not loaded"))
+                return
+            from kraken.provider import resolve_specs
+
+            try:
+                specs = resolve_specs(self.config)
+            except Exception as error:  # noqa: BLE001 - a panel answer, never a crash
+                self.emit(wire.slash_result(False, 1, stderr=f"providers: {error}"))
+                return
+            rows = [
+                {
+                    "name": spec.name,
+                    "role": "active" if index == 0 else "fallback",
+                    "kind": spec.kind,
+                    "model": spec.model,
+                    "base_url": spec.base_url,
+                }
+                for index, spec in enumerate(specs)
+            ]
+            if args.strip() == "--json":
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(rows, ensure_ascii=False)))
+            else:
+                lines = [
+                    f"{row['role']:<8} {row['name']} {row['kind']} {row['model']} at {row['base_url']}"
+                    for row in rows
+                ]
+                self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
+            return
+        if command == "provider":
+            # Switch the active provider for the rest of this session. The
+            # table has to exist and the chain has to build (oauth login,
+            # key env) before the switch is kept; a failed switch changes
+            # nothing and records nothing.
+            if self.config is None or self._loop is None:
+                self.emit(wire.slash_result(False, 2, stderr="provider: engine not wired"))
+                return
+            words = args.strip().split()
+            target = words[0] if words else ""
+            if not target:
+                self.emit(wire.slash_result(False, 2, stderr="provider: usage: /provider <name>"))
+                return
+            known = target == "default" or any(
+                str(key).startswith(f"providers.{target}.") for key in self.config.values
+            )
+            if not known:
+                self.emit(
+                    wire.slash_result(
+                        False, 2, stderr=f"provider: no [providers.{target}] table in the config"
+                    )
+                )
+                return
+            previous = str(self.config.get("provider.name") or "default")
+            if previous == target:
+                self.emit(wire.slash_result(True, 0, stdout=f"provider: already on {target}"))
+                return
+            from kraken.provider import build_chain
+
+            home = self.home if self.home is not None else config_home()
+            self.config.values["provider.name"] = target
+            try:
+                chain = build_chain(self.config, dict(os.environ), home=home)
+            except ProviderError as error:
+                self.config.values["provider.name"] = previous
+                self.emit(wire.slash_result(False, 1, stderr=f"provider: {error}"))
+                return
+            self.provider = chain[0]
+            self._loop.provider = chain[0]
+            self._loop.fallbacks = chain[1:]
+            self.model = chain[0].model
+            if self._journal is not None:
+                self._journal.append(
+                    "provider.switch", {"from": previous, "to": target, "turn": None}
+                )
+            self.emit(
+                wire.slash_result(
+                    True,
+                    0,
+                    stdout=f"provider: {previous} -> {target} ({chain[0].kind} {chain[0].model})",
+                )
+            )
+            return
         if command == "untaint":
             # Only the user clears taint. The model has no tool for this, and
             # the record says who did it: `taint.clear` with no tool or call.

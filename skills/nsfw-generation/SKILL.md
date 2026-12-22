@@ -58,3 +58,9 @@ Run local when the work must not pass a hosted moderation filter.
 ## Output
 
 Prompt/seed table, chosen takes, final files with metadata stripped.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

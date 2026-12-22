@@ -92,10 +92,23 @@ def test_auto_mode_never_asks_but_still_records() -> None:
     assert needs_approval(request_for(spec("destructive", False)), Mode.AUTO, inside_workspace=False) is False
 
 
-def test_there_is_no_third_mode() -> None:
-    # v1 had `never`, which ran like `auto` and recorded a different story.
-    # The vocabulary is two modes, so an attribute for a third name is a bug.
-    assert [mode.value for mode in Mode] == ["ask", "auto"]
+def test_the_three_modes_are_ask_auto_and_wild() -> None:
+    # `wild` is the yolo switch: it skips every prompt, taint and control-file
+    # included, and the only trace is the word "wild" in the journal.
+    assert [mode.value for mode in Mode] == ["ask", "auto", "wild"]
+
+
+def test_wild_mode_asks_nothing_even_when_tainted_or_control() -> None:
+    destructive = spec("destructive", False)
+    assert needs_approval(request_for(destructive), Mode.WILD, inside_workspace=False) is False
+    assert (
+        needs_approval(
+            request_for(destructive), Mode.WILD, inside_workspace=False, tainted=True, control_file=True
+        )
+        is False
+    )
+    # And auto still asks for those two triggers, so wild is not a rename.
+    assert needs_approval(request_for(destructive), Mode.AUTO, inside_workspace=False, tainted=True) is True
 
 
 def test_unanswered_request_does_not_run() -> None:

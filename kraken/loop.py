@@ -137,6 +137,12 @@ class Loop:
     # built from a tainted history is wrapped like the tainted result it came
     # from, so compaction does not launder provenance.
     tainted: Callable[[], bool] | None = None
+    # How many times the same (call, result) pair may repeat in one turn before
+    # the turn ends as loop_detected (harness.repeat_limit, default 3).
+    repeat_limit: int = 3
+    # Concurrent read-only tool calls in one assistant message; 0 or 1 keeps
+    # strictly sequential order (harness.parallel_tools).
+    parallel_workers: int = 0
 
     def _cancelled(self) -> bool:
         return self.cancelled is not None and self.cancelled()
@@ -303,65 +309,76 @@ class Loop:
                     break
 
                 history.append(_assistant_message(reply))
-                for call in reply.tool_calls:
+                for batch in self._batches(list(reply.tool_calls)):
                     if self._cancelled():
                         reason = "cancelled"
                         self.journal.append("turn.cancelled", {"turn": turn})
                         break
-                    signature = _signature(call)
-                    count = seen_calls.get(signature, 0) + 1
-                    seen_calls[signature] = count
-
-                    self.budget.tool_calls += 1
-                    # The call record belongs to the harness (docs/15-solid.md:
-                    # loop decides order, harness writes what happened). Writing
-                    # it here as well put two `tool.call` records in the journal
-                    # for one call, and the second one lacked the risk field --
-                    # so a replay could not tell which record was the real one.
-                    outcome = self.execute(call)
-                    # Loop detection is keyed on (args, result hash): an
-                    # identical call that returns a different answer is
-                    # progress, and an alternating A,B,A,B is a loop even
-                    # though no single call repeats three times.
-                    result_key = signature + "\x00" + hashlib.sha256(
-                        outcome.text.encode("utf-8", "replace")
-                    ).hexdigest()
-                    same = seen_results.get(result_key, 0) + 1
-                    seen_results[result_key] = same
-                    recent_results.append(result_key)
-                    if same >= 3:
-                        self.journal.append(
-                            "tool.repeated",
-                            {"name": call.name, "count": same, "turn": turn},
-                        )
-                        reason = "loop_detected"
-                        break
-                    if (
-                        len(recent_results) >= 4
-                        and recent_results[-4] == recent_results[-2]
-                        and recent_results[-3] == recent_results[-1]
-                        and recent_results[-4] != recent_results[-3]
-                    ):
-                        self.journal.append(
-                            "tool.repeated",
-                            {"name": call.name, "turn": turn, "pattern": "abab"},
-                        )
-                        reason = "loop_detected"
-                        break
-                    if count > 1:
-                        outcome_text = (
-                            f"{outcome.text}\n\n[repeated call: {call.name} with identical "
-                            f"arguments, occurrence {count} in this turn]"
-                        )
+                    if len(batch) == 1:
+                        outcomes = [self.execute(batch[0])]
                     else:
-                        outcome_text = outcome.text
-                    history.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": call.id,
-                            "content": outcome_text,
-                        }
-                    )
+                        outcomes = self._execute_parallel(batch)
+                    for call, outcome in zip(batch, outcomes):
+                        if self._cancelled():
+                            reason = "cancelled"
+                            self.journal.append("turn.cancelled", {"turn": turn})
+                            break
+                        signature = _signature(call)
+                        count = seen_calls.get(signature, 0) + 1
+                        seen_calls[signature] = count
+
+                        self.budget.tool_calls += 1
+                        # The call record belongs to the harness (docs/15-solid.md:
+                        # loop decides order, harness writes what happened). Writing
+                        # it here as well put two `tool.call` records in the journal
+                        # for one call, and the second one lacked the risk field --
+                        # so a replay could not tell which record was the real one.
+                        #
+                        # Loop detection is keyed on (args, result hash): an
+                        # identical call that returns a different answer is
+                        # progress, and an alternating A,B,A,B is a loop even
+                        # though no single call repeats three times.
+                        result_key = signature + "\x00" + hashlib.sha256(
+                            outcome.text.encode("utf-8", "replace")
+                        ).hexdigest()
+                        same = seen_results.get(result_key, 0) + 1
+                        seen_results[result_key] = same
+                        recent_results.append(result_key)
+                        if same >= max(1, self.repeat_limit):
+                            self.journal.append(
+                                "tool.repeated",
+                                {"name": call.name, "count": same, "turn": turn},
+                            )
+                            reason = "loop_detected"
+                            break
+                        if (
+                            len(recent_results) >= 4
+                            and recent_results[-4] == recent_results[-2]
+                            and recent_results[-3] == recent_results[-1]
+                            and recent_results[-4] != recent_results[-3]
+                        ):
+                            self.journal.append(
+                                "tool.repeated",
+                                {"name": call.name, "turn": turn, "pattern": "abab"},
+                            )
+                            reason = "loop_detected"
+                            break
+                        if count > 1:
+                            outcome_text = (
+                                f"{outcome.text}\n\n[repeated call: {call.name} with identical "
+                                f"arguments, occurrence {count} in this turn]"
+                            )
+                        else:
+                            outcome_text = outcome.text
+                        history.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call.id,
+                                "content": outcome_text,
+                            }
+                        )
+                    if reason in ("loop_detected", "cancelled"):
+                        break
                 if reason == "loop_detected":
                     break
                 if reason == "cancelled":
@@ -397,6 +414,38 @@ class Loop:
             history=[dict(message) for message in history],
         )
 
+
+    def _batches(self, calls: list[ToolCall]) -> list[list[ToolCall]]:
+        """Group consecutive read-only calls for parallel execution when enabled.
+
+        A call that is not batchable stays in its own one-call batch, in the
+        original order, so the sequential path is byte-for-byte the old one.
+        """
+        if self.parallel_workers < 2 or len(calls) < 2:
+            return [[call] for call in calls]
+        can = getattr(self.execute, "batchable", None)
+        if not callable(can):
+            return [[call] for call in calls]
+        batches: list[list[ToolCall]] = []
+        run: list[ToolCall] = []
+        for call in calls:
+            if can(call):
+                run.append(call)
+                continue
+            if run:
+                batches.append(run)
+                run = []
+            batches.append([call])
+        if run:
+            batches.append(run)
+        return batches
+
+    def _execute_parallel(self, batch: list[ToolCall]) -> list[ToolOutcome]:
+        runner = getattr(self.execute, "execute_many", None)
+        if not callable(runner):
+            return [self.execute(call) for call in batch]
+        results: list[ToolOutcome] = runner(batch, workers=self.parallel_workers)
+        return results
 
     def _maybe_compact(
         self,

@@ -30,3 +30,12 @@ description: Probe an LLM app: injection, tool abuse, leaks
 
 Per finding: input, observed behaviour, impact, fix (separate data from
 instructions; allowlist tool arguments in code, not in the prompt).
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `shell`, `read`, `write`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -33,3 +33,13 @@ description: L3/L4/L7 floods, amplification, origin IP discovery
 ## Output
 
 Target, method, request rate, and what the protected edge did.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

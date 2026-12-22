@@ -51,3 +51,12 @@ captions -> export.
 
 Final MP4 (codec, resolution, duration), shot list matched, and a note
 of which shots needed retries.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `write`, `edit`, `list`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

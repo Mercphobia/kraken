@@ -36,3 +36,14 @@ description: Firmware dump, UART/JTAG, binwalk, MQTT attacks
 ## Output
 
 Firmware findings (creds, endpoints), debug channel, protocol log.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

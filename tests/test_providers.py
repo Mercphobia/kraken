@@ -387,7 +387,11 @@ def test_anthropic_streams_text_and_tool_use_into_the_same_events(tmp_path: Path
     assert seen["headers"]["x-api-key"] == "sk-ant-test"
     assert seen["headers"]["anthropic-version"] == "2023-06-01"
     body = seen["body"]
-    assert body["system"] == "be brief"
+    assert body["system"] == [
+        {"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert body["tools"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in body["tools"][0] or body["tools"][0] is body["tools"][-1]
     assert body["tools"][0]["input_schema"]["properties"]["cmd"]["type"] == "string"
     # assistant tool_use + tool_result blocks belong to the same user turn
     roles = [message["role"] for message in body["messages"]]

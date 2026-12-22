@@ -36,3 +36,9 @@ description: Build a lexer, parser, AST, bytecode VM, codegen
 ## Output
 
 A working pipeline: source -> tokens -> AST -> output, with tests.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

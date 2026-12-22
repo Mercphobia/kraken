@@ -110,7 +110,10 @@ image/video + adult fiction skills (adults only, local, consent-based). They are
 `kraken skills install`.
 
 - The system prompt's section 8 lists every installed skill by **name and
-  description only** -- the menu, not the recipe. `skill_view(name)` loads the
+  description only** -- the menu, not the recipe. Every bundled skill ends
+  with a short "## Harness" section derived from its own content (network
+  tools named -> taint note, write/edit -> approval note).
+  `skill_view(name)` loads the
   body on demand; `skill_manage` creates/updates/deletes.
 - `kraken skills list` / `kraken skills install [--force]` manage the pack;
   an installed skill you edited stays yours until `--force`.
@@ -239,9 +242,9 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 ## Commands
 
 ```
-kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto] [--force] [--yes]
+kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto|wild] [--force] [--yes]
 kraken skills list | kraken skills install [--force] [--json]
-kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback]
+kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback] | kraken providers remove <name>
 kraken auth login nous|muse|kiro | kraken auth status | kraken auth logout <name>
 kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
@@ -346,6 +349,26 @@ Every tool call goes through one wrapper and one record.
   undone (unless the exact command is in `harness.allow`). `destructive`
   always asks. `harness.approval = "auto"` skips those questions but still
   records every call, and still asks for `tainted` and `control_file`.
+  `harness.approval = "wild"` (the yolo switch, under this project's own
+  name) never asks at all -- tainted and control-file included; the journal
+  records `approval.decision` reason `wild` so the choice stays visible.
+  `kraken --wild ...` or `KRAKEN_APPROVAL=wild` applies it to one invocation;
+  `kraken doctor` prints the active approval mode as a check.
+- **Parallel read-only calls.** With `harness.parallel_tools` > 1 (0/1 is
+  the sequential default), consecutive `read`-risk calls in one assistant
+  message run concurrently: the decisions and `tool.call` records still go
+  in call order, the `tool.result` records and history keep call order too,
+  and any non-read call (exec, net, write, destructive) stays sequential.
+  `harness.repeat_limit` (default 3) is the identical (call, result) count
+  that ends a turn as `loop_detected`.
+- **Prompt caching.** `provider.prompt_cache` (default true) puts
+  `cache_control: ephemeral` on the Anthropic system prompt and the last
+  tool; usage carries `cache_read_tokens` / `cache_write_tokens`, and both
+  count toward the turn's token budget.
+- **Providers at runtime.** `/providers` lists the chain over the wire,
+  `/provider <name>` switches the active table for the session (the chain
+  must build first; a failed switch changes nothing), and the same switch is
+  `provider.switch` in the journal.
 - **Taint.** A tool that declares `taint_origin` (fetch, web search, browser)
   marks the session. From then on every call asks, even in `auto`, and the
   flag survives a restart by replaying `taint.set`/`taint.clear` from the

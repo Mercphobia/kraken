@@ -45,3 +45,9 @@ for epoch in range(epochs):
 
 The training curve (loss down), the checkpoint path, and the eval
 metric on the held-out set.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

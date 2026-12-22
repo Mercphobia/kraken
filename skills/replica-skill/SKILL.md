@@ -46,3 +46,13 @@ description: Clone sites, APIs, disks, containers, whole systems
 
 The replica location, the manifest/checksum proof, and how to compare
 it with the source (`diff -r`, `rsync -n -ci`).
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

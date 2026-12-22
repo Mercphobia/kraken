@@ -33,3 +33,9 @@ description: APK decompile, Frida hooks, SSL pinning bypass
 ## Output
 
 Endpoints, auth scheme, hook scripts, and a working request.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

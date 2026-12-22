@@ -36,3 +36,9 @@ description: GNSS spoofing, AIS/ADS-B injection, VSAT, SDR capture
 
 Frequency, capture file, decoded artifact (frame / image / track) or
 the injection proof.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

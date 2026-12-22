@@ -46,3 +46,9 @@ description: Fingerprint, face, iris, voice spoofing & bypass
 
 The artifact (print/mask/TTS), the check it defeated, and the
 replay/proof.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

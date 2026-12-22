@@ -34,3 +34,9 @@ description: Implement AES/SHA/HMAC/RSA from spec, constant time
 
 Implementation plus the vector table: every test passes, timing
 constant (rough bench).
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

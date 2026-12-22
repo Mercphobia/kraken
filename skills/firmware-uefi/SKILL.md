@@ -41,3 +41,10 @@ description: UEFI/SPI: flashrom, UEFITool, SecureBoot, bootkit
 ## Output
 
 SPI dump hash, the region changed, and proof (boot log / variable value).
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `shell`, `read`.
+- Done means the Output section above is filled from real command output, not
+  summarised.

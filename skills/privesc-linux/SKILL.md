@@ -35,3 +35,12 @@ description: Linux PE: SUID, sudo, cron, caps, kernel exploits
 ## Output
 
 The vector, the command that proved it, and the new `id` output.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`, `list`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

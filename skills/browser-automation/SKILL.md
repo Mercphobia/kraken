@@ -37,3 +37,11 @@ description: Stealth browser automation with Playwright/Patchright
 ## Output
 
 A script with retries, a state file, and one log line per step.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Done means the Output section above is filled from real command output, not
+  summarised.

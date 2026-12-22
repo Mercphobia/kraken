@@ -36,3 +36,12 @@ description: x86-64 asm: ABI, syscalls, NASM, shellcode, disasm
 ## Output
 
 The asm file, the linked binary, and a working syscall trace.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -50,3 +50,11 @@ ffmpeg -ss 12 -i in.mp4 -to 17 -c:v libx264 -crf 18 -af aresample=async=1 cut.mp
 
 The command line, the output file, and ffprobe confirming streams
 and duration.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

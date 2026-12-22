@@ -134,6 +134,8 @@ def test_approval_toggles_and_esc_walks_back(tmp_path: Path) -> None:
     wizard.handle("right")
     assert wizard.approval == "auto"
     wizard.handle("space")
+    assert wizard.approval == "wild"
+    wizard.handle("space")
     assert wizard.approval == "ask"
     wizard.handle("esc")
     assert wizard.step == STEP_KEY

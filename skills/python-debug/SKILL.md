@@ -23,3 +23,9 @@ description: Find and fix a Python bug: repro, pdb, bisect
 ## Output
 
 The repro command, the root cause in one sentence, the fix, the new test.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

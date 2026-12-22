@@ -36,3 +36,9 @@ description: RAG: chunk, embed, vector store, rerank, eval
 ## Output
 
 The index, a working query function, and eval numbers before/after.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

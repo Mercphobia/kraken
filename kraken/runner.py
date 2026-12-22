@@ -152,8 +152,11 @@ def build_loop(
         session = store.create(cwd=os.getcwd())
     journal = store.journal_for(session.id)
 
-    mode = approval.parse_mode(str(config.get("harness.approval") or "ask"))
     source_env = env if env is not None else dict(os.environ)
+    # KRAKEN_APPROVAL=wild (or --wild) overrides the config for this run only.
+    mode = approval.parse_mode(
+        str(source_env.get("KRAKEN_APPROVAL") or config.get("harness.approval") or "ask")
+    )
     # No provider handed in: build the whole chain from config, active first.
     # A loop can still be built with no provider (prompt assembly, panels);
     # the missing key is reported when a turn actually needs the model.
@@ -271,6 +274,8 @@ def build_loop(
         retries=retries,
         fallbacks=fallback_providers,
         tainted=lambda: taint_state.on,
+        repeat_limit=_limit(config, "harness.repeat_limit", 3),
+        parallel_workers=_limit(config, "harness.parallel_tools", 0),
     )
     return loop, journal
 

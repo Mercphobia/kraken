@@ -45,3 +45,9 @@ description: Motion design: easing, duration, micro-interactions
 
 The motion spec (property, duration, curve, trigger) and a working
 prototype snippet.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

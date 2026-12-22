@@ -41,3 +41,12 @@ description: SQL: schema, indexes, migrations, EXPLAIN, tuning
 ## Output
 
 The migration, the plan before/after, and the timing change.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `edit`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

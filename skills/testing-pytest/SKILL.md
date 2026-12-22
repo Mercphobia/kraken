@@ -41,3 +41,9 @@ description: pytest: fixtures, params, mocks, coverage, flaky
 
 Green run, the failing test name before the fix, and the new regression
 test.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

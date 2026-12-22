@@ -34,3 +34,9 @@ go get github.com/...   # dependency
 ## Output
 
 Binary runs, `go test` green, race detector clean.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

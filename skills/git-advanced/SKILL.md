@@ -36,3 +36,11 @@ description: Git: rebase, bisect, worktree, reflog, hooks
 
 The commit graph, the recovered or reverted state, and the bisect
 result.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

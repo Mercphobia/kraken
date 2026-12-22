@@ -40,3 +40,11 @@ description: AD attack: Kerberoast, AS-REP, DCSync, ADCS, ACL
 ## Output
 
 The path (user -> edge -> DA) and the command that proved each hop.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

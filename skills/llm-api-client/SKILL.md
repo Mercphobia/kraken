@@ -41,3 +41,11 @@ print(r.choices[0].message.content)
 ## Output
 
 A call that returns, a tool loop that completes, and cost per call.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Done means the Output section above is filled from real command output, not
+  summarised.

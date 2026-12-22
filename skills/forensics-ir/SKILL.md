@@ -42,3 +42,9 @@ description: IR: triage, volatile evidence, timeline, containment
 ## Output
 
 A timeline (time, host, event, evidence) and the containment actions.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

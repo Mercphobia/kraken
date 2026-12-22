@@ -57,3 +57,12 @@ description: Erotica craft: voice, pacing, consent, scenes
 
 The scene text, the style guide used, and the continuity notes for the
 next chapter.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`, `edit`.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

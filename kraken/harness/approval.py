@@ -43,6 +43,11 @@ REASONS = (
 class Mode(str, Enum):
     ASK = "ask"
     AUTO = "auto"
+    # No question is ever asked: the yolo switch, under this project's own
+    # name. Taint and control-file prompts are skipped too, which is the
+    # whole point; the decision still says "wild" in the journal so the
+    # choice is visible afterwards.
+    WILD = "wild"
 
 
 class Outcome(str, Enum):
@@ -148,8 +153,11 @@ def approval_reason(
 
     `tainted` and `control_file` are not skipped by `auto`: a session that read
     data from outside this machine, and a write to a file the engine owns, ask
-    even when the operator asked not to be.
+    even when the operator asked not to be. `wild` skips every prompt,
+    including those two -- the operator said no questions.
     """
+    if mode is Mode.WILD:
+        return None
     if tainted:
         return "tainted"
     if control_file:

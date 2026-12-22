@@ -37,3 +37,9 @@ cc -std=c17 -Wall -Wextra -Werror -O2 -g main.c -o app
 ## Output
 
 Clean compile with warnings as errors, sanitizer run clean, tests pass.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

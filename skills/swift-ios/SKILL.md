@@ -41,3 +41,9 @@ xcrun simctl launch booted com.example.app
 ## Output
 
 App launched in the simulator with the screen and log you expect.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

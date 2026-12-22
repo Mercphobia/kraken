@@ -60,3 +60,10 @@ device/<vendor>/<codename>/
 
 Booted to home screen with logcat clean of FATAL and avc denials
 on the main path.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `shell`, `list`.
+- Done means the Output section above is filled from real command output, not
+  summarised.

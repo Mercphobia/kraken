@@ -45,3 +45,9 @@ Dev tools: `pytest>=8`, `ruff`, `mypy`.
 ## Output
 
 `pytest` green, `ruff` clean, `python -m pkg` runs.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

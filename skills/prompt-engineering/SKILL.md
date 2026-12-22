@@ -38,3 +38,9 @@ description: Prompts: structure, few-shot, schema output, CoT
 ## Output
 
 The prompt file, the eval table, and the chosen version with its score.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

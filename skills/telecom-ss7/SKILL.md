@@ -37,3 +37,9 @@ description: SS7/Diameter, IMSI catcher, SIM swap, SMS intercept
 
 The number, the intercepting node or swap confirmation, and the captured
 message/OTP.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

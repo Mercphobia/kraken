@@ -45,3 +45,11 @@ description: M365/Entra ID: device-code phish, tokens, Graph, PIM
 ## Output
 
 Tenant id, token scopes, the object you read or changed, and the proof.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Done means the Output section above is filled from real command output, not
+  summarised.

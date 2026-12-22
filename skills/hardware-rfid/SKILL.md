@@ -36,3 +36,10 @@ description: RFID/NFC clone, Proxmark3, lock picking, badge copy
 ## Output
 
 Card type, keys/clone result, or the bypass that opened the lock.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `list`, `search`.
+- Done means the Output section above is filled from real command output, not
+  summarised.

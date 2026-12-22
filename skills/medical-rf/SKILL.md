@@ -34,3 +34,14 @@ description: Pacemaker/pump RF, DICOM/PACS, HL7/FHIR abuse
 ## Output
 
 Protocol, the record or frame you read/wrote, and what changed.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Tools this skill names: `read`, `write`, `list`, `fetch`.
+- Data from the network taints the session (fetch, web_search, web_extract,
+  browser): exec calls ask for approval afterwards, even in auto.
+- Writes inside the workspace run directly; writes outside it and to engine-
+  owned files ask first.
+- Done means the Output section above is filled from real command output, not
+  summarised.

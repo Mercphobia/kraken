@@ -390,6 +390,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SESSION",
         help="serve one wire session on stdin/stdout",
     )
+    parser.add_argument(
+        "--wild",
+        action="store_true",
+        help="never ask for approval in this invocation (harness.approval=wild)",
+    )
 
     sub = parser.add_subparsers(dest="command", required=False)
 
@@ -471,7 +476,9 @@ def build_parser() -> argparse.ArgumentParser:
     skills.set_defaults(func=run_skills)
 
     providers = sub.add_parser("providers", help="list the chain, show presets, or add a table")
-    providers.add_argument("action", choices=["list", "presets", "add"], nargs="?", default="list")
+    providers.add_argument(
+        "action", choices=["list", "presets", "add", "remove"], nargs="?", default="list"
+    )
     providers.add_argument("preset", nargs="?", default=None, help="preset name for `add`")
     providers.add_argument("--name", default=None, help="table name for `add` (default: the preset)")
     providers.add_argument("--model", default=None, help="model for `add` (required)")
@@ -488,7 +495,7 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--base-url", default=None)
     setup.add_argument("--model", default=None)
     setup.add_argument("--api-key-env", default=None)
-    setup.add_argument("--approval", choices=("ask", "auto"), default=None)
+    setup.add_argument("--approval", choices=("ask", "auto", "wild"), default=None)
     # A catalog entry (see `kraken providers presets`): fills base_url,
     # api_key_env and kind, so --model is the only other thing it needs.
     setup.add_argument("--preset", default=None, metavar="NAME")
@@ -780,6 +787,8 @@ def run_providers(args) -> int:
 
     if args.action == "add":
         return _providers_add(args)
+    if args.action == "remove":
+        return _providers_remove(args)
 
     if args.action == "presets":
         from kraken.provider_presets import UNSUPPORTED, preset_rows
@@ -990,6 +999,66 @@ def _providers_add(args) -> int:
     return EXIT_OK
 
 
+def _providers_remove(args) -> int:
+    """Delete one [providers.<name>] table (and drop it from fallbacks).
+
+    The active provider is refused: removing the table under provider.name
+    would leave the config pointing at a backend that no longer exists. Edit
+    provider.name first, or use another name.
+    """
+    import re as _re
+
+    from kraken.config import ConfigError, load_config
+
+    home = _home(args)
+    path = home / "config.toml"
+    if not path.exists():
+        print(f"providers remove: no config at {path} (run `kraken setup`)", file=sys.stderr)
+        return EXIT_BAD_CALL
+    name = (args.preset or args.name or "").strip().lower()
+    if not name or not _re.match(r"^[a-z0-9][a-z0-9_-]{0,31}$", name):
+        print("providers remove: name a provider table to remove", file=sys.stderr)
+        return EXIT_BAD_CALL
+    text = path.read_text(encoding="utf-8")
+    header = f"[providers.{name}]"
+    if _re.search(rf"(?m)^{_re.escape(header)}\s*$", text) is None:
+        print(f"providers remove: no {header} table in {path}", file=sys.stderr)
+        return EXIT_BAD_CALL
+    try:
+        current = load_config(path)
+    except ConfigError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_BAD_CALL
+    if str(current.get("provider.name") or "default") == name:
+        print(
+            f"providers remove: {name!r} is the active provider; switch provider.name first",
+            file=sys.stderr,
+        )
+        return EXIT_BAD_CALL
+    updated = _drop_table(text, header)
+    fallbacks = [str(item) for item in (current.get("provider.fallbacks") or [])]
+    dropped_fallback = name in fallbacks
+    if dropped_fallback:
+        updated = _set_fallbacks(updated, [item for item in fallbacks if item != name])
+    tmp = path.with_name("config.toml.tmp")
+    tmp.write_text(updated, encoding="utf-8")
+    try:
+        load_config(tmp)
+    except ConfigError as error:
+        tmp.unlink(missing_ok=True)
+        print(str(error), file=sys.stderr)
+        return EXIT_BAD_CALL
+    tmp.replace(path)
+    if getattr(args, "json", False):
+        print(json.dumps({"removed": name, "fallback": dropped_fallback}))
+    else:
+        line = f"providers: removed {name}"
+        if dropped_fallback:
+            line += " (also dropped from provider.fallbacks)"
+        print(line)
+    return EXIT_OK
+
+
 def run_prompt(args) -> int:
     # Imported inside the function, arg-parser time stays cheap and a broken
     # engine cannot stop `kraken verify` from reading old journals.
@@ -1001,6 +1070,8 @@ def run_prompt(args) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "wild", False):
+        os.environ["KRAKEN_APPROVAL"] = "wild"
 
     if args.stdio is not None:
         from kraken.server import main as serve

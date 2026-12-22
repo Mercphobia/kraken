@@ -40,3 +40,9 @@ description: Regex and parsers: PCRE, grammar, parser combinators
 ## Output
 
 The pattern/grammar file, the test table green, ReDoS check done.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.

@@ -25,3 +25,9 @@ description: Find what happened in journals and web server logs
 ## Output
 
 A timeline (time, source, event) and the evidence line for each step.
+
+## Harness
+
+- Load with `skill_view`; the prompt lists only name and description.
+- Done means the Output section above is filled from real command output, not
+  summarised.
