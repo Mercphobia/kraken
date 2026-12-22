@@ -1,6 +1,7 @@
-"""Provider presets: the Hermes provider roster in Kraken's two wires.
+"""Provider presets: the Hermes roster in Kraken's three wires.
 
-Kraken speaks OpenAI chat/completions and Anthropic Messages. A preset is
+Kraken speaks OpenAI chat/completions, Anthropic Messages and the OpenAI
+Responses wire. A preset is
 just the base_url / api_key_env / kind triple those catalogs agree on, so a
 [providers.<name>] table can say `preset = "openrouter"` and only add its
 model (plus whatever it wants to override). No keys live here: only the
@@ -14,7 +15,7 @@ are listed in UNSUPPORTED with the reason instead of being dropped silently;
 
 from __future__ import annotations
 
-PRESETS: dict[str, dict[str, str]] = {
+PRESETS: dict[str, dict[str, object]] = {
     # -- first party / direct APIs -----------------------------------------
     "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY", "kind": "openai"},
     "anthropic": {"base_url": "https://api.anthropic.com", "api_key_env": "ANTHROPIC_API_KEY", "kind": "anthropic"},
@@ -25,6 +26,11 @@ PRESETS: dict[str, dict[str, str]] = {
     "perplexity": {"base_url": "https://api.perplexity.ai", "api_key_env": "PERPLEXITY_API_KEY", "kind": "openai"},
     # Hermes signs in to the Portal with a device code; `kraken auth login nous`.
     "nous": {"base_url": "https://inference-api.nousresearch.com/v1", "api_key_env": "NOUS_API_KEY", "kind": "openai", "auth": "oauth"},
+    # Device-code logins: `kraken auth login muse` / `kraken auth login kiro`.
+    # muse mints a 24h key from the Meta account token; the Responses wire.
+    "muse": {"base_url": "https://api.meta.ai/v1", "api_key_env": "META_API_KEY", "kind": "responses", "auth": "oauth", "headers": ["x-api-version: 1.0.0"]},
+    # kiro's runtime speaks the Responses wire with origin + profileArn added.
+    "kiro": {"base_url": "https://runtime.us-east-1.kiro.dev/v1", "api_key_env": "KIRO_API_KEY", "kind": "responses", "auth": "oauth"},
     "actual": {"base_url": "https://api.actual.inc/v1", "api_key_env": "ACTUAL_API_KEY", "kind": "openai"},
     "xiaomi": {"base_url": "https://api.xiaomimimo.com/v1", "api_key_env": "XIAOMI_API_KEY", "kind": "openai"},
     # -- aggregators and gateways ------------------------------------------
@@ -70,13 +76,12 @@ UNSUPPORTED: dict[str, str] = {
     "bedrock": "AWS Bedrock Converse wire (SigV4); use an OpenAI-compatible gateway in front",
     "vertex": "Google Vertex AI (service account, per-project URL)",
     "azure-foundry": "Azure OpenAI URL is per resource; set base_url explicitly on a custom table",
-    "openai-codex": "ChatGPT Codex backend wire (codex_responses), not chat/completions",
-    "meta-ai": "Codex responses wire",
-    "router": "Codex responses wire",
+    "openai-codex": "ChatGPT Codex backend wire (needs the account OAuth, not added)",
+    "router": "Hermes internal router, no public endpoint",
 }
 
 
-def preset_for(name: str) -> dict[str, str] | None:
+def preset_for(name: str) -> dict[str, object] | None:
     return PRESETS.get(name)
 
 
@@ -85,9 +90,9 @@ def preset_rows() -> list[dict[str, str]]:
     return [
         {
             "name": name,
-            "kind": entry["kind"],
-            "base_url": entry["base_url"],
-            "api_key_env": entry["api_key_env"],
+            "kind": str(entry["kind"]),
+            "base_url": str(entry["base_url"]),
+            "api_key_env": str(entry["api_key_env"]),
         }
         for name, entry in sorted(PRESETS.items())
     ]

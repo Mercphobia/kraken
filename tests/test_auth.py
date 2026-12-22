@@ -306,9 +306,9 @@ def test_cli_auth_status_and_logout(
     home = tmp_path / "kh"
     assert cli.main(["--home", str(home), "auth", "status", "--json"]) == 0
     rows = json.loads(capsys.readouterr().out)
-    assert rows == [
-        {"provider": "nous", "logged_in": False, "expires_at": None, "has_refresh": False}
-    ]
+    assert [row["provider"] for row in rows] == ["kiro", "muse", "nous"]
+    assert all(row["logged_in"] is False for row in rows)
+    assert all(row["has_refresh"] is False for row in rows)
     assert cli.main(["--home", str(home), "auth", "status"]) == 0
     assert "not logged in" in capsys.readouterr().out
 

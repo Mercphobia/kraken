@@ -132,7 +132,7 @@ class ProviderSpec:
 def _pick_provider_value(
     config: Config,
     entry: str,
-    preset: dict[str, str],
+    preset: dict[str, object],
     index: int,
     key: str,
     default: object = None,
@@ -141,6 +141,8 @@ def _pick_provider_value(
     value = config.get(f"providers.{entry}.{key}")
     if value is None and key in ("base_url", "api_key_env", "kind", "auth"):
         value = preset.get(key)
+    if value is None and key == "headers":
+        value = preset.get("headers")
     if value is None and (index == 0 or key in ("timeout_s", "stream", "retries", "headers")):
         value = config.get(f"provider.{key}")
     return default if value is None else value
@@ -158,7 +160,9 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
     specs: list[ProviderSpec] = []
     for index, entry in enumerate(names):
         preset_name = config.get(f"providers.{entry}.preset")
-        preset = PRESETS.get(str(preset_name), {}) if isinstance(preset_name, str) else {}
+        preset: dict[str, object] = (
+            PRESETS.get(str(preset_name), {}) if isinstance(preset_name, str) else {}
+        )
         headers = _pick_provider_value(config, entry, preset, index, "headers", [])
         specs.append(
             ProviderSpec(
@@ -1003,6 +1007,289 @@ class AnthropicProvider:
         yield from _reply_events(_anthropic_reply(payload, raw))
 
 
+# ------------------------------------------------------------------ responses
+
+
+def _responses_input(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Chat messages -> Responses `input` items.
+
+    The Responses wire has no `tool_calls` field on an assistant message:
+    calls ride as separate `function_call` items and tool output as
+    `function_call_output` items keyed by call_id.
+    """
+    items: list[dict[str, object]] = []
+    for message in messages:
+        role = str(message.get("role") or "user")
+        content = message.get("content")
+        text = (
+            content
+            if isinstance(content, str)
+            else ("" if content is None else json.dumps(content))
+        )
+        if role == "tool":
+            items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": str(message.get("tool_call_id") or message.get("call_id") or ""),
+                    "output": text,
+                }
+            )
+            continue
+        if role == "assistant":
+            calls = message.get("tool_calls") or []
+            if text or not calls:
+                items.append({"role": "assistant", "content": text})
+            if isinstance(calls, list):
+                for call in calls:
+                    if not isinstance(call, dict):
+                        continue
+                    function = call.get("function") or {}
+                    if not isinstance(function, dict):
+                        function = {}
+                    items.append(
+                        {
+                            "type": "function_call",
+                            "call_id": str(call.get("id") or ""),
+                            "name": str(function.get("name") or ""),
+                            "arguments": str(function.get("arguments") or "{}"),
+                        }
+                    )
+            continue
+        items.append({"role": role, "content": text})
+    return items
+
+
+def _responses_tools(tools: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Chat `tools` ([{type: function, function: {...}}]) -> flat Responses tools."""
+    converted: list[dict[str, object]] = []
+    for tool in tools:
+        function = tool.get("function") if isinstance(tool, dict) else None
+        if isinstance(tool, dict) and isinstance(function, dict):
+            converted.append(
+                {
+                    "type": "function",
+                    "name": str(function.get("name") or ""),
+                    "description": str(function.get("description") or ""),
+                    "parameters": function.get("parameters")
+                    or {"type": "object", "properties": {}},
+                }
+            )
+        elif isinstance(tool, dict):
+            converted.append(tool)
+    return converted
+
+
+def _responses_usage(raw: object) -> Usage:
+    usage = raw if isinstance(raw, dict) else {}
+    return Usage(
+        prompt_tokens=int(usage.get("input_tokens") or 0),
+        completion_tokens=int(usage.get("output_tokens") or 0),
+    )
+
+
+def _responses_reply(payload: object, raw: str = "") -> Reply:
+    if not isinstance(payload, dict):
+        raise ProviderError(f"unexpected Responses body from provider: {raw[:500]}")
+    texts: list[str] = []
+    calls: list[ToolCall] = []
+    output = payload.get("output")
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if kind == "message":
+                for block in item.get("content") or []:
+                    if isinstance(block, dict) and block.get("type") in ("output_text", "text"):
+                        texts.append(str(block.get("text") or ""))
+            elif kind == "function_call":
+                arguments: dict[str, object] = {}
+                try:
+                    loaded = json.loads(str(item.get("arguments") or "{}"))
+                except json.JSONDecodeError:
+                    loaded = {}
+                if isinstance(loaded, dict):
+                    arguments = loaded
+                calls.append(
+                    ToolCall(
+                        id=str(item.get("call_id") or item.get("id") or ""),
+                        name=str(item.get("name") or ""),
+                        arguments=arguments,
+                    )
+                )
+    if not texts and isinstance(payload.get("output_text"), str):
+        texts.append(payload["output_text"])
+    incomplete = payload.get("status") == "incomplete"
+    return Reply(
+        text="".join(texts),
+        tool_calls=calls,
+        usage=_responses_usage(payload.get("usage")),
+        stop_reason="tool_calls" if calls else ("length" if incomplete else "stop"),
+    )
+
+
+def _responses_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
+    """Responses SSE events -> the loop's TextDelta/ToolCallDelta events."""
+    names: dict[int, tuple[str, str]] = {}
+    args_seen: set[int] = set()
+    saw_call = False
+    for raw in lines:
+        line = (
+            raw.decode("utf-8", errors="replace").strip()
+            if isinstance(raw, bytes)
+            else str(raw).strip()
+        )
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if not data or data == "[DONE]":
+            continue
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError as error:
+            raise ProviderError(f"invalid SSE line from provider: {line[:200]}") from error
+        if not isinstance(payload, dict):
+            continue
+        kind = payload.get("type")
+        if kind == "response.output_text.delta":
+            yield TextDelta(str(payload.get("delta") or ""))
+        elif kind == "response.output_item.added":
+            item = payload.get("item") or {}
+            if isinstance(item, dict) and item.get("type") == "function_call":
+                index = int(payload.get("output_index") or 0)
+                call_id = str(item.get("call_id") or item.get("id") or "")
+                name = str(item.get("name") or "")
+                names[index] = (call_id, name)
+                saw_call = True
+                yield ToolCallDelta(index=index, id=call_id, name=name, arguments="")
+        elif kind == "response.function_call_arguments.delta":
+            index = int(payload.get("output_index") or 0)
+            args_seen.add(index)
+            call_id, name = names.get(index, ("", ""))
+            yield ToolCallDelta(
+                index=index, id=call_id, name=name, arguments=str(payload.get("delta") or "")
+            )
+        elif kind == "response.output_item.done":
+            item = payload.get("item") or {}
+            if isinstance(item, dict) and item.get("type") == "function_call":
+                index = int(payload.get("output_index") or 0)
+                saw_call = True
+                if index not in args_seen:
+                    known_id, known_name = names.get(index, ("", ""))
+                    yield ToolCallDelta(
+                        index=index,
+                        id=str(item.get("call_id") or item.get("id") or known_id),
+                        name=str(item.get("name") or known_name),
+                        arguments=str(item.get("arguments") or "{}"),
+                    )
+        elif kind == "response.completed":
+            response = payload.get("response") or {}
+            if not isinstance(response, dict):
+                response = {}
+            yield _responses_usage(response.get("usage"))
+            incomplete = response.get("status") == "incomplete"
+            yield Stop("tool_calls" if saw_call else ("length" if incomplete else "stop"))
+            return
+        elif kind in ("response.failed", "error"):
+            error = payload.get("error") or {}
+            if isinstance(error, dict):
+                detail = str(error.get("message") or error.get("code") or error)
+            else:
+                detail = str(error or payload)
+            raise ProviderError(f"stream error: {detail}")
+    raise ProviderError("stream ended before the completion finished: ")
+
+
+class ResponsesProvider:
+    """OpenAI Responses wire (POST {base_url}/responses), streaming or not.
+
+    Kiro's runtime speaks this one and wants `origin` plus the `profileArn`
+    from the login in the body, which is what `extra_body` carries; a plain
+    OpenAI Responses endpoint leaves it empty.
+    """
+
+    def __init__(
+        self,
+        config: Config | ProviderSpec,
+        api_key: str,
+        record: Path | None = None,
+        extra_body: dict[str, object] | None = None,
+    ) -> None:
+        spec = config if isinstance(config, ProviderSpec) else resolve_specs(config)[0]
+        self.name = spec.name
+        self.kind = "responses"
+        self.base_url = spec.base_url.rstrip("/")
+        self.model = spec.model
+        self.timeout_s = spec.timeout_s
+        self.streaming = spec.stream
+        self.retries = spec.retries
+        self.api_key = api_key
+        self.record = record
+        self.headers = header_pairs(spec.headers)
+        self.extra_body = dict(extra_body or {})
+
+    def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
+        body: dict[str, object] = {
+            "model": self.model,
+            "input": _responses_input(req.messages),
+            "stream": self.streaming,
+        }
+        if req.tools:
+            body["tools"] = _responses_tools(req.tools)
+        body.update(self.extra_body)
+        encoded = json.dumps(body).encode("utf-8")
+        request = urllib.request.Request(
+            f"{self.base_url}/responses",
+            data=encoded,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                **self.headers,
+            },
+            method="POST",
+        )
+        recorder = Recorder(self.record, body, self.api_key) if self.record is not None else None
+        try:
+            response = urllib.request.urlopen(request, timeout=self.timeout_s)
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")
+            if recorder is not None:
+                recorder.set_error(error.code, detail)
+                recorder.write()
+            raise ProviderError(
+                f"HTTP {error.code}: {detail}", status=error.code, body=detail
+            ) from error
+        except (urllib.error.URLError, *_TRANSPORT_ERRORS) as error:
+            raise _as_provider_error(error) from error
+
+        with response:
+            if self.streaming:
+                try:
+                    yield from _responses_stream(_feed(response, recorder))
+                except ProviderError:
+                    if recorder is not None:
+                        recorder.write()
+                    raise
+                if recorder is not None:
+                    recorder.write()
+                return
+            try:
+                raw = response.read().decode("utf-8", errors="strict")
+            except _TRANSPORT_ERRORS as error:
+                raise ProviderError(f"transport: {error}") from error
+            except UnicodeDecodeError as error:
+                raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
+
+        if recorder is not None:
+            recorder.set_body(raw)
+            recorder.write()
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise ProviderError(f"invalid JSON from provider: {raw[:500]}") from error
+        yield from _reply_events(_responses_reply(payload, raw))
+
+
 def header_pairs(lines: Iterable[str]) -> dict[str, str]:
     """Parse "Name: value" lines into request headers (last one wins)."""
     pairs: dict[str, str] = {}
@@ -1066,8 +1353,24 @@ def build_chain(config: Config, env: dict[str, str], home: Path | None = None) -
     providers: list[Provider] = []
     for spec in specs:
         api_key = _provider_key(spec, env, home)
-        klass = AnthropicProvider if spec.kind == "anthropic" else OpenAIProvider
-        providers.append(klass(spec, api_key, record=Path(record) if record else None))
+        target = Path(record) if record else None
+        if spec.kind == "responses":
+            extra: dict[str, object] = {}
+            if "kiro.dev" in spec.base_url:
+                # Kiro's runtime wants the client identity and the profile the
+                # login produced; both ride in the body, not in a header.
+                extra["origin"] = "KIRO_CLI"
+                if home is not None:
+                    from kraken.oauth import profile_arn
+
+                    arn = profile_arn(home, spec.name)
+                    if arn:
+                        extra["profileArn"] = arn
+            providers.append(ResponsesProvider(spec, api_key, record=target, extra_body=extra))
+        elif spec.kind == "anthropic":
+            providers.append(AnthropicProvider(spec, api_key, record=target))
+        else:
+            providers.append(OpenAIProvider(spec, api_key, record=target))
     return providers
 
 

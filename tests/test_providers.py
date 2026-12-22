@@ -525,7 +525,7 @@ def test_every_preset_is_wellformed() -> None:
     for name, entry in PRESETS.items():
         assert name.replace("-", "").replace("_", "").isalnum() and name == name.lower(), name
         assert entry["base_url"].startswith(("https://", "http://127.0.0.1:")), name
-        assert entry["kind"] in ("openai", "anthropic"), name
+        assert entry["kind"] in ("openai", "anthropic", "responses"), name
         assert entry["api_key_env"].isupper() or "_" in entry["api_key_env"], name
         assert entry["api_key_env"] not in PRESETS or entry["api_key_env"] == name, name
     for name in UNSUPPORTED:

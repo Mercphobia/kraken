@@ -503,7 +503,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     auth = sub.add_parser("auth", help="oauth device-code login, status, logout")
     auth.add_argument("action", choices=["login", "status", "logout"])
-    auth.add_argument("name", nargs="?", default=None, help="oauth provider (e.g. nous)")
+    auth.add_argument("name", nargs="?", default=None, help="oauth provider (nous, muse, kiro)")
+    auth.add_argument(
+        "--login-provider",
+        default=None,
+        choices=["Google", "Github"],
+        help="kiro sign-in provider (default Google)",
+    )
     auth.add_argument("--json", action="store_true")
     auth.set_defaults(func=run_auth)
 
@@ -712,7 +718,8 @@ def run_auth(args) -> int:
         return EXIT_BAD_CALL
     try:
         if args.action == "login":
-            oauth.login(home, args.name, output=lambda line: print(line, flush=True))
+            options = {"login_provider": args.login_provider} if args.login_provider else None
+            oauth.login(home, args.name, output=lambda line: print(line, flush=True), options=options)
         else:
             removed = oauth.logout(home, args.name)
             print(f"{args.name}: {'logged out' if removed else 'was not logged in'}")
@@ -796,7 +803,7 @@ def run_providers(args) -> int:
             print(
                 f"{row['name']:<20} {row['kind']:<9} {row['base_url']:<58} {row['api_key_env']}"
             )
-        print("\nnot dialable with the openai/anthropic wires:")
+        print("\nnot dialable with the built-in wires:")
         for name, reason in sorted(UNSUPPORTED.items()):
             print(f"  {name}: {reason}")
         return EXIT_OK

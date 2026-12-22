@@ -250,10 +250,10 @@ def run_setup(
         chosen = _resolve_preset(answer) if answer.strip() else None
     elif preset is not None:
         chosen = _resolve_preset(preset)
-    kind = PRESETS[chosen]["kind"] if chosen else "openai"
+    kind = str(PRESETS[chosen]["kind"]) if chosen else "openai"
     if chosen:
-        values["base_url"] = PRESETS[chosen]["base_url"]
-        values["api_key_env"] = PRESETS[chosen]["api_key_env"]
+        values["base_url"] = str(PRESETS[chosen]["base_url"])
+        values["api_key_env"] = str(PRESETS[chosen]["api_key_env"])
         # The catalog carries no default model: do not offer another vendor's.
         values["model"] = ""
 

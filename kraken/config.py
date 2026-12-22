@@ -97,7 +97,7 @@ KINDS: dict[str, str] = {
 # [providers.<name>] tables: the same provider vocabulary as [provider], one
 # table per backend. Three levels is the deepest this config goes
 # (providers.<name>.<key>); anything deeper is refused in _flatten.
-PROVIDER_KINDS = ("openai", "anthropic")
+PROVIDER_KINDS = ("openai", "anthropic", "responses")
 PROVIDER_TABLE_KINDS: dict[str, str] = {
     "preset": "str",
     "auth": "str",

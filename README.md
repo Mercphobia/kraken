@@ -60,7 +60,7 @@ with the same loader every command uses, and keeps existing files unless
 the report as an object.
 
 In a terminal `kraken setup` opens a six-step screen (`kraken/setupui.py`,
-stdlib only): alternate screen, framed box, a filterable roster of the 41
+stdlib only): alternate screen, framed box, a filterable roster of the 43
 presets with each entry's credential state (`key set` / `key missing` /
 `oauth login`), then endpoint (custom only), model, masked api key, approval
 toggle, and a summary you confirm with Enter. Up/down move, typing filters,
@@ -75,7 +75,7 @@ env var name). The engine reads that file when resolving a provider key and
 the shell environment still wins over it, so `export FOO=other` overrides
 what was stored. Journal redaction includes stored keys and oauth tokens.
 
-`--preset` takes any of the 41 provider presets (`kraken providers presets`):
+`--preset` takes any of the 43 provider presets (`kraken providers presets`):
 the interactive prompt prints the numbered roster with key-set status (the
 way `hermes` asks) and accepts a number or a name; the preset fills base_url,
 api_key_env and kind, so `--model` is the only other thing it needs
@@ -170,17 +170,31 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
   (`provider.retry`, `provider.fallback`) and the switch sticks for the
   session. All providers down = one `provider.error` with the last words.
 - `kind = "anthropic"` speaks the Messages API (`x-api-key`,
-  `anthropic-version`, `tool_use` / `tool_result`, `input_json_delta`).
-- OAuth: the `nous` preset (Nous Portal) defaults to `auth = "oauth"`, and
-  any table may set `auth = "oauth"`. `kraken auth login nous` runs the
-  device-code flow hermes uses (client `hermes-cli`, scope `inference:invoke`):
-  it prints a URL + code, polls until approved, and writes
-  `<home>/auth/nous.json` (mode 600) with access + refresh tokens.
-  `kraken auth status [--json]` and `kraken auth logout nous` manage it; the
-  access token refreshes itself when it is within a minute of expiry.
+  `anthropic-version`, `tool_use` / `tool_result`, `input_json_delta`);
+  `kind = "responses"` speaks the OpenAI Responses wire (`POST /responses`,
+  `input` items, `response.output_text.delta` / `function_call_arguments.delta`
+  / `response.completed`).
+- OAuth: three presets default to `auth = "oauth"` and any table may set it.
+  `kraken auth login <name>` runs a device-code flow, prints a URL + code,
+  polls until approved, and writes `<home>/auth/<name>.json` (mode 600):
+  - `nous` (Nous Portal): client `hermes-cli`, scope `inference:invoke`,
+    refresh header `x-nous-refresh-token`.
+  - `muse` (Meta Muse Code): device flow on auth.meta.com, then the account
+    token is spent once on `POST api.meta.ai/muse-code/key` for a 24h
+    inference key; the stored account token is re-minted when it runs out.
+    Preset is `kind = "responses"` at `https://api.meta.ai/v1` with
+    `x-api-version: 1.0.0`.
+  - `kiro` (AWS Kiro): JSON device flow on
+    `prod.us-east-1.auth.desktop.kiro.dev` (Google or Github via
+    `--login-provider`), refresh via `/refreshToken`; the `profileArn` from
+    the login rides in the request body as `origin: "KIRO_CLI"` +
+    `profileArn` against `https://runtime.us-east-1.kiro.dev/v1`.
+  `kraken auth status [--json]` and `kraken auth logout <name>` manage them;
+  the access token refreshes itself when it is within a minute of expiry.
 
-Short form: `preset` names one of the Hermes provider entries (41 of them:
-openai, anthropic, gemini, deepseek, xai, groq, perplexity, nous, actual,
+Short form: `preset` names one of the Hermes provider entries (43 of them:
+openai, anthropic, gemini, deepseek, xai, groq, perplexity, nous, muse, kiro,
+actual,
 xiaomi, openrouter, ai-gateway, kilocode, opencode-zen/go, commandcode,
 qwen-oauth, alibaba, alibaba-coding-plan, tencent-tokenhub/tokenplan, zai,
 kimi-coding(-cn), minimax(-cn), fireworks, deepinfra, novita, nebius,
@@ -194,9 +208,9 @@ preset = "openrouter"
 model = "deepseek/deepseek-chat"
 ```
 
-`kraken providers presets [--json]` prints the roster and the six Hermes
+`kraken providers presets [--json]` prints the roster and the four Hermes
 providers that need another wire (Bedrock, Vertex, Azure Foundry, Codex
-backend, Meta AI, router) with the reason.
+backend) with the reason.
 
 `KRAKEN_HOME=/some/dir` points every command at another home directory (the
 directory that holds `config.toml`, `sessions/`, `anchors/`, ...). The API key
@@ -220,7 +234,7 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto] [--force] [--yes]
 kraken skills list | kraken skills install [--force] [--json]
 kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback]
-kraken auth login nous | kraken auth status | kraken auth logout nous
+kraken auth login nous|muse|kiro | kraken auth status | kraken auth logout <name>
 kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
 kraken sessions [--json] [--all]    list sessions, with turn counts
