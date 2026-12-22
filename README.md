@@ -163,6 +163,14 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
 - `kraken doctor --probe` sends one `ping` through the provider and reports
   the reply class (`probe answered` / `probe refused` / `probe empty`) with
   the provider's own words; plain `kraken doctor` stays offline.
+- Hardening: provider and oauth requests go through `kraken/net.py`, which
+  follows a redirect only within the same scheme/host/port -- a 30x to
+  another origin is refused instead of carrying `Authorization` there.
+  Known secret values (the provider key, `harness.redact_env`) are scrubbed
+  from tool output before the model or the journal sees it. Config, identity,
+  journal, anchor, token and store files are written 0600 inside 0700 dirs;
+  `kraken doctor` reports a `permissions` check (degraded + file list when
+  something is group/other accessible).
 - `kraken run --provider claude "..."` or `KRAKEN_PROVIDER=claude` picks a
   table for one run; `KRAKEN_PROVIDER=echo` keeps the scripted provider.
 - Failover: retry the active provider (`retries`, per provider) then move to

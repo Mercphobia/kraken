@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from kraken.config import load_config
+from kraken import net as kraken_net
 from kraken.provider import (
     CompletionRequest,
     EchoProvider,
@@ -299,7 +300,7 @@ def test_transport_failures_become_provider_errors(
     def fail(*_args: object, **_kwargs: object) -> object:
         raise failure
 
-    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    monkeypatch.setattr(kraken_net, "open_url", fail)
     with pytest.raises(ProviderError) as error:
         reply_of(provider, [{"role": "user", "content": "hi"}])
     assert str(error.value).startswith("transport: ")
@@ -321,7 +322,7 @@ def test_a_body_that_is_not_utf8_is_a_transport_error(
         def read(self) -> bytes:
             return b"\xff\xfe"
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *_args, **_kwargs: Body())
+    monkeypatch.setattr(kraken_net, "open_url", lambda *_args, **_kwargs: Body())
     with pytest.raises(ProviderError) as error:
         reply_of(provider, [{"role": "user", "content": "hi"}])
     assert "not UTF-8" in str(error.value)
@@ -357,7 +358,7 @@ def stream_provider(
         captured["body"] = json.loads(getattr(request, "data").decode("utf-8"))
         return StreamBody(lines)
 
-    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    monkeypatch.setattr(kraken_net, "open_url", open_request)
     return provider, captured
 
 
@@ -450,7 +451,7 @@ def test_without_streaming_the_same_events_are_emulated_from_the_whole_body(
         captured["body"] = json.loads(getattr(request, "data").decode("utf-8"))
         return Body()
 
-    monkeypatch.setattr(urllib.request, "urlopen", open_request)
+    monkeypatch.setattr(kraken_net, "open_url", open_request)
     events = events_of(provider, [{"role": "user", "content": "hi"}])
     assert captured["body"]["stream"] is False
     assert [event.text for event in events if isinstance(event, TextDelta)] == ["whole"]
@@ -473,7 +474,7 @@ def test_an_http_error_carries_the_status_and_the_body_whole(
             fp=io_bytes(b'{"error":{"message":"I cannot help with that"}}'),
         )
 
-    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(kraken_net, "open_url", refuse)
     with pytest.raises(ProviderError) as error:
         reply_of(provider, [{"role": "user", "content": "hi"}])
     assert error.value.status == 429

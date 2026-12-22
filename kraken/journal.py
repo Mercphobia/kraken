@@ -8,6 +8,8 @@ first record that fails, because "journal is broken" cannot be acted on while
 
 from __future__ import annotations
 
+from kraken.private import ensure_private_dir
+
 import fcntl
 import hashlib
 import json
@@ -239,12 +241,14 @@ class Journal:
             return self._append_locked(kind, payload)
 
     def _append_locked(self, kind: str, payload: Payload | None) -> Record:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.path.parent)
         # flock serializes writers from other processes too; O_APPEND alone
         # keeps bytes from colliding but cannot stop two writers from reading
         # the same head and forking the chain.
-        descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
+            if os.fstat(descriptor).st_mode & 0o077:
+                os.fchmod(descriptor, 0o600)
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             try:
                 records, intact, broken_at = self._read_verified()

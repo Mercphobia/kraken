@@ -125,6 +125,10 @@ def execute_tool(
         return _skip(call, audit_trail, str(error))
 
     text = run.text_for_model(result)
+    if audit_trail.secrets:
+        # Exact secret values (provider key, redact_env) never reach the model
+        # or the journal: docs/18 section 7 says secrets stay out of both.
+        text = audit.scrub(text, audit_trail.secrets)
     if spec.taint_origin and taint_state is not None and taint_enabled:
         # Record the origin before the model sees the text. The wrapped form is
         # what goes into the journal too: it is what the model was given.

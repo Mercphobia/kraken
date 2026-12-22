@@ -12,6 +12,8 @@ asks the four questions that matter with the defaults as the answers.
 
 from __future__ import annotations
 
+from kraken.private import ensure_private_dir, write_private
+
 from collections.abc import Callable
 from pathlib import Path
 
@@ -300,7 +302,7 @@ def run_setup(
         )
 
     home = Path(home)
-    home.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(home)
     if uses_oauth:
         api_key_report: dict[str, object] = {
             "status": "oauth",
@@ -324,7 +326,8 @@ def run_setup(
     if config_path.exists() and not force:
         config_status = "kept"
     else:
-        config_path.write_text(
+        write_private(
+            config_path,
             render_config(
                 values["base_url"],
                 values["model"],
@@ -333,7 +336,6 @@ def run_setup(
                 preset=chosen,
                 kind=kind,
             ),
-            encoding="utf-8",
         )
         config_status = "written"
         # The same loader every command uses: a template that does not load is
@@ -346,7 +348,7 @@ def run_setup(
     elif identity_path.exists() and not force:
         identity_status = "kept"
     else:
-        identity_path.write_text(IDENTITY_STARTER, encoding="utf-8")
+        write_private(identity_path, IDENTITY_STARTER)
         identity_status = "written"
 
     skills_report = {"written": 0, "kept": 0}

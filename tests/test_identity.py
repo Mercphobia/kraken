@@ -352,10 +352,10 @@ def test_request_body_carries_the_prompt_unmodified(tmp_path: Path) -> None:
         sent.append(body)
         raise OSError("stop after capture")
 
-    import urllib.request
+    from kraken import net as kraken_net
 
-    original = urllib.request.urlopen
-    urllib.request.urlopen = fake_urlopen  # type: ignore[assignment]
+    original = kraken_net.open_url
+    kraken_net.open_url = fake_urlopen  # type: ignore[assignment]
     try:
         from kraken.config import Config
 
@@ -378,4 +378,4 @@ def test_request_body_carries_the_prompt_unmodified(tmp_path: Path) -> None:
             )
         assert sent[0]["messages"] == [{"role": "user", "content": trigger}]
     finally:
-        urllib.request.urlopen = original  # type: ignore[assignment]
+        kraken_net.open_url = original  # type: ignore[assignment]

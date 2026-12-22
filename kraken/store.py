@@ -11,6 +11,8 @@ mid-write leaves the previous version intact rather than a half file.
 
 from __future__ import annotations
 
+from kraken.private import ensure_private_dir
+
 import fcntl
 import json
 import os
@@ -55,9 +57,9 @@ class Store:
         A plain load-then-replace loses one of two concurrent updates; the lock
         is what makes "set" mean "set" when two writers share the file.
         """
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(self.path.parent)
         lock_path = self.path.with_suffix(self.path.suffix + ".lock")
-        lock = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
+        lock = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
             data = self._load()
@@ -66,7 +68,9 @@ class Store:
                 json.dumps(data, sort_keys=True, indent=2, allow_nan=STRICT_JSON_ALLOW_NAN) + "\n"
             )
             temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-            with temporary.open("w", encoding="utf-8") as handle:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                os.fchmod(handle.fileno(), 0o600)
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())

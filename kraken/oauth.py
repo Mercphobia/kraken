@@ -32,6 +32,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from kraken import net
+
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 REFRESH_SKEW_S = 60
 
@@ -111,7 +113,7 @@ def _post(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with net.open_url(request, timeout) as response:
             status = int(response.status)
             raw = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as error:

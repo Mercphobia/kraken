@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from kraken import net as kraken_net
 from kraken.clock import FixedClock
 from kraken.config import Config
 from kraken.journal import Journal
@@ -97,12 +98,11 @@ def test_recording_redacts_a_secret_that_appears_in_the_prompt(tmp_path: Path) -
 def test_replaying_the_fixture_needs_no_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import urllib.request
 
     def no_network(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("cassette replay opened a socket")
 
-    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    monkeypatch.setattr(kraken_net, "open_url", no_network)
     provider = CassetteProvider.from_path(FIXTURE)
 
     first = ask(provider)

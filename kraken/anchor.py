@@ -9,6 +9,8 @@ outside the workspace so the agent cannot rewrite it as part of a task.
 
 from __future__ import annotations
 
+from kraken.private import write_private
+
 import json
 import subprocess
 import tempfile
@@ -62,8 +64,8 @@ def anchor_path(home: Path, session: str) -> Path:
 
 def write_anchor(home: Path, anchor: Anchor) -> Path:
     path = anchor_path(home, session=anchor.session)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    write_private(
+        path,
         json.dumps(
             {
                 "session": anchor.session,
@@ -74,7 +76,6 @@ def write_anchor(home: Path, anchor: Anchor) -> Path:
             sort_keys=True,
         )
         + "\n",
-        encoding="utf-8",
     )
     return path
 

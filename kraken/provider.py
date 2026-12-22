@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Protocol
 
 from kraken.config import Config, ConfigError
+from kraken import net
 from kraken.provider_presets import PRESETS
 
 
@@ -356,7 +357,7 @@ class OpenAIProvider:
         )
         recorder = Recorder(self.record, body, self.api_key) if self.record is not None else None
         try:
-            response = urllib.request.urlopen(request, timeout=self.timeout_s)
+            response = net.open_url(request, self.timeout_s)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
             if recorder is not None:
@@ -967,7 +968,7 @@ class AnthropicProvider:
         )
         recorder = Recorder(self.record, body, self.api_key) if self.record is not None else None
         try:
-            response = urllib.request.urlopen(request, timeout=self.timeout_s)
+            response = net.open_url(request, self.timeout_s)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
             if recorder is not None:
@@ -1250,7 +1251,7 @@ class ResponsesProvider:
         )
         recorder = Recorder(self.record, body, self.api_key) if self.record is not None else None
         try:
-            response = urllib.request.urlopen(request, timeout=self.timeout_s)
+            response = net.open_url(request, self.timeout_s)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
             if recorder is not None:

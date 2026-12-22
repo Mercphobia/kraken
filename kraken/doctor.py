@@ -195,6 +195,7 @@ def run(
     report.add("terminal", info.tier, f"{info.width}x{info.height}")
 
     _journal_check(report, home_path)
+    _permissions_check(report, home_path)
     _provider_check(report, config, env, home_path)
     if probe:
         _probe_check(report, config, env, home_path)
@@ -407,6 +408,26 @@ def _probe_check(
     status = probe_status(reply.text)
     snippet = reply.text.strip().replace("\n", " ")[:80]
     report.add("probe", status, f"{name} {model}: {snippet}" if snippet else f"{name} {model}: (empty)")
+
+
+def _permissions_check(report: Report, home: Path) -> None:
+    """Ring-0 state is 0600 inside 0700 directories (docs/18 section 7)."""
+    from kraken.private import loose_modes
+
+    if not home.exists():
+        report.add("permissions", "ok", f"no home yet at {home}")
+        return
+    loose = loose_modes(home)
+    if not loose:
+        report.add("permissions", "ok", f"state under {home} is private")
+        return
+    shown = ", ".join(loose[:6])
+    more = f" (+{len(loose) - 6} more)" if len(loose) > 6 else ""
+    report.add(
+        "permissions",
+        "degraded",
+        f"group/other access on {shown}{more}; chmod 700 the dirs and 600 the files",
+    )
 
 
 def probe_status(text: str) -> str:
