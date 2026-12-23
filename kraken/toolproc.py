@@ -66,6 +66,8 @@ def call(
     timeout_s: int = 120,
     env: dict[str, str] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    prefix: list[str] | None = None,
+    cwd: Path | None = None,
 ) -> ToolResult:
     """Run one tool call. Malformed calls raise; tool failures return a result.
 
@@ -80,11 +82,12 @@ def call(
         # It removes the marker before spawning the user's command.
         environment[PROCESS_GROUP_ENV] = "1"
     process = subprocess.Popen(
-        [str(path), tool, json.dumps(arguments)],
+        [*(prefix or []), str(path), tool, json.dumps(arguments)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         env=environment,
+        cwd=str(cwd) if cwd is not None else None,
         start_new_session=os.name == "posix",
     )
     deadline = time.monotonic() + timeout_s

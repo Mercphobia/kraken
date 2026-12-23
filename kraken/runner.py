@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +41,7 @@ from kraken import secrets
 from kraken.provider import ProviderError, build_chain
 from kraken.session import SessionStore
 from kraken.skills import SkillStore
-from kraken.tools import CATALOG
+from kraken.tools import CATALOG, ToolSpec
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -131,6 +133,81 @@ def _binary_hint() -> str:
         return str(error)
 
 
+# why: an AGENTS.md is a notes file, not a book; 12k characters is more than
+# any agent instruction file needs and small enough to keep the prompt cheap.
+MAX_PROJECT_NOTES_CHARS = 12000
+
+
+def project_notes(config: Config, workspace: Path) -> str:
+    """The workspace's AGENTS.md (context.agents_file), trimmed to a cap.
+
+    A missing or unreadable file is simply no notes: the section only exists
+    when there is something to say. Past the cap the text keeps a marker so
+    the model knows it is reading a truncated file.
+    """
+    name = str(config.get("context.agents_file") or "").strip()
+    if not name:
+        return ""
+    path = Path(workspace) / name
+    if not path.is_file():
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    text = text.strip()
+    if len(text) > MAX_PROJECT_NOTES_CHARS:
+        text = text[:MAX_PROJECT_NOTES_CHARS] + "\n\n[truncated at 12000 characters]"
+    return text
+
+
+def _mcp_specs(config: Config) -> dict[str, ToolSpec]:
+    """ToolSpecs for every configured [mcp.<name>] server, discovered now.
+
+    Discovery is one short subprocess per server (`initialize` + `tools/list`);
+    a server that cannot start is a ConfigError naming the server, because a
+    silent skip would make the model think the tool does not exist.
+    """
+    from kraken import mcp
+    from kraken.tools import highest_risk
+
+    servers: dict[str, dict[str, object]] = {}
+    for dotted, value in config.values.items():
+        if not dotted.startswith("mcp."):
+            continue
+        parts = dotted.split(".", 2)
+        if len(parts) != 3:
+            continue
+        servers.setdefault(parts[1], {})[parts[2]] = value
+    specs: dict[str, ToolSpec] = {}
+    for name in sorted(servers):
+        entry = servers[name]
+        command = shlex.split(str(entry.get("command") or ""))
+        env_lines = tuple(str(item) for item in (entry.get("env") or []))
+        try:
+            tools = mcp.list_tools(name, command, env_lines)
+        except mcp.McpError as error:
+            raise ConfigError(f"config: mcp.{name}: {error}") from error
+        for tool in tools:
+            clean = re.sub(r"[^A-Za-z0-9_-]", "_", tool.name)
+            spec_name = f"mcp__{name}__{clean}"
+            specs[spec_name] = ToolSpec(
+                name=spec_name,
+                description=tool.description,
+                # Arbitrary external process: exec-shaped, always asks in ask mode.
+                effects=frozenset({"proc", "net"}),
+                risk=highest_risk(frozenset({"proc", "net"})),
+                reversible=False,
+                schema=tool.schema,
+                impl="mcp",
+                mcp_server=name,
+                mcp_command=tuple(command),
+                mcp_env=env_lines,
+                mcp_tool=tool.name,
+            )
+    return specs
+
+
 def build_loop(
     config: Config,
     home: Path,
@@ -177,10 +254,15 @@ def build_loop(
         # will report it. Starting untainted is the honest default here.
         journal_records = []
     taint_state = taint.TaintState.from_records(journal_records)
+    from kraken.harness import isolation as isolation_mod
+
+    found_isolation = isolation_mod.detect(env=dict(source_env)).mode
+    mcp_specs = _mcp_specs(config)
     tools = wiring.AuditedTools(
         audit.Audit(journal, clock, secrets=_secrets(config, source_env, home)),
         mode=mode,
         approver=approver,
+        specs={**wiring.catalog_specs(), **mcp_specs},
         home=home,
         # The workspace is the directory the turn was started in; that is what
         # `inside` meant in the approval table and what the sandbox cages paths
@@ -192,6 +274,7 @@ def build_loop(
         control_root=Path(home),
         taint_state=taint_state,
         taint_enabled=taint_enabled,
+        isolation=found_isolation,
     )
     environment = {
         "os": sys.platform,
@@ -218,6 +301,7 @@ def build_loop(
         return build_from_config(
             config,
             identity=identity_text,
+            project_notes=project_notes(config, Path.cwd()),
             environment=prompt_environment,
             memory=MemoryStore(Path(home) / "memory.json").all_facts(),
             knowledge=[
@@ -238,7 +322,9 @@ def build_loop(
         _limit(config, "budget.max_tool_calls_per_turn", DEFAULT_TOOL_CALLS),
         _limit(config, "budget.max_wall_s_per_turn", DEFAULT_WALL_S),
     )
-    wire_tools = [spec.wire() for spec in CATALOG]
+    wire_tools = [spec.wire() for spec in CATALOG] + [
+        spec.wire() for spec in mcp_specs.values()
+    ]
     window_tokens = _limit(config, "context.window_tokens", DEFAULT_WINDOW)
     retries = _limit(config, "provider.retries", 0)
     # The delegator executes through the same audited tool path the loop

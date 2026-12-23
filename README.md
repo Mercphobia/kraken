@@ -378,6 +378,17 @@ Every tool call goes through one wrapper and one record.
 - **Isolation.** On a VPS the tool process can run as a separate user or in a
   container so it cannot write the journal, config, or identity. Where it is
   not available, `doctor` says `isolation: none (advisory)`.
+  `KRAKEN_ISOLATION=bwrap` wraps every tool spawn in bubblewrap (no root
+  needed): `/` read-only, the workspace the one writable bind, the engine
+  home replaced by an empty tmpfs, network left on for fetch/web tools --
+  `isolation.wrap()` is now actually applied to `toolproc` spawns. Missing
+  `bwrap` reports `none (bwrap requested but not installed)` instead of
+  pretending.
+- **Project notes.** `context.agents_file` (default `AGENTS.md`) is read from
+  the workspace at every turn and lands in the prompt as section 9 "Project
+  notes" -- the AGENTS.md convention every commercial agent follows. Missing
+  file means no section; over 12k characters keeps a truncation marker;
+  `agents_file = ""` turns it off.
 - **Budgets.** Per turn: tokens, wall seconds, tool calls; delegation depth is
   a budget line too. The loop checks every iteration, not once up front.
 - **Cron.** `cron` stores fixed commands with a five-field schedule. `kraken

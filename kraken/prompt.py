@@ -56,6 +56,7 @@ def build_from_config(
     memory: list[str] | None = None,
     knowledge: list[tuple[str, str]] | None = None,
     skills: list[tuple[str, str]] | None = None,
+    project_notes: str = "",
 ) -> str:
     """Assemble the eight-section prompt from config plus live facts.
 
@@ -76,4 +77,5 @@ def build_from_config(
         knowledge=knowledge or [],
         tools=wire_specs(),
         skills=skills or [],
+        project_notes=project_notes,
     )

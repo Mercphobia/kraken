@@ -132,6 +132,8 @@ def finish_tool(
     env: dict[str, str] | None = None,
     taint_state: taint.TaintState | None = None,
     taint_enabled: bool = True,
+    prefix: list[str] | None = None,
+    cwd: Path | None = None,
 ) -> Executed:
     """Run a prepared call and record its outcome."""
     if prepared.skipped is not None:
@@ -142,7 +144,15 @@ def finish_tool(
         return _skip(call, audit_trail, f"unknown tool {call.name!r}")
     try:
         result = run.run_tool(
-            spec, call.arguments, binary=binary, timeout_s=timeout_s, home=home, delegate_fn=delegate_fn, env=env
+            spec,
+            call.arguments,
+            binary=binary,
+            timeout_s=timeout_s,
+            home=home,
+            delegate_fn=delegate_fn,
+            env=env,
+            prefix=prefix,
+            cwd=cwd,
         )
     except run.ToolNotRun as error:
         return _skip(call, audit_trail, str(error))
@@ -181,6 +191,8 @@ def execute_tool(
     control_file: bool = False,
     taint_state: taint.TaintState | None = None,
     taint_enabled: bool = True,
+    prefix: list[str] | None = None,
+    cwd: Path | None = None,
 ) -> Executed:
     """Run one call, or record why it did not run.
 
@@ -211,6 +223,8 @@ def execute_tool(
         env=env,
         taint_state=taint_state,
         taint_enabled=taint_enabled,
+        prefix=prefix,
+        cwd=cwd,
     )
 
 

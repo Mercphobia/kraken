@@ -1,0 +1,381 @@
+"""Commercial-parity pass: bwrap sandbox wiring and AGENTS.md project notes."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from kraken import doctor
+from kraken.config import ConfigError, load_config
+from kraken.clock import FixedClock
+from kraken.context import build_system_prompt
+from kraken.harness import approval, audit
+from kraken.harness import isolation as isolation_mod
+from kraken.harness.wiring import AuditedTools
+from kraken.journal import Journal
+from kraken.provider import EchoProvider, ToolCall
+from kraken.runner import MAX_PROJECT_NOTES_CHARS, build_loop, project_notes
+from kraken.tools import ToolSpec
+
+BASE = """\
+[provider]
+base_url = "https://api.example.test/v1"
+model = "gpt-test"
+api_key_env = "TEST_KEY"
+timeout_s = 5
+stream = true
+retries = 0
+
+[budget]
+max_tokens_per_turn = 120000
+max_tool_calls_per_turn = 40
+max_wall_s_per_turn = 900
+max_delegation_depth = 3
+
+[harness]
+approval = "ask"
+approval_timeout_s = 300
+taint = "on"
+sandbox = false
+journal_fsync = true
+
+[tui]
+theme = "dark"
+
+[agent]
+identity_file = "IDENTITY.md"
+authority = "unrestricted"
+style = "terse"
+"""
+
+READ_SPEC = ToolSpec(
+    name="read",
+    description="Read a file.",
+    effects=frozenset({"read"}),
+    risk="read",
+    reversible=True,
+    schema={"type": "object", "properties": {"path": {"type": "string"}}},
+    impl="rust",
+)
+
+
+def write_home(tmp_path: Path, extra: str = "") -> Path:
+    home = tmp_path / "kh"
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "config.toml").write_text(BASE + extra, encoding="utf-8")
+    return home
+
+
+# ------------------------------------------------------------------ bwrap
+
+
+def test_bwrap_wrap_masks_home_and_binds_only_the_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    home = tmp_path / "kh"
+    workspace.mkdir()
+    home.mkdir()
+    argv = isolation_mod.Isolation("bwrap").wrap(
+        ["kraken-tools", "shell", "{}"], workspace=workspace, home=home
+    )
+    assert argv[0] == "bwrap" and "--die-with-parent" in argv
+    assert argv[argv.index("--ro-bind") + 1 : argv.index("--ro-bind") + 3] == ["/", "/"]
+    tmpfs_index = argv.index("--tmpfs")
+    assert argv[tmpfs_index + 1] == str(home.resolve())
+    bind = argv.index("--bind")
+    assert argv[bind + 1 : bind + 3] == [str(workspace.resolve()), str(workspace.resolve())]
+    assert argv[argv.index("--chdir") + 1] == str(workspace.resolve())
+    assert argv[-4:] == ["--", "kraken-tools", "shell", "{}"]
+    # A prefix request (empty argv) still ends with the separator.
+    prefix = isolation_mod.Isolation("bwrap").wrap([], workspace=workspace, home=home)
+    assert prefix[-1] == "--"
+
+
+def test_other_modes_unchanged_and_bwrap_needs_the_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = Path("/tmp")
+    assert isolation_mod.Isolation("none").wrap(["x"], workspace=workspace) == ["x"]
+    assert isolation_mod.Isolation("user").wrap(["x"]) == ["sudo", "-n", "-u", "kraken-agent", "--", "x"]
+    monkeypatch.setattr(isolation_mod.shutil, "which", lambda name: None)
+    missing = isolation_mod.detect(env={"KRAKEN_ISOLATION": "bwrap"}, probe_user=False)
+    assert missing.mode == "none" and "not installed" in missing.detail
+    monkeypatch.setattr(
+        isolation_mod.shutil, "which", lambda name: "/usr/bin/bwrap" if name == "bwrap" else None
+    )
+    found = isolation_mod.detect(env={"KRAKEN_ISOLATION": "bwrap"}, probe_user=False)
+    assert found.mode == "bwrap" and "masked" in found.detail
+
+
+def fake_bwrap_dir(tmp_path: Path) -> Path:
+    """A bwrap stand-in: logs its argv, drops options up to `--`, execs the rest."""
+    directory = tmp_path / "bin"
+    directory.mkdir(exist_ok=True)
+    script = directory / "bwrap"
+    script.write_text(
+        "#!/bin/bash\n"
+        f'printf "%s\\n" "$@" >> "{tmp_path / "bwrap.log"}"\n'
+        'while [ "$1" != "--" ]; do shift; done\n'
+        "shift\n"
+        'exec "$@"\n',
+        encoding="utf-8",
+    )
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return directory
+
+
+def fake_tools(tmp_path: Path) -> Path:
+    payload = json.dumps({"ok": True, "text": "sandboxed read", "meta": {}})
+    path = tmp_path / "fake-tools"
+    path.write_text(f"#!/bin/sh\nprintf '%s' '{payload}'\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def test_a_bwrap_isolation_prefix_reaches_the_tool_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "ws"
+    home = tmp_path / "kh"
+    workspace.mkdir()
+    home.mkdir()
+    bin_dir = fake_bwrap_dir(tmp_path)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    clock = FixedClock(1_700_000_000_000)
+    journal = Journal(tmp_path / "s.ndjson", clock, session="s")
+    tools = AuditedTools(
+        audit.Audit(journal, clock),
+        mode=approval.Mode.WILD,
+        specs={"read": READ_SPEC},
+        binary=fake_tools(tmp_path),
+        home=home,
+        workspace=workspace,
+        isolation="bwrap",
+    )
+    outcome = tools(ToolCall(id="c1", name="read", arguments={"path": "a"}))
+    assert outcome.ok and outcome.text == "sandboxed read"
+    log = (tmp_path / "bwrap.log").read_text(encoding="utf-8").splitlines()
+    assert log[0] == "--die-with-parent"
+    assert str(home.resolve()) in log
+    assert str(workspace.resolve()) in log
+    assert "--" in log
+
+
+def test_build_loop_hands_isolation_to_the_tool_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = write_home(tmp_path)
+    config = load_config(home / "config.toml")
+    monkeypatch.setattr(
+        isolation_mod.shutil, "which", lambda name: "/usr/bin/bwrap" if name == "bwrap" else None
+    )
+    loop, _journal = build_loop(
+        config, home, provider=EchoProvider([]), env={"KRAKEN_ISOLATION": "bwrap"}
+    )
+    assert getattr(loop.execute, "isolation") == "bwrap"
+    assert getattr(loop.execute, "prefix")[0] == "bwrap"
+    plain, _journal2 = build_loop(config, home, provider=EchoProvider([]), env={})
+    assert getattr(plain.execute, "isolation") == "none"
+    assert getattr(plain.execute, "prefix") == []
+
+
+# ------------------------------------------------------------------ AGENTS.md
+
+
+def test_project_notes_become_a_ninth_prompt_section(tmp_path: Path) -> None:
+    home = write_home(tmp_path)
+    (home / "IDENTITY.md").write_text("You are Kraken.\n", encoding="utf-8")
+    config = load_config(home / "config.toml")
+    from kraken.prompt import build_from_config
+
+    plain = build_from_config(
+        config,
+        identity="You are Kraken.",
+        environment={},
+        memory=[],
+        knowledge=[],
+        skills=[],
+    )
+    assert "# 9. Project notes" not in plain
+    noted = build_from_config(
+        config,
+        identity="You are Kraken.",
+        environment={},
+        memory=[],
+        knowledge=[],
+        skills=[],
+        project_notes="Run pytest before every commit.\nUse tabs.",
+    )
+    assert "# 9. Project notes" in noted
+    assert "Run pytest before every commit." in noted and "Use tabs." in noted
+    assert noted.index("# 9. Project notes") > noted.index("# 8. Skills")
+    # The pure function takes it directly too and ignores an empty string.
+    bare = build_system_prompt(
+        identity="i",
+        environment={},
+        authority="a",
+        style="s",
+        memory=[],
+        knowledge=[],
+        tools=[],
+        skills=[],
+        project_notes="   ",
+    )
+    assert "Project notes" not in bare
+
+
+def test_agents_md_from_the_workspace_lands_in_the_loop_system_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = write_home(tmp_path)
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "AGENTS.md").write_text("MARKER-PROJECT-RULE: deploy only on tuesday.", encoding="utf-8")
+    config = load_config(home / "config.toml")
+    monkeypatch.chdir(workspace)
+    loop, _journal = build_loop(config, home, provider=EchoProvider([]), env={})
+    assert "MARKER-PROJECT-RULE" in loop.system
+    assert "# 9. Project notes" in loop.system
+
+
+def test_agents_file_can_be_renamed_disabled_and_is_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = write_home(tmp_path)
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    config = load_config(home / "config.toml")
+    (workspace / "AGENTS.md").write_text("a" * (MAX_PROJECT_NOTES_CHARS + 500), encoding="utf-8")
+    notes = project_notes(config, workspace)
+    assert notes.endswith("[truncated at 12000 characters]")
+    assert len(notes) < MAX_PROJECT_NOTES_CHARS + 100
+
+    (workspace / "CUSTOM.md").write_text("custom rules", encoding="utf-8")
+    config.values["context.agents_file"] = "CUSTOM.md"
+    assert project_notes(config, workspace) == "custom rules"
+    config.values["context.agents_file"] = ""
+    assert project_notes(config, workspace) == ""
+
+
+def test_agents_file_key_is_typed(tmp_path: Path) -> None:
+    home = write_home(tmp_path, "\n[context]\nagents_file = 5\n")
+    with pytest.raises(ConfigError):
+        load_config(home / "config.toml")
+
+
+def test_doctor_still_reports_isolation_none_by_default(tmp_path: Path) -> None:
+    home = write_home(tmp_path)
+    report = doctor.run(tmp_path, home=home, env={})
+    check = report.get("isolation")
+    assert check is not None and check.status == "none"
+
+
+# ------------------------------------------------------------------ MCP client
+
+FAKE_MCP_SERVER = """
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    method = message.get("method")
+    wanted = message.get("id")
+    if method == "initialize":
+        reply = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+                 "serverInfo": {"name": "fake", "version": "1"}}
+    elif method == "tools/list":
+        reply = {"tools": [{"name": "echo.text", "description": "Echo text",
+                            "inputSchema": {"type": "object",
+                                            "properties": {"text": {"type": "string"}},
+                                            "required": ["text"]}}]}
+    elif method == "tools/call":
+        arguments = message.get("params", {}).get("arguments", {})
+        name = message.get("params", {}).get("name")
+        if name == "echo.text" and arguments.get("text") == "fail":
+            reply = {"isError": True, "content": [{"type": "text", "text": "boom"}]}
+        elif name == "echo.text":
+            reply = {"content": [{"type": "text", "text": "echo: " + str(arguments.get("text", ""))}]}
+        else:
+            reply = {"isError": True, "content": [{"type": "text", "text": "no such tool"}]}
+    else:
+        continue
+    if wanted is not None:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": wanted, "result": reply}) + chr(10))
+        sys.stdout.flush()
+"""
+
+
+def fake_mcp_server(tmp_path: Path) -> Path:
+    script = tmp_path / "fake_mcp.py"
+    script.write_text(FAKE_MCP_SERVER, encoding="utf-8")
+    return script
+
+
+def mcp_home(tmp_path: Path, command: str) -> Path:
+    return write_home(tmp_path, f'\n[mcp.helper]\ncommand = "{command}"\n')
+
+
+def test_mcp_config_is_validated(tmp_path: Path) -> None:
+    home = write_home(tmp_path)
+    text = (home / "config.toml").read_text(encoding="utf-8")
+    (home / "config.toml").write_text(text + "\n[mcp.helper]\nenv = [\"A=1\"]\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(home / "config.toml")
+    (home / "config.toml").write_text(text + "\n[mcp.helper]\ncommand = \"x\"\nweird = 1\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(home / "config.toml")
+    (home / "config.toml").write_text(text + "\n[mcp.helper]\ncommand = \"x\"\n", encoding="utf-8")
+    assert load_config(home / "config.toml").values["mcp.helper.command"] == "x"
+
+
+def test_mcp_tools_are_discovered_and_called(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys as _sys
+
+    server = fake_mcp_server(tmp_path)
+    command = f"{_sys.executable} -u {server}"
+    home = mcp_home(tmp_path, command)
+    config = load_config(home / "config.toml")
+    monkeypatch.chdir(tmp_path)
+    loop, _journal = build_loop(
+        config, home, provider=EchoProvider([]), env={}, approver=lambda request, summary: "approve"
+    )
+    names = [tool["function"]["name"] for tool in loop.tools]  # type: ignore[index]
+    assert "mcp__helper__echo_text" in names
+    spec = loop.execute.specs["mcp__helper__echo_text"]  # type: ignore[attr-defined]
+    assert spec.impl == "mcp" and spec.mcp_tool == "echo.text" and spec.mcp_server == "helper"
+    assert spec.risk == "exec"
+
+    # In wild mode the exec-shaped external call runs without a question.
+    loop.execute.mode = approval.Mode.WILD  # type: ignore[attr-defined]
+    outcome = loop.execute(ToolCall(id="c1", name="mcp__helper__echo_text", arguments={"text": "hi"}))
+    assert outcome.ok is True and outcome.text == "echo: hi"
+    failed = loop.execute(ToolCall(id="c2", name="mcp__helper__echo_text", arguments={"text": "fail"}))
+    # ok means "the tool ran"; the MCP isError lands in the text with its reason
+    assert "boom" in failed.text and "[error: boom]" in failed.text
+
+
+def test_a_broken_mcp_server_is_a_named_config_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = mcp_home(tmp_path, "/nonexistent/does-not-exist-mcp")
+    config = load_config(home / "config.toml")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigError) as error:
+        build_loop(config, home, provider=EchoProvider([]), env={})
+    assert "mcp.helper" in str(error.value)
+
+
+def test_toolspec_mcp_needs_a_command_and_tool() -> None:
+    with pytest.raises(ValueError):
+        ToolSpec(
+            name="mcp__x__y",
+            description="d",
+            effects=frozenset({"proc"}),
+            risk="exec",
+            reversible=False,
+            schema={"type": "object", "properties": {}},
+            impl="mcp",
+        )

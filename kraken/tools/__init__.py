@@ -29,9 +29,15 @@ class ToolSpec:
     risk: str
     reversible: bool
     schema: dict[str, object]
-    impl: Literal["rust", "python"]
+    impl: Literal["rust", "python", "mcp"]
     version: str = "1.0"
     tags: tuple[str, ...] = field(default_factory=tuple)
+    # Set only for impl == "mcp": the server name, the stdio command that
+    # starts it, extra "NAME=value" env lines, and the server's own tool name.
+    mcp_server: str = ""
+    mcp_command: tuple[str, ...] = ()
+    mcp_env: tuple[str, ...] = ()
+    mcp_tool: str = ""
     # True for tools that carry data written by someone else (the web). The
     # harness marks the session tainted when one of these returns.
     taint_origin: bool = False
@@ -58,8 +64,12 @@ class ToolSpec:
             raise ValueError(f"tool {self.name}: description is required")
         if not isinstance(self.schema, dict) or self.schema.get("type") != "object":
             raise ValueError(f"tool {self.name}: schema must be an object schema")
-        if self.impl not in ("rust", "python"):
-            raise ValueError(f"tool {self.name}: impl must be rust or python")
+        if self.impl not in ("rust", "python", "mcp"):
+            raise ValueError(f"tool {self.name}: impl must be rust, python or mcp")
+        if self.impl == "mcp" and (not self.mcp_command or not self.mcp_tool):
+            raise ValueError(
+                f"tool {self.name}: impl mcp needs mcp_command and mcp_tool"
+            )
 
     def wire(self) -> dict[str, object]:
         """The model-facing form, which is the OpenAI tool shape."""

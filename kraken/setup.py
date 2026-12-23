@@ -175,6 +175,12 @@ retries = 0
 #   preset = "openrouter"
 #   model = "deepseek/deepseek-chat"
 #   (`kraken providers presets` lists them all)
+# MCP servers: [mcp.<name>] starts a stdio MCP server; its tools join the
+# catalog as mcp__<name>__<tool> (risk exec: they ask in ask mode). Tools are
+# listed once at startup; every call is a short-lived connection.
+# [mcp.helper]
+# command = "npx -y @modelcontextprotocol/server-filesystem /tmp/ws"
+# env = ["NAME=value"]
 
 [budget]
 max_tokens_per_turn = 100000
@@ -206,6 +212,9 @@ parallel_tools = 0
 # The window compaction must stay ahead of. Compaction runs inside a turn once
 # the request passes 80% of this; raw messages stay in the journal.
 window_tokens = 128000
+# Workspace notes file put into the prompt as "Project notes" (the AGENTS.md
+# convention). Empty string turns the section off; 12k chars is the cap.
+agents_file = "AGENTS.md"
 
 [tui]
 theme = "dark"

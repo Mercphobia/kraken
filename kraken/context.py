@@ -55,8 +55,14 @@ def build_system_prompt(
     knowledge: list[Knowledge],
     tools: list[ToolSpec],
     skills: list[tuple[str, str]] | None = None,
+    project_notes: str = "",
 ) -> str:
-    """Eight sections, in this order, nothing else.
+    """Eight sections, in this order; a ninth only when the workspace has notes.
+
+    `project_notes` is the text of the workspace's AGENTS.md (context.agents_file):
+    the project's own instructions for an agent, read by the engine once per
+    turn. It is the project's data, placed after the catalog so the identity
+    and authority sections keep their position.
 
     The last section is the skill catalog -- names and descriptions, never
     bodies: a description is what decides whether loading a skill is worth
@@ -141,6 +147,9 @@ def build_system_prompt(
         )
     else:
         parts.append("No skills installed yet.")
+
+    if project_notes.strip():
+        parts.append(f"\n# 9. Project notes (from the workspace)\n\n{project_notes.strip()}\n")
 
     return "\n".join(parts) + "\n"
 

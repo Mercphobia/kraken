@@ -35,6 +35,8 @@ def run_tool(
     home: Path | None = None,
     delegate_fn=None,  # Callable[[str], str] | None: the loop's delegator, when wired
     env: dict[str, str] | None = None,
+    prefix: list[str] | None = None,
+    cwd: Path | None = None,
 ) -> toolproc.ToolResult:
     """Run one declared call down the path its declaration names.
 
@@ -58,6 +60,25 @@ def run_tool(
             # Nothing ran: the harness records this as a skip with a reason,
             # not as a result the tool supposedly gave.
             raise ToolNotRun(str(error)) from error
+    if spec.impl == "mcp":
+        from kraken import mcp as mcp_mod
+
+        try:
+            ok, text = mcp_mod.call_tool(
+                spec.mcp_server,
+                list(spec.mcp_command),
+                spec.mcp_tool,
+                arguments,
+                tuple(spec.mcp_env),
+            )
+        except mcp_mod.McpError as error:
+            raise ToolNotRun(f"{spec.name}: {error}") from error
+        return toolproc.ToolResult(
+            ok=ok,
+            text=text,
+            meta={"server": spec.mcp_server, "tool": spec.mcp_tool},
+            error=None if ok else (text or "mcp tool reported an error"),
+        )
     if spec.impl != "rust":
         raise ToolNotRun(
             f"{spec.name}: declared impl {spec.impl!r} has no runner in the engine"
@@ -82,7 +103,13 @@ def run_tool(
             raise ToolNotRun(f"{spec.name}: {error}") from error
     try:
         return toolproc.call(
-            spec.name, arguments, binary=resolved, timeout_s=timeout_s, env=env
+            spec.name,
+            arguments,
+            binary=resolved,
+            timeout_s=timeout_s,
+            env=env,
+            prefix=prefix,
+            cwd=cwd,
         )
     except (toolproc.ToolProcessError, OSError) as error:
         raise ToolNotRun(f"{spec.name}: {error}") from error

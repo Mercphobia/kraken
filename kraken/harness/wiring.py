@@ -90,10 +90,16 @@ class AuditedTools:
         taint_state: taint.TaintState | None = None,
         taint_enabled: bool = True,
         binary: Path | None = None,
+        isolation: str = "none",
     ) -> None:
         self.audit_trail = audit_trail
         # Injected tool binary; None means "discover it" (toolproc.find_binary).
         self.binary = Path(binary) if binary is not None else None
+        # Isolation prefix prepended to every rust-tool spawn ("none", "bwrap",
+        # "user", "container"); filled at the end of __init__, once workspace
+        # and home are known.
+        self.isolation = isolation
+        self.prefix: list[str] = []
         self.mode = mode
         self.approver = approver
         self.specs = specs if specs is not None else catalog_specs()
@@ -118,6 +124,14 @@ class AuditedTools:
         # fully before the other exists.
         self.delegator = None
         self.executed: list[Executed] = []
+        if isolation != "none":
+            from kraken.harness import isolation as isolation_mod
+
+            self.prefix = isolation_mod.Isolation(isolation).wrap(
+                [],
+                workspace=self.workspace if self.workspace is not None else Path.cwd(),
+                home=self.home,
+            )
 
     def _call_arguments(self, call: ToolCall) -> dict[str, object]:
         """The context one call runs with: guard, cleaned env, taint, control."""
@@ -164,6 +178,8 @@ class AuditedTools:
             home=self.home,
             delegate_fn=self.delegator,
             binary=self.binary,
+            prefix=self.prefix,
+            cwd=self.workspace,
             **self._call_arguments(call),
         )
         self.executed.append(result)
@@ -214,6 +230,8 @@ class AuditedTools:
         finish = {
             "audit_trail": self.audit_trail,
             "binary": self.binary,
+            "prefix": self.prefix,
+            "cwd": self.workspace,
             "timeout_s": self.timeout_s,
             "home": self.home,
             "delegate_fn": self.delegator,

@@ -73,7 +73,12 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
     },
     # why: 128k tokens is the smallest window among the models this targets, so
     # compaction starts early enough for every config that names one of them
-    "context": {"window_tokens": 128000},
+    "context": {
+        "window_tokens": 128000,
+        # The workspace file whose text lands in the prompt as project notes
+        # (AGENTS.md and friends); empty turns the section off.
+        "agents_file": "AGENTS.md",
+    },
 }
 
 KINDS: dict[str, str] = {
@@ -102,6 +107,7 @@ KINDS: dict[str, str] = {
     "agent.style": "str",
     "agent.on_blocked": "str",
     "context.window_tokens": "posint",
+    "context.agents_file": "str",
     "provider.retries": "count",
     "provider.name": "str",
     "provider.fallbacks": "strlist",
@@ -128,6 +134,7 @@ PROVIDER_TABLE_KINDS: dict[str, str] = {
     "prompt_cache": "bool",
 }
 PROVIDER_TABLE_REQUIRED = ("base_url", "model", "api_key_env")
+MCP_TABLE_KINDS: dict[str, str] = {"command": "str", "env": "strlist"}
 PROVIDER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 AUTH_MODES = ("api_key", "oauth")
 HEADER_LINE = re.compile(r"^[A-Za-z0-9-]+:\s*\S.*$")
@@ -215,6 +222,20 @@ def _flatten(raw: dict[str, object], target: Path) -> dict[str, ConfigValue]:
                         )
                     _put(flat, f"providers.{name}.{key}", value)
             continue
+        if section == "mcp":
+            # Named MCP server tables: [mcp.<name>] with command and env.
+            for name, table in entries.items():
+                if not isinstance(table, dict):
+                    raise ConfigError(
+                        f"config: mcp.{name} must be a table ([mcp.{name}]), not a value"
+                    )
+                for key, value in table.items():
+                    if isinstance(value, dict):
+                        raise ConfigError(
+                            f"config: mcp.{name}.{key} is nested deeper than mcp.<name>.<key>"
+                        )
+                    _put(flat, f"mcp.{name}.{key}", value)
+            continue
         for key, value in entries.items():
             if isinstance(value, dict):
                 raise ConfigError(f"config: {section}.{key} is nested deeper than two levels (nesting stops at two)")
@@ -244,10 +265,13 @@ def _validate(values: dict[str, ConfigValue]) -> None:
         known.update(f"{section}.{key}" for key in defaults)
 
     provider_tables = _validate_providers(values)
+    _validate_mcp(values)
 
     for dotted in values:
         if dotted.startswith("providers."):
             continue  # checked in _validate_providers, key by key
+        if dotted.startswith("mcp."):
+            continue  # checked in _validate_mcp, key by key
         if dotted not in known:
             raise ConfigError(f"config: unknown key {dotted}")
 
@@ -323,6 +347,35 @@ def _check_headers(dotted: str, value: ConfigValue) -> None:
                 f"config: {dotted} entry {item!r} is not 'Name: value' (header names are "
                 "letters, digits and '-')"
             )
+
+
+def _validate_mcp(values: dict[str, ConfigValue]) -> set[str]:
+    """[mcp.<name>] tables: a slug name, a non-empty command, optional env."""
+    tables: dict[str, set[str]] = {}
+    for dotted, value in values.items():
+        if not dotted.startswith("mcp."):
+            continue
+        parts = dotted.split(".")
+        if len(parts) != 3:
+            raise ConfigError(f"config: {dotted} is not mcp.<name>.<key>")
+        _, name, key = parts
+        if not PROVIDER_NAME.match(name):
+            raise ConfigError(
+                f"config: mcp server name {name!r} must be a lowercase slug "
+                "(letters, digits, - and _)"
+            )
+        if key not in MCP_TABLE_KINDS:
+            raise ConfigError(
+                f"config: unknown key {dotted} (an mcp table takes command and env)"
+            )
+        _check_kind(dotted, value, MCP_TABLE_KINDS[key])
+        tables.setdefault(name, set()).add(key)
+    for name, keys in tables.items():
+        if "command" not in keys:
+            raise ConfigError(f"config: mcp.{name} needs a command")
+        if not str(values[f"mcp.{name}.command"]).strip():
+            raise ConfigError(f"config: mcp.{name}.command must not be empty")
+    return set(tables)
 
 
 def _validate_providers(values: dict[str, ConfigValue]) -> dict[str, set[str]]:
