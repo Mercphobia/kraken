@@ -962,6 +962,35 @@ class StdioServer:
                 )
             self.emit(wire.slash_result(True, 0, stdout=f"mode: {previous} -> {wanted}"))
             return
+        if command == "undo":
+            # Put back the bytes the newest write/edit replaced. One /undo per
+            # checkpoint; the restore itself is a journal record.
+            if self._journal is None:
+                self.emit(wire.slash_result(False, 2, stderr="undo: engine not wired"))
+                return
+            from kraken import checkpoints
+
+            home = self.home if self.home is not None else config_home()
+            record = checkpoints.restore_last(home, self._journal.session)
+            if record is None:
+                self.emit(wire.slash_result(False, 1, stderr="undo: no checkpoint to restore"))
+                return
+            self._journal.append(
+                "checkpoint.restore",
+                {
+                    "path": str(record.get("path") or ""),
+                    "call_id": str(record.get("call_id") or ""),
+                    "existed": bool(record.get("existed")),
+                },
+            )
+            self.emit(
+                wire.slash_result(
+                    True,
+                    0,
+                    stdout=f"undo: restored {record.get('path')} (call {record.get('call_id')})",
+                )
+            )
+            return
         if command == "init":
             # Write the workspace notes file (context.agents_file) skeleton with
             # the build/test commands the detected project files imply.

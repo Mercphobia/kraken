@@ -75,6 +75,8 @@ repeat_limit = 3
 # Read-only tool calls that may run concurrently inside one assistant message;
 # 0 or 1 keeps them strictly sequential.
 parallel_tools = 0
+# Snapshot the bytes a write/edit is about to replace so /undo can put them back.
+checkpoints = true
 
 
 # Observational hooks: a shell command run after a tool call / a finished turn

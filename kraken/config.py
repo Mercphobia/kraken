@@ -53,6 +53,9 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
         # Concurrent read-only tool calls in one assistant message; 0 or 1
         # keeps them strictly sequential (the default: no surprises).
         "parallel_tools": 0,
+        # Snapshot the bytes a write/edit is about to replace so /undo can put
+        # them back; the checkpoint line lives beside the journal.
+        "checkpoints": True,
     },
     "agent": {"on_blocked": "ask_user"},
     # Observational hooks: a shell command run after a tool call / after a
@@ -105,6 +108,7 @@ KINDS: dict[str, str] = {
     "harness.redact_env": "strlist",
     "harness.repeat_limit": "posint",
     "harness.parallel_tools": "count",
+    "harness.checkpoints": "bool",
     "tui.theme": "str",
     "agent.identity_file": "str",
     "agent.authority": "str",

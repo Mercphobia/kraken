@@ -190,3 +190,33 @@ test("on a tall terminal the editor is a rounded box with a padded cursor", () =
     { x: 5, y: 8 },
   );
 });
+
+test("an empty editor shows the placeholder hint and a draft hides it", () => {
+  const tall: Caps = { ...caps, height: 10, width: 40 };
+  const hint = buildFrame(
+    { lines: [], input: "", cursor: 0, placeholder: "Ask anything", glyphs: ASCII_GLYPHS },
+    tall,
+  );
+  const row = hint.line(8);
+  assert.ok(row.includes("Ask anything"), row);
+  assert.equal(hint.cellAt(4, 8).style.dim, true);
+  const draft = buildFrame(
+    { lines: [], input: "hi", cursor: 1, placeholder: "Ask anything", glyphs: ASCII_GLYPHS },
+    tall,
+  );
+  assert.ok(!draft.line(8).includes("Ask anything"));
+});
+
+test("the spinner glyph can be overridden and a streaming cursor is appended", () => {
+  const tall: Caps = { ...caps, height: 10 };
+  const frame = buildFrame(
+    { lines: [], input: "", cursor: 0, working: "working", spinner: "X", glyphs: ASCII_GLYPHS },
+    tall,
+  );
+  assert.ok(frame.line(6).startsWith("X working"), frame.line(6));
+  const streamed = buildFrame(
+    { lines: [], input: "", cursor: 0, streaming: "coming", streamingCursor: "_" },
+    caps,
+  );
+  assert.equal(streamed.line(0).trimEnd(), "coming_");
+});

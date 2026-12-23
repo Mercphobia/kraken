@@ -134,6 +134,7 @@ def finish_tool(
     taint_enabled: bool = True,
     prefix: list[str] | None = None,
     cwd: Path | None = None,
+    snapshots: bool = False,
 ) -> Executed:
     """Run a prepared call and record its outcome."""
     if prepared.skipped is not None:
@@ -142,6 +143,26 @@ def finish_tool(
     call = prepared.call
     if spec is None:
         return _skip(call, audit_trail, f"unknown tool {call.name!r}")
+    if snapshots and home is not None and spec.name in ("write", "edit"):
+        raw_path = call.arguments.get("path")
+        if isinstance(raw_path, str) and raw_path.strip():
+            from kraken import checkpoints
+
+            target = Path(raw_path).expanduser()
+            if not target.is_absolute():
+                target = Path.cwd() / target
+            try:
+                checkpoints.snapshot(
+                    Path(home),
+                    audit_trail.journal.session,
+                    tool=spec.name,
+                    call_id=call.id,
+                    path=target,
+                )
+            except OSError:
+                # A snapshot that cannot be written never blocks the tool; the
+                # journal still has the call, which is the primary record.
+                pass
     try:
         result = run.run_tool(
             spec,
@@ -193,6 +214,7 @@ def execute_tool(
     taint_enabled: bool = True,
     prefix: list[str] | None = None,
     cwd: Path | None = None,
+    snapshots: bool = False,
 ) -> Executed:
     """Run one call, or record why it did not run.
 
@@ -225,6 +247,7 @@ def execute_tool(
         taint_enabled=taint_enabled,
         prefix=prefix,
         cwd=cwd,
+        snapshots=snapshots,
     )
 
 

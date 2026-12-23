@@ -92,11 +92,14 @@ class AuditedTools:
         binary: Path | None = None,
         isolation: str = "none",
         after_tool: str = "",
+        snapshots: bool = False,
     ) -> None:
         self.audit_trail = audit_trail
         # Observational hook (hooks.after_tool): runs after the result is
         # recorded, cannot veto, problems are journaled as hook.run ok=false.
         self.after_tool = after_tool
+        # harness.checkpoints: snapshot before write/edit so /undo has bytes.
+        self.snapshots = snapshots
         # Injected tool binary; None means "discover it" (toolproc.find_binary).
         self.binary = Path(binary) if binary is not None else None
         # Isolation prefix prepended to every rust-tool spawn ("none", "bwrap",
@@ -184,6 +187,7 @@ class AuditedTools:
             binary=self.binary,
             prefix=self.prefix,
             cwd=self.workspace,
+            snapshots=self.snapshots,
             **self._call_arguments(call),
         )
         self.executed.append(result)
@@ -256,6 +260,7 @@ class AuditedTools:
             "binary": self.binary,
             "prefix": self.prefix,
             "cwd": self.workspace,
+            "snapshots": self.snapshots,
             "timeout_s": self.timeout_s,
             "home": self.home,
             "delegate_fn": self.delegator,

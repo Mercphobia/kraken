@@ -17,7 +17,7 @@
 
 import { createScreen, type ScreenBuffer } from "./screen.ts";
 import { styleFor } from "./themes.ts";
-import { stringWidth, wrap } from "./layout.ts";
+import { charWidth, stringWidth, wrap } from "./layout.ts";
 import { truncateDockLines } from "./dock.ts";
 import type { Glyphs } from "./glyphs.ts";
 import { ASCII_GLYPHS } from "./glyphs.ts";
@@ -43,6 +43,15 @@ export type FrameInput = {
   streaming?: string;
   // Working indicator text (the engine is busy). Empty means no working row.
   working?: string;
+  // Glyph drawn before `working`; the spinner cycles it each tick. Defaults to
+  // the glyph table's spinner so tests and ASCII fall back to one character.
+  spinner?: string;
+  // Hint shown inside the editor while the draft is empty. Never replaces the
+  // prompt mark and never counts as input.
+  placeholder?: string;
+  // Drawn after the streaming fragment as a cursor (the answer is still
+  // arriving); empty draws nothing.
+  streamingCursor?: string;
   // Glyph table; the default is the ASCII one so tests do not depend on a
   // locale (the client passes glyphsFor(caps)).
   glyphs?: Glyphs;
@@ -106,7 +115,10 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
     // The transcript is wrapped before measuring: a long answer must not be
     // clipped at the right edge, and the row budget counts wrapped rows.
     const streaming: Line[] = hasText(frame.streaming)
-      ? wrapped([{ text: frame.streaming, role: "working" }], caps.width)
+      ? wrapped(
+          [{ text: frame.streaming + (frame.streamingCursor ?? ""), role: "working" }],
+          caps.width,
+        )
       : [];
     const tail = [...wrapped(frame.lines, caps.width), ...streaming];
     const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
@@ -119,7 +131,7 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   }
 
   if (workingRow >= 0) {
-    drawWorking(screen, workingRow, frame.working ?? "", glyphs, caps);
+    drawWorking(screen, workingRow, frame.working ?? "", glyphs, caps, frame.spinner);
   }
 
   drawEditor(screen, frame, layout, glyphs, caps);
@@ -145,9 +157,9 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
 }
 
 function drawWorking(
-  screen: ScreenBuffer, y: number, text: string, glyphs: Glyphs, caps: Caps
+  screen: ScreenBuffer, y: number, text: string, glyphs: Glyphs, caps: Caps, spinner?: string
 ): void {
-  const label = `${glyphs.spinner} ${text}`;
+  const label = `${spinner ?? glyphs.spinner} ${text}`;
   screen.writeText(0, y, label, styleFor("working", caps));
   const from = stringWidth(label) + 1;
   const rule = styleFor("border", caps);
@@ -175,6 +187,18 @@ function drawEditor(
     for (let x = 2 + stringWidth(prompt) + stringWidth(shown); x < caps.width - 1; x++) {
       screen.writeText(x, inputRow, " ", styleFor("text", caps));
     }
+    if (shown === "" && hasText(frame.placeholder)) {
+      // Truncated by the box: the hint must never spill over the border.
+      let hint = "";
+      let hintWidth = 0;
+      for (const ch of frame.placeholder) {
+        const cw = charWidth(ch);
+        if (2 + stringWidth(prompt) + hintWidth + cw > caps.width - 1) break;
+        hint += ch;
+        hintWidth += cw;
+      }
+      screen.writeText(2 + stringWidth(prompt), inputRow, hint, styleFor("dim", caps));
+    }
     screen.writeText(caps.width - 1, inputRow, glyphs.v, border);
 
     screen.writeText(0, inputRow + 1, glyphs.bl, border);
@@ -186,6 +210,9 @@ function drawEditor(
   }
   screen.writeText(0, inputRow, prompt, styleFor("prompt", caps));
   screen.writeText(stringWidth(prompt), inputRow, shown, styleFor("text", caps));
+  if (shown === "" && hasText(frame.placeholder)) {
+    screen.writeText(stringWidth(prompt), inputRow, frame.placeholder, styleFor("dim", caps));
+  }
 }
 
 // The footer is the status line. TAINTED is the one fact that must not blend

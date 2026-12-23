@@ -308,7 +308,11 @@ Frame layout, top to bottom (pi-style):
   shell tool -- same approval, journal, and isolation a model call gets; the
   client never executes anything itself. The output lands in the transcript.
 - **`/` command palette**: typing `/` at the start of the draft opens the
-  palette of slash commands the engine answers: the built-ins plus custom
+  The editor shows a dim placeholder while empty ("Ask anything / commands
+  / @ files / ! shell" on ASCII terminals, dot-separated when Unicode is
+  available), the working line animates its spinner on the 500 ms tick, and
+  streaming text ends in a cursor until the reply completes.
+  The palette of slash commands the engine answers: the built-ins plus custom
   commands from `.kraken/commands/<name>.md` in the workspace (the file is a
   prompt template; `$ARGUMENTS` / `$ARGS` is replaced by what followed the
   slash and the result runs as a normal prompt turn; `/commands` lists them)
@@ -380,6 +384,12 @@ Every tool call goes through one wrapper and one record.
   `provider.switch` in the journal. `/model <name>` does the same for the
   model on the active provider (`provider.model` in the journal);
   `kraken run --model NAME` or `KRAKEN_MODEL=NAME` applies it to one run.
+- **Checkpoints / undo.** `harness.checkpoints = true` (default) snapshots the
+  bytes a `write` or `edit` is about to replace into
+  `<home>/checkpoints/<session>.jsonl` (0600) right before the tool runs --
+  including "the file did not exist". `/undo` puts the newest one back and
+  pops it, so repeated `/undo` walks further back; each restore is a
+  `checkpoint.restore` record in the journal.
 - **Fork.** `kraken fork <session> [--turns N]` writes a new session whose
   journal carries a prefix of the source (cut only after a `turn.end`, so a
   fork never starts mid-turn), its own hash chain, and a `session.forked`

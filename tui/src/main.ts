@@ -188,7 +188,12 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
       status: statusLine(ui, glyphs.sep),
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
+      streamingCursor: ui.transcript.streaming ? (glyphs.spinner === "*" ? "_" : "\u258c") : "",
       working: ui.busy ? "working" : "",
+      spinner: spinnerAt(ui.now, glyphs.spinner),
+      placeholder: glyphs.spinner === "*"
+        ? "Ask anything (/ commands, @ files, ! shell)"
+        : "Ask anything \u00b7 / commands \u00b7 @ files \u00b7 ! shell",
       glyphs,
     };
     const frame = buildFrame(frameInput, caps);
@@ -196,7 +201,16 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     process.stdout.write(diff(prev, frame, caps) + `\x1b[${pos.y + 1};${pos.x + 1}H`);
     prev = frame;
   };
-  const dispatch = (event: UiEvent | WireEvent) => {
+  // The working spinner cycles once per tick group: braille when the glyph
+// table is the Unicode one, plain rotation otherwise.
+const SPINNER_BRAILLE = ["\u280b", "\u2819", "\u2839", "\u2838", "\u283c", "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"];
+const SPINNER_ASCII = ["|", "/", "-", "\\"];
+function spinnerAt(now: number, fallback: string): string {
+  const frames = fallback === "*" ? SPINNER_ASCII : SPINNER_BRAILLE;
+  return frames[Math.floor(now / 120) % frames.length];
+}
+
+const dispatch = (event: UiEvent | WireEvent) => {
     const next = reduce(ui, event);
     ui = next.state;
     for (const request of next.send) engine.send(request);

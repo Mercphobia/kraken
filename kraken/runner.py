@@ -300,6 +300,7 @@ def build_loop(
         taint_enabled=taint_enabled,
         isolation=found_isolation,
         after_tool=str(config.get("hooks.after_tool") or ""),
+        snapshots=bool(config.get("harness.checkpoints")),
     )
     environment = {
         "os": sys.platform,
