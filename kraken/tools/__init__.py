@@ -36,6 +36,7 @@ class ToolSpec:
     # starts it, extra "NAME=value" env lines, and the server's own tool name.
     mcp_server: str = ""
     mcp_command: tuple[str, ...] = ()
+    mcp_url: str = ""
     mcp_env: tuple[str, ...] = ()
     mcp_tool: str = ""
     # True for tools that carry data written by someone else (the web). The
@@ -66,9 +67,11 @@ class ToolSpec:
             raise ValueError(f"tool {self.name}: schema must be an object schema")
         if self.impl not in ("rust", "python", "mcp"):
             raise ValueError(f"tool {self.name}: impl must be rust, python or mcp")
-        if self.impl == "mcp" and (not self.mcp_command or not self.mcp_tool):
+        if self.impl == "mcp" and (
+            not self.mcp_tool or (not self.mcp_command and not self.mcp_url)
+        ):
             raise ValueError(
-                f"tool {self.name}: impl mcp needs mcp_command and mcp_tool"
+                f"tool {self.name}: impl mcp needs mcp_tool and mcp_command or mcp_url"
             )
 
     def wire(self) -> dict[str, object]:

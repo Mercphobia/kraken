@@ -58,6 +58,7 @@ max_delegation_depth = 3
 [harness]
 # ask: confirm what cannot be undone. auto: run it, still recorded.
 # wild: never ask -- taint and control-file prompts included (the yolo switch).
+# plan: read-only tools only; effectful calls are skipped until the mode changes.
 approval = "ask"
 approval_timeout_s = 300
 # on: a session that read data from outside this machine asks before acting.

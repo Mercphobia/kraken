@@ -305,6 +305,7 @@ def _harness_check(
         "ask": "confirms what cannot be undone",
         "auto": "runs without asking; still journaled",
         "wild": "no prompt for any call -- the yolo switch",
+        "plan": "read-only: effectful calls are skipped",
     }.get(approval_mode, "")
     report.add("approval", approval_mode, approval_detail)
 

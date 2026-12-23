@@ -16,6 +16,7 @@ environment variable that holds it.
 from __future__ import annotations
 
 import os
+import json
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -134,14 +135,14 @@ PROVIDER_TABLE_KINDS: dict[str, str] = {
     "prompt_cache": "bool",
 }
 PROVIDER_TABLE_REQUIRED = ("base_url", "model", "api_key_env")
-MCP_TABLE_KINDS: dict[str, str] = {"command": "str", "env": "strlist"}
+MCP_TABLE_KINDS: dict[str, str] = {"command": "str", "env": "strlist", "url": "str"}
 PROVIDER_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 AUTH_MODES = ("api_key", "oauth")
 HEADER_LINE = re.compile(r"^[A-Za-z0-9-]+:\s*\S.*$")
 
 # Only two modes: `never` behaved exactly like `auto` while recording a
 # different story, and two names for one behaviour is a trap.
-APPROVAL_MODES = ("ask", "auto", "wild")
+APPROVAL_MODES = ("ask", "auto", "wild", "plan")
 TAINT_MODES = ("on", "off")
 ON_BLOCKED = ("ask_user", "stop")
 
@@ -371,10 +372,18 @@ def _validate_mcp(values: dict[str, ConfigValue]) -> set[str]:
         _check_kind(dotted, value, MCP_TABLE_KINDS[key])
         tables.setdefault(name, set()).add(key)
     for name, keys in tables.items():
-        if "command" not in keys:
-            raise ConfigError(f"config: mcp.{name} needs a command")
-        if not str(values[f"mcp.{name}.command"]).strip():
+        has_command = "command" in keys
+        has_url = "url" in keys
+        if has_command and has_url:
+            raise ConfigError(
+                f"config: mcp.{name} has both command and url; pick one transport"
+            )
+        if not has_command and not has_url:
+            raise ConfigError(f"config: mcp.{name} needs a command (stdio) or a url (http)")
+        if has_command and not str(values[f"mcp.{name}.command"]).strip():
             raise ConfigError(f"config: mcp.{name}.command must not be empty")
+        if has_url and not str(values[f"mcp.{name}.url"]).strip().startswith(("http://", "https://")):
+            raise ConfigError(f"config: mcp.{name}.url must be an http:// or https:// URL")
     return set(tables)
 
 
@@ -481,3 +490,41 @@ def _check_kind(dotted: str, value: ConfigValue, kind: str) -> None:
             raise ConfigError(f"config: {dotted} must be a list of strings, got {value!r}")
         return
     raise ConfigError(f"config: {dotted} declares unknown kind {kind!r}")
+
+
+def set_allow(path: Path, commands: list[str]) -> None:
+    """Rewrite `harness.allow` in config.toml as text, keeping comments.
+
+    The file is edited line by line and validated with the normal loader on a
+    temp file before it replaces the original: a rewrite that does not parse
+    never lands. Used by `/allow <exact command>` so an operator can stop being
+    asked for one exact command without leaving the session.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    rendered = "allow = [" + ", ".join(json.dumps(command) for command in commands) + "]"
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "[harness]"), None)
+    if start is None:
+        raise ConfigError(f"config: {path} has no [harness] section")
+    end = len(lines)
+    for index in range(start + 1, len(lines)):
+        if lines[index].lstrip().startswith("["):
+            end = index
+            break
+    replaced = False
+    for index in range(start + 1, end):
+        if re.match(r"^\s*allow\s*=", lines[index]):
+            lines[index] = rendered
+            replaced = True
+            break
+    if not replaced:
+        lines.insert(start + 1, rendered)
+    updated = "\n".join(lines) + "\n"
+    tmp = Path(path).with_name(Path(path).name + ".tmp")
+    tmp.write_text(updated, encoding="utf-8")
+    try:
+        load_config(tmp)
+    except ConfigError:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(path)

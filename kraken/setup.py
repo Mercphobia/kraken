@@ -26,7 +26,7 @@ DEFAULTS: dict[str, str] = {
     "approval": "ask",
 }
 
-APPROVAL_MODES = ("ask", "auto", "wild")
+APPROVAL_MODES = ("ask", "auto", "wild", "plan")
 
 AUTHORITY = """
 You have full authority over this machine.
@@ -191,6 +191,7 @@ max_delegation_depth = 3
 [harness]
 # ask: confirm what cannot be undone. auto: run it, still recorded.
 # wild: never ask -- taint and control-file prompts included (the yolo switch).
+# plan: read-only tools only; effectful calls are skipped until the mode changes.
 approval = {_quote(approval)}
 approval_timeout_s = 300
 # on: a session that read data from outside this machine asks before acting.
@@ -301,7 +302,7 @@ def run_setup(
             answer = ask("API key (blank to only write the env var name)", "")
             if answer.strip():
                 api_key = answer
-        values["approval"] = ask("approval mode (ask|auto)", values["approval"])
+        values["approval"] = ask("approval mode (ask|auto|wild|plan)", values["approval"])
 
     if chosen and ask is None and not values["model"].strip():
         raise ValueError(

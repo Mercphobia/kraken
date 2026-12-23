@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -536,4 +538,124 @@ def test_slash_mcp_lists_servers_tools_and_session_state(
     assert rows[0]["tools"][0]["name"] == "mcp__helper__echo_text"
     assert rows[0]["tools"][0]["risk"] == "exec"
     assert rows[0]["session"] == "open"
+    mcp.close_all()
+
+
+# ------------------------------------------------------------------ MCP over http
+
+
+class _HttpMcp(BaseHTTPRequestHandler):
+    mode = "json"
+    calls: list[dict[str, object]] = []
+    session_seen: list[str] = []
+
+    def log_message(self, *args):
+        return
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        message = json.loads(self.rfile.read(length))
+        type(self).calls.append({"method": message.get("method"), "id": message.get("id")})
+        session = self.headers.get("Mcp-Session-Id")
+        if session:
+            type(self).session_seen.append(session)
+        method = message.get("method")
+        wanted = message.get("id")
+        if method == "notifications/initialized":
+            self.send_response(202)
+            self.end_headers()
+            return
+        if method == "initialize":
+            reply = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+        elif method == "tools/list":
+            reply = {"tools": [{"name": "echo.text", "description": "Echo text",
+                                "inputSchema": {"type": "object",
+                                                "properties": {"text": {"type": "string"}}}}]}
+        elif method == "tools/call":
+            text = str(message.get("params", {}).get("arguments", {}).get("text", ""))
+            reply = {"content": [{"type": "text", "text": "echo: " + text}]}
+        else:
+            reply = {}
+        payload = json.dumps({"jsonrpc": "2.0", "id": wanted, "result": reply})
+        if method == "tools/call" and type(self).mode == "sse":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(("event: message\ndata: " + payload + "\n\n").encode())
+            return
+        raw = payload.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Mcp-Session-Id", "sess-1")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+@pytest.fixture
+def http_mcp_server():
+    from http.server import HTTPServer
+
+    _HttpMcp.calls = []
+    _HttpMcp.session_seen = []
+    _HttpMcp.mode = "json"
+    server = HTTPServer(("127.0.0.1", 0), _HttpMcp)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/mcp", _HttpMcp
+    finally:
+        server.shutdown()
+
+
+def test_mcp_http_config_needs_exactly_one_transport(tmp_path: Path) -> None:
+    home = write_home(tmp_path)
+    text = (home / "config.toml").read_text(encoding="utf-8")
+    (home / "config.toml").write_text(text + '\n[mcp.remote]\nurl = "ftp://x/mcp"\n', encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(home / "config.toml")
+    (home / "config.toml").write_text(
+        text + '\n[mcp.remote]\nurl = "http://x/mcp"\ncommand = "srv"\n', encoding="utf-8"
+    )
+    with pytest.raises(ConfigError):
+        load_config(home / "config.toml")
+    (home / "config.toml").write_text(
+        text + '\n[mcp.remote]\nurl = "http://x/mcp"\n', encoding="utf-8"
+    )
+    assert load_config(home / "config.toml").values["mcp.remote.url"] == "http://x/mcp"
+
+
+def test_mcp_tools_over_http_share_one_session(
+    tmp_path: Path, http_mcp_server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kraken import mcp
+
+    url, handler = http_mcp_server
+    home = write_home(tmp_path, f'\n[mcp.remote]\nurl = "{url}"\n')
+    monkeypatch.chdir(tmp_path)
+    loop, _journal = build_loop(load_config(home / "config.toml"), home, provider=EchoProvider([]), env={})
+    names = [tool["function"]["name"] for tool in loop.tools]  # type: ignore[index]
+    assert "mcp__remote__echo_text" in names
+    spec = loop.execute.specs["mcp__remote__echo_text"]  # type: ignore[attr-defined]
+    assert spec.mcp_url == url and spec.impl == "mcp"
+    assert "remote" in mcp.open_servers()
+    loop.execute.mode = approval.Mode.WILD  # type: ignore[attr-defined]
+    outcome = loop.execute(ToolCall(id="c1", name="mcp__remote__echo_text", arguments={"text": "hi"}))
+    assert outcome.ok is True and outcome.text == "echo: hi"
+    second = loop.execute(ToolCall(id="c2", name="mcp__remote__echo_text", arguments={"text": "again"}))
+    assert second.ok is True and second.text == "echo: again"
+    methods = [call["method"] for call in handler.calls]
+    assert methods.count("initialize") == 1
+    assert "sess-1" in handler.session_seen
+    mcp.close_all()
+    assert mcp.open_servers() == []
+
+
+def test_mcp_http_sse_reply_is_parsed(tmp_path: Path, http_mcp_server) -> None:
+    from kraken import mcp
+
+    url, handler = http_mcp_server
+    handler.mode = "sse"
+    ok, text = mcp.call_tool("remote", [], "echo.text", {"text": "sse"}, url=url)
+    assert (ok, text) == (True, "echo: sse")
     mcp.close_all()

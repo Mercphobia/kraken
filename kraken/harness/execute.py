@@ -247,6 +247,8 @@ def _decide(
         control_file=control_file,
         allow=allow,
     )
+    if mode is approval.Mode.PLAN and reason is not None:
+        return approval.Decision(request.call_id, False, "plan_mode")
     if reason is None:
         if mode is approval.Mode.WILD:
             # Distinct from "approved": nobody was asked, and the journal says so.
@@ -276,4 +278,10 @@ def _skip(call: Call, audit_trail: audit.Audit, reason: str) -> Executed:
     audit_trail.journal.append(
         "tool.skipped", {"call_id": call.id, "name": call.name, "reason": reason}
     )
+    if reason == "plan_mode":
+        return Executed(
+            text="[not run: plan mode runs read-only tools only; write the plan out and wait]",
+            ms=0,
+            ran=False,
+        )
     return Executed(text=f"[not run: {reason}]", ms=0, ran=False)

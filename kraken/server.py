@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -40,6 +41,10 @@ from kraken.session import Session, SessionStore
 from kraken.tools import CATALOG, ToolSpec
 
 CATALOG_BY_NAME: dict[str, ToolSpec] = {spec.name: spec for spec in CATALOG}
+
+# Custom slash commands live as `.kraken/commands/<name>.md`; the name is a
+# slug so it can never walk out of that directory.
+_COMMAND_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
 # Directories the `files` picker never walks: dependency and VCS trees are not
 # files the user is about to reference, and walking them makes the reply slow.
@@ -876,6 +881,7 @@ class StdioServer:
                     {
                         "name": name,
                         "command": str(entry.get("command") or ""),
+                        "url": str(entry.get("url") or ""),
                         "env": [str(item) for item in (entry.get("env") or [])],
                         "session": "open" if name in live else "idle",
                         "tools": tool_rows,
@@ -889,8 +895,9 @@ class StdioServer:
                 lines: list[str] = []
                 for row in rows:
                     tool_rows = row["tools"] if isinstance(row["tools"], list) else []
+                    where = row.get("url") or row.get("command") or ""
                     lines.append(
-                        f"{row['name']:<12} {row['session']:<5} {len(tool_rows)} tool(s)  {row['command']}"
+                        f"{row['name']:<12} {row['session']:<5} {len(tool_rows)} tool(s)  {where}"
                     )
                     for tool in tool_rows:
                         if isinstance(tool, dict):
@@ -898,6 +905,38 @@ class StdioServer:
                                 f"  {tool.get('name', '')}  {tool.get('risk', '')}  {tool.get('description', '')}"
                             )
                 self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
+            return
+        if command == "allow":
+            # Persist one exact shell command in harness.allow so this and
+            # later sessions stop asking for it. The rule never refuses
+            # anything; it only removes that one question (docs/07).
+            if self.config is None or self.config.path is None:
+                self.emit(wire.slash_result(False, 2, stderr="allow: config not loaded"))
+                return
+            exact = args.strip()
+            if not exact:
+                self.emit(
+                    wire.slash_result(False, 2, stderr="allow: usage: /allow <exact command>")
+                )
+                return
+            from kraken.config import ConfigError as _ConfigError
+            from kraken.config import set_allow
+
+            current = [str(item) for item in (self.config.get("harness.allow") or [])]
+            if exact in current:
+                self.emit(wire.slash_result(True, 0, stdout="allow: already allowed"))
+                return
+            try:
+                set_allow(self.config.path, [*current, exact])
+                self.config.values["harness.allow"] = [*current, exact]
+            except (_ConfigError, OSError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"allow: {error}"))
+                return
+            if self._loop is not None:
+                setattr(self._loop.execute, "allow", (*current, exact))
+            self.emit(
+                wire.slash_result(True, 0, stdout="allow: added exact command to harness.allow")
+            )
             return
         if command == "model":
             # Switch the model on the active provider for the rest of this
@@ -1125,9 +1164,55 @@ class StdioServer:
                 )
             )
             return
+        if command == "commands":
+            names = self._workspace_command_names()
+            self.emit(
+                wire.slash_result(
+                    True,
+                    0,
+                    stdout="\n".join(f"/{name}" for name in names)
+                    if names
+                    else "no custom commands in .kraken/commands/",
+                )
+            )
+            return
+        template = self._workspace_command(command)
+        if template is not None:
+            # A custom command is a prompt template: what followed the slash
+            # fills $ARGUMENTS and the text becomes a normal user turn, so the
+            # model reads it as the user's words and every harness rule applies.
+            expanded = template.replace("$ARGUMENTS", args.strip()).replace("$ARGS", args.strip())
+            self.emit(wire.slash_result(True, 0, stdout=f"command: {command}"))
+            with self._state_lock:
+                self._turn_pending += 1
+            self._prompt(expanded)
+            return
         self.emit(
             wire.slash_result(False, 2, stdout="", stderr=f"unknown slash command {command!r}")
         )
+
+    def _workspace_command_names(self) -> list[str]:
+        directory = Path.cwd() / ".kraken" / "commands"
+        if not directory.is_dir():
+            return []
+        return sorted(
+            path.stem
+            for path in directory.glob("*.md")
+            if path.is_file() and _COMMAND_NAME.match(path.stem)
+        )
+
+    def _workspace_command(self, name: str) -> str | None:
+        """`.kraken/commands/<name>.md` in the workspace as a prompt template."""
+        if not _COMMAND_NAME.match(name):
+            return None
+        path = Path.cwd() / ".kraken" / "commands" / f"{name}.md"
+        if not path.is_file():
+            return None
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+        return text[:20000] if text else None
 
     def _identity(self):
         try:

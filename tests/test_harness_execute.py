@@ -264,9 +264,10 @@ def test_approve_refuses_an_unrecognised_answer(tmp_path: Path) -> None:
 
 def test_mode_vocabulary_has_no_never(tmp_path: Path) -> None:
     # v1's `never` behaved like `auto` and recorded a different story; the
-    # vocabulary is two modes now (the v2 audit log).
+    # vocabulary is ask/auto/wild/plan now (the v2 audit log).
     with pytest.raises(approval.ModeError):
         approval.parse_mode("never")
+    assert [mode.value for mode in approval.Mode] == ["ask", "auto", "wild", "plan"]
 
 
 def test_mode_auto_approves_and_says_it_did_not_ask(tmp_path: Path) -> None:

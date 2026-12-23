@@ -77,7 +77,7 @@ def test_ask_is_called_with_each_default(tmp_path: Path) -> None:
         "provider base_url": "https://example.test/v1",
         "provider model": "picked-model",
         "name of the env var holding the API key": "PICKED_KEY",
-        "approval mode (ask|auto)": "auto",
+        "approval mode (ask|auto|wild|plan)": "auto",
     }
     asked: list[tuple[str, str]] = []
 

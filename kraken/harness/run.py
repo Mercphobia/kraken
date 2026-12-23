@@ -70,6 +70,7 @@ def run_tool(
                 spec.mcp_tool,
                 arguments,
                 tuple(spec.mcp_env),
+                url=spec.mcp_url,
             )
         except mcp_mod.McpError as error:
             raise ToolNotRun(f"{spec.name}: {error}") from error

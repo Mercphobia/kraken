@@ -17,6 +17,7 @@ import pytest
 from kraken.harness.approval import (
     Mode,
     Request,
+    approval_reason,
     approve,
     needs_approval,
 )
@@ -92,10 +93,20 @@ def test_auto_mode_never_asks_but_still_records() -> None:
     assert needs_approval(request_for(spec("destructive", False)), Mode.AUTO, inside_workspace=False) is False
 
 
-def test_the_three_modes_are_ask_auto_and_wild() -> None:
-    # `wild` is the yolo switch: it skips every prompt, taint and control-file
-    # included, and the only trace is the word "wild" in the journal.
-    assert [mode.value for mode in Mode] == ["ask", "auto", "wild"]
+def test_the_four_modes_are_ask_auto_wild_and_plan() -> None:
+    # `wild` is the yolo switch (skips every prompt, taint and control-file
+    # included); `plan` is read-only until the mode changes.
+    assert [mode.value for mode in Mode] == ["ask", "auto", "wild", "plan"]
+
+
+def test_plan_mode_runs_reads_and_marks_everything_else() -> None:
+    read = spec("read", True)
+    exec_spec = spec("exec", False)
+    assert needs_approval(request_for(read), Mode.PLAN, inside_workspace=True) is False
+    assert needs_approval(request_for(exec_spec), Mode.PLAN, inside_workspace=True) is True
+    assert (
+        approval_reason(request_for(exec_spec), Mode.PLAN, inside_workspace=True) == "plan_mode"
+    )
 
 
 def test_wild_mode_asks_nothing_even_when_tainted_or_control() -> None:

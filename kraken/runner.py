@@ -183,9 +183,10 @@ def _mcp_specs(config: Config) -> dict[str, ToolSpec]:
     for name in sorted(servers):
         entry = servers[name]
         command = shlex.split(str(entry.get("command") or ""))
+        url = str(entry.get("url") or "").strip()
         env_lines = tuple(str(item) for item in (entry.get("env") or []))
         try:
-            tools = mcp.list_tools(name, command, env_lines)
+            tools = mcp.list_tools(name, command, env_lines, url=url)
         except mcp.McpError as error:
             raise ConfigError(f"config: mcp.{name}: {error}") from error
         for tool in tools:
@@ -202,6 +203,7 @@ def _mcp_specs(config: Config) -> dict[str, ToolSpec]:
                 impl="mcp",
                 mcp_server=name,
                 mcp_command=tuple(command),
+                mcp_url=url,
                 mcp_env=env_lines,
                 mcp_tool=tool.name,
             )

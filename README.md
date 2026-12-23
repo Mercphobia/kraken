@@ -308,7 +308,11 @@ Frame layout, top to bottom (pi-style):
   shell tool -- same approval, journal, and isolation a model call gets; the
   client never executes anything itself. The output lands in the transcript.
 - **`/` command palette**: typing `/` at the start of the draft opens the
-  palette of slash commands the engine answers (`sessions`, `knowledge`,
+  palette of slash commands the engine answers: the built-ins plus custom
+  commands from `.kraken/commands/<name>.md` in the workspace (the file is a
+  prompt template; `$ARGUMENTS` / `$ARGS` is replaced by what followed the
+  slash and the result runs as a normal prompt turn; `/commands` lists them)
+  (`sessions`, `knowledge`,
   `identity`, `replay`, `recall`, `compact`, `verify`, `usage`, `doctor`,
   `config`, `untaint`, `rename`, `delete`, `anchor`, `shell`), each with a
   one-line description; type to filter on the name, Enter inserts `/name `
@@ -353,6 +357,10 @@ Every tool call goes through one wrapper and one record.
   `harness.approval = "wild"` (the yolo switch, under this project's own
   name) never asks at all -- tainted and control-file included; the journal
   records `approval.decision` reason `wild` so the choice stays visible.
+  `harness.approval = "plan"` is plan mode: `read` runs, every effectful call
+  is skipped with reason `plan_mode` (no prompt) and the tool result tells
+  the model to write the plan out and wait. Switch the mode in the config
+  (`kraken setup --approval ...`) or for one run with `KRAKEN_APPROVAL=plan`.
   `kraken --wild ...` or `KRAKEN_APPROVAL=wild` applies it to one invocation;
   `kraken doctor` prints the active approval mode as a check.
 - **Parallel read-only calls.** With `harness.parallel_tools` > 1 (0/1 is

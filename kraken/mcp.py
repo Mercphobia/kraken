@@ -26,7 +26,11 @@ import select
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
+
+from kraken import net
 
 # why: the revision this client implements; MCP servers negotiate down from it.
 PROTOCOL_VERSION = "2024-11-05"
@@ -145,6 +149,110 @@ class _Session:
         self.notify("notifications/initialized")
 
 
+class _HttpSession:
+    """Streamable-HTTP MCP: one POST per JSON-RPC message, JSON or SSE reply.
+
+    The server may hand back `Mcp-Session-Id` on the initialize reply and
+    expect it on every later POST; it is kept and resent. Environment lines
+    do not apply here (no child process to give them to).
+    """
+
+    def __init__(self, server: str, url: str) -> None:
+        self.server = server
+        self.url = url
+        self._next_id = 0
+        self._lock = threading.Lock()
+        self._session_id = ""
+
+    def alive(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        return None
+
+    def notify(self, method: str, params: dict[str, object] | None = None) -> None:
+        self._post({"jsonrpc": "2.0", "method": method, **({"params": params} if params else {})}, None, 10.0)
+
+    def request(
+        self, method: str, params: dict[str, object] | None = None, timeout_s: float = HANDSHAKE_TIMEOUT_S
+    ) -> object:
+        with self._lock:
+            self._next_id += 1
+            wanted = self._next_id
+            message = {"jsonrpc": "2.0", "id": wanted, "method": method, "params": params or {}}
+            reply = self._post(message, wanted, timeout_s)
+            if not isinstance(reply, dict):
+                raise McpError(f"mcp {self.server}: {method} returned no reply")
+            if "error" in reply:
+                raise McpError(f"mcp {self.server}: {method} failed: {reply['error']}")
+            return reply.get("result")
+
+    def _post(self, message: dict[str, object], wanted: int | None, timeout_s: float) -> object:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": PROTOCOL_VERSION,
+        }
+        if self._session_id:
+            headers["Mcp-Session-Id"] = self._session_id
+        request = urllib.request.Request(
+            self.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST"
+        )
+        try:
+            response = net.open_url(request, timeout_s)
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")[:200]
+            raise McpError(f"mcp {self.server}: HTTP {error.code}: {detail}") from error
+        except (urllib.error.URLError, OSError, TimeoutError) as error:
+            raise McpError(f"mcp {self.server}: transport: {error}") from error
+        with response:
+            session_id = response.headers.get("Mcp-Session-Id")
+            if session_id:
+                self._session_id = session_id
+            content_type = response.headers.get("Content-Type", "")
+            raw = response.read().decode("utf-8", errors="replace")
+        if wanted is None:
+            return None
+        if "text/event-stream" in content_type:
+            for line in raw.splitlines():
+                if not line.startswith("data:"):
+                    continue
+                chunk = line[5:].strip()
+                if not chunk:
+                    continue
+                try:
+                    parsed = json.loads(chunk)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict) and parsed.get("id") == wanted:
+                    return parsed
+            raise McpError(f"mcp {self.server}: SSE stream ended without a reply to {wanted}")
+        if not raw.strip():
+            raise McpError(f"mcp {self.server}: empty reply")
+        try:
+            reply = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise McpError(f"mcp {self.server}: reply is not JSON: {raw[:120]!r}") from error
+        if isinstance(reply, list):
+            reply = next(
+                (item for item in reply if isinstance(item, dict) and item.get("id") == wanted), None
+            )
+        if reply is None:
+            raise McpError(f"mcp {self.server}: reply carried no message for {wanted}")
+        return reply
+
+    def handshake(self) -> None:
+        self.request(
+            "initialize",
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "kraken", "version": "1"},
+            },
+        )
+        self.notify("notifications/initialized")
+
+
 def _schema_of(raw: object) -> dict[str, object]:
     """The tool's inputSchema, defaulted to an empty object schema."""
     if isinstance(raw, dict) and raw.get("type") == "object":
@@ -173,19 +281,23 @@ def _parse_tools(result: object) -> list[McpTool]:
     return tools
 
 
-_POOL: dict[tuple[str, tuple[str, ...], tuple[str, ...]], _Session] = {}
+PoolKey = tuple[str, str, tuple[str, ...], str]
+_POOL: dict[PoolKey, _Session | _HttpSession] = {}
 _POOL_LOCK = threading.Lock()
 
 
-def _key(
-    server: str, command: list[str], env_lines: tuple[str, ...]
-) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
-    return (server, tuple(command), tuple(env_lines))
+def _key(server: str, command: list[str], env_lines: tuple[str, ...], url: str) -> PoolKey:
+    """One pooled connection per (server, transport target, env)."""
+    if url:
+        return (server, "http", (), url)
+    return (server, "stdio", tuple(command), "\x1f".join(env_lines))
 
 
-def _session_for(server: str, command: list[str], env_lines: tuple[str, ...]) -> _Session:
-    """The pooled session for a server, spawned and handshaken on first use."""
-    key = _key(server, command, env_lines)
+def _session_for(
+    server: str, command: list[str], env_lines: tuple[str, ...], url: str = ""
+) -> _Session | _HttpSession:
+    """The pooled session for a server, spawned (or first POST) and handshaken once."""
+    key = _key(server, command, env_lines, url)
     with _POOL_LOCK:
         session = _POOL.get(key)
         if session is not None and not session.alive():
@@ -193,19 +305,23 @@ def _session_for(server: str, command: list[str], env_lines: tuple[str, ...]) ->
             session.close()
             session = None
         if session is None:
-            session = _Session(server, list(command), tuple(env_lines))
+            fresh: _Session | _HttpSession
+            if url:
+                fresh = _HttpSession(server, url)
+            else:
+                fresh = _Session(server, list(command), tuple(env_lines))
             try:
-                session.handshake()
+                fresh.handshake()
             except McpError:
-                session.close()
+                fresh.close()
                 raise
-            _POOL[key] = session
-        return session
+            _POOL[key] = fresh
+        return _POOL[key]
 
 
-def _drop(server: str, command: list[str], env_lines: tuple[str, ...]) -> None:
+def _drop(server: str, command: list[str], env_lines: tuple[str, ...], url: str = "") -> None:
     with _POOL_LOCK:
-        session = _POOL.pop(_key(server, command, env_lines), None)
+        session = _POOL.pop(_key(server, command, env_lines, url), None)
     if session is not None:
         session.close()
 
@@ -225,17 +341,17 @@ atexit.register(close_all)
 def open_servers() -> list[str]:
     """Names of servers with a live pooled session, for the /mcp panel."""
     with _POOL_LOCK:
-        return sorted(name for (name, _, _), session in _POOL.items() if session.alive())
+        return sorted({key[0] for key, session in _POOL.items() if session.alive()})
 
 
 def list_tools(
-    server: str, command: list[str], env_lines: tuple[str, ...] = ()
+    server: str, command: list[str], env_lines: tuple[str, ...] = (), url: str = ""
 ) -> list[McpTool]:
-    session = _session_for(server, command, env_lines)
+    session = _session_for(server, command, env_lines, url)
     try:
         return _parse_tools(session.request("tools/list"))
     except McpError:
-        _drop(server, command, env_lines)
+        _drop(server, command, env_lines, url)
         raise
 
 
@@ -267,6 +383,7 @@ def call_tool(
     tool: str,
     arguments: dict[str, object],
     env_lines: tuple[str, ...] = (),
+    url: str = "",
 ) -> tuple[bool, str]:
     """Run one MCP tool call on the pooled session; returns (ok, text).
 
@@ -277,7 +394,7 @@ def call_tool(
     last_error: McpError | None = None
     for attempt in (0, 1):
         try:
-            session = _session_for(server, command, env_lines)
+            session = _session_for(server, command, env_lines, url)
             result = session.request(
                 "tools/call", {"name": tool, "arguments": arguments}, timeout_s=120.0
             )
@@ -286,7 +403,7 @@ def call_tool(
             return (not is_error), text
         except McpError as error:
             last_error = error
-            _drop(server, command, env_lines)
+            _drop(server, command, env_lines, url)
             if attempt == 1:
                 break
     raise last_error if last_error is not None else McpError(f"mcp {server}: call failed")

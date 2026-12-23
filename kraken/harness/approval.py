@@ -48,6 +48,10 @@ class Mode(str, Enum):
     # whole point; the decision still says "wild" in the journal so the
     # choice is visible afterwards.
     WILD = "wild"
+    # Plan mode: read-only tools run, anything with an effect is skipped with
+    # reason "plan_mode" instead of asked -- the model plans, a person switches
+    # the mode when the plan is accepted.
+    PLAN = "plan"
 
 
 class Outcome(str, Enum):
@@ -158,6 +162,8 @@ def approval_reason(
     """
     if mode is Mode.WILD:
         return None
+    if mode is Mode.PLAN:
+        return None if request.tool.risk == "read" else "plan_mode"
     if tainted:
         return "tainted"
     if control_file:
