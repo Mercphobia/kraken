@@ -223,3 +223,104 @@ def test_allow_slash_persists_an_exact_command(
     events = drive(tmp_path, home, [{"t": "slash", "command": "allow", "args": ""}])
     result = next(event for event in events if event["t"] == "slash.result")
     assert result["ok"] is False and result["code"] == 2
+
+
+# ------------------------------------------------------------------ hooks
+
+
+def test_hooks_listen_and_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kraken.config import load_config
+    from kraken.provider import EchoProvider, Reply
+    from kraken.runner import build_loop
+
+    home = tmp_path / "kh"
+    home.mkdir()
+    log = tmp_path / "hook.log"
+    text = BASE.replace(
+        "journal_fsync = true",
+        f'journal_fsync = true\n\n[hooks]\nafter_tool = "cat >> {log}"\nafter_turn = "cat >> {log}"',
+    )
+    (home / "config.toml").write_text(text, encoding="utf-8")
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "a.txt").write_text("contents", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c1", name="read", arguments={"path": "a.txt"})]),
+        Reply(text="done"),
+    ]
+    loop, journal = build_loop(
+        load_config(home / "config.toml"),
+        home,
+        provider=EchoProvider(script),
+        env={},
+        approver=lambda request, summary: "approve",
+    )
+    result = loop.run("go")
+    assert result.answer == "done"
+    events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    tool_event = next(event for event in events if event["event"] == "tool")
+    assert tool_event["tool"] == "read" and "contents" in tool_event["text"]
+    turn_event = next(event for event in events if event["event"] == "turn")
+    assert turn_event["answer"] == "done" and turn_event["reason"] == "stop"
+    kinds = [record.kind for record in journal.read_all()]
+    assert kinds.count("hook.run") >= 2
+
+
+def test_a_failing_hook_is_recorded_and_ignored(tmp_path: Path) -> None:
+    from kraken import hooks
+    from kraken.clock import FixedClock
+    from kraken.journal import Journal
+
+    journal = Journal(tmp_path / "s.ndjson", FixedClock(1_700_000_000_000), session="s")
+    assert hooks.run_hook("exit 3", {"event": "turn"}, journal) is False
+    record = next(r for r in journal.read_all() if r.kind == "hook.run")
+    assert record.payload["ok"] is False and record.payload["event"] == "turn"
+
+
+# ------------------------------------------------------------------ /mode and /init
+
+
+def test_mode_slash_switches_the_approval_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text(BASE.replace('approval = "plan"', 'approval = "ask"'), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KRAKEN_PROVIDER", "echo")
+    events = drive(tmp_path, home, [{"t": "slash", "command": "mode", "args": "plan"}])
+    result = next(event for event in events if event["t"] == "slash.result")
+    assert result["ok"] is True and "ask -> plan" in str(result["stdout"])
+    kinds: list[str] = []
+    for path in (home / "sessions").glob("*.ndjson"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                kinds.append(str(json.loads(line)["kind"]))
+    assert "approval.mode" in kinds
+    events = drive(tmp_path, home, [{"t": "slash", "command": "mode", "args": "bogus"}])
+    result = next(event for event in events if event["t"] == "slash.result")
+    assert result["ok"] is False and result["code"] == 2
+
+
+def test_init_slash_writes_agents_md_from_detected_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text(BASE, encoding="utf-8")
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    (workspace / "package.json").write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(workspace)
+    events = drive(tmp_path, home, [{"t": "slash", "command": "init"}])
+    result = next(event for event in events if event["t"] == "slash.result")
+    assert result["ok"] is True
+    written = workspace / "AGENTS.md"
+    assert written.exists()
+    text = written.read_text(encoding="utf-8")
+    assert "pytest" in text and "npm test" in text and "## Build and test" in text
+    assert "go" not in text.split("## Conventions")[0].replace("google", "")
+
+    events = drive(tmp_path, home, [{"t": "slash", "command": "init"}])
+    result = next(event for event in events if event["t"] == "slash.result")
+    assert result["ok"] is False and "already exists" in str(result["stderr"])

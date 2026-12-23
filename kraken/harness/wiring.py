@@ -91,8 +91,12 @@ class AuditedTools:
         taint_enabled: bool = True,
         binary: Path | None = None,
         isolation: str = "none",
+        after_tool: str = "",
     ) -> None:
         self.audit_trail = audit_trail
+        # Observational hook (hooks.after_tool): runs after the result is
+        # recorded, cannot veto, problems are journaled as hook.run ok=false.
+        self.after_tool = after_tool
         # Injected tool binary; None means "discover it" (toolproc.find_binary).
         self.binary = Path(binary) if binary is not None else None
         # Isolation prefix prepended to every rust-tool spawn ("none", "bwrap",
@@ -183,7 +187,27 @@ class AuditedTools:
             **self._call_arguments(call),
         )
         self.executed.append(result)
-        return ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+        outcome = ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+        self._after_tool_hook(call, outcome)
+        return outcome
+
+    def _after_tool_hook(self, call: ToolCall, outcome: ToolOutcome) -> None:
+        if not self.after_tool:
+            return
+        from kraken import hooks
+
+        hooks.run_hook(
+            self.after_tool,
+            {
+                "event": "tool",
+                "session": self.audit_trail.journal.session,
+                "tool": call.name,
+                "call_id": call.id,
+                "ok": outcome.ok,
+                "text": outcome.text,
+            },
+            self.audit_trail.journal,
+        )
 
     def batchable(self, call: ToolCall) -> bool:
         """Whether this call may run beside its neighbours: read-only tools.
@@ -250,9 +274,11 @@ class AuditedTools:
                 outcomes[index] = finish_tool(item, **finish)
         results = [outcomes[index] for index in range(len(prepared))]
         rendered: list[ToolOutcome] = []
-        for result in results:
+        for call, result in zip(calls, results):
             self.executed.append(result)
-            rendered.append(ToolOutcome(ok=result.ran, text=result.text, ms=result.ms))
+            outcome = ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+            rendered.append(outcome)
+            self._after_tool_hook(call, outcome)
         return rendered
 
 

@@ -143,6 +143,9 @@ class Loop:
     # Concurrent read-only tool calls in one assistant message; 0 or 1 keeps
     # strictly sequential order (harness.parallel_tools).
     parallel_workers: int = 0
+    # Called once after turn.end with the finished TurnResult (hooks.after_turn).
+    # The attention is observational: the callback must not raise.
+    post_turn: Callable[[TurnResult], None] | None = None
 
     def _cancelled(self) -> bool:
         return self.cancelled is not None and self.cancelled()
@@ -404,7 +407,7 @@ class Loop:
                 "tool_calls": self.budget.tool_calls,
             },
         )
-        return TurnResult(
+        result = TurnResult(
             turn=turn,
             answer=answer,
             reason=reason,
@@ -413,6 +416,9 @@ class Loop:
             budget_kind=budget_kind,
             history=[dict(message) for message in history],
         )
+        if self.post_turn is not None:
+            self.post_turn(result)
+        return result
 
 
     def _batches(self, calls: list[ToolCall]) -> list[list[ToolCall]]:

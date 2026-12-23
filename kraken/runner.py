@@ -34,7 +34,7 @@ from kraken.delegate import Delegator
 from kraken.harness import approval, audit, taint, wiring
 from kraken.journal import Journal, JournalError
 from kraken.knowledge import KnowledgeStore
-from kraken.loop import Budget, Loop
+from kraken.loop import Budget, Loop, TurnResult
 from kraken.memory import MemoryStore
 from kraken.prompt import build_from_config, identity_for
 from kraken import secrets
@@ -259,6 +259,28 @@ def build_loop(
     from kraken.harness import isolation as isolation_mod
 
     found_isolation = isolation_mod.detect(env=dict(source_env)).mode
+    after_turn_command = str(config.get("hooks.after_turn") or "")
+
+    def after_turn_hook(result: TurnResult) -> None:
+        """hooks.after_turn: one JSON event on stdin after the turn is closed."""
+        if not after_turn_command:
+            return
+        from kraken import hooks
+
+        hooks.run_hook(
+            after_turn_command,
+            {
+                "event": "turn",
+                "session": journal.session,
+                "turn": result.turn,
+                "answer": result.answer,
+                "reason": result.reason,
+                "tool_calls": result.tool_calls,
+                "tokens": result.tokens,
+            },
+            journal,
+        )
+
     mcp_specs = _mcp_specs(config)
     tools = wiring.AuditedTools(
         audit.Audit(journal, clock, secrets=_secrets(config, source_env, home)),
@@ -277,6 +299,7 @@ def build_loop(
         taint_state=taint_state,
         taint_enabled=taint_enabled,
         isolation=found_isolation,
+        after_tool=str(config.get("hooks.after_tool") or ""),
     )
     environment = {
         "os": sys.platform,
@@ -364,6 +387,7 @@ def build_loop(
         tainted=lambda: taint_state.on,
         repeat_limit=_limit(config, "harness.repeat_limit", 3),
         parallel_workers=_limit(config, "harness.parallel_tools", 0),
+        post_turn=after_turn_hook,
     )
     return loop, journal
 

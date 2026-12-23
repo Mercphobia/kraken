@@ -938,6 +938,50 @@ class StdioServer:
                 wire.slash_result(True, 0, stdout="allow: added exact command to harness.allow")
             )
             return
+        if command == "mode":
+            # Switch the approval mode for the rest of this session: ask, auto,
+            # wild or plan. The user asks; the model has no tool for this.
+            if self.config is None or self._loop is None:
+                self.emit(wire.slash_result(False, 2, stderr="mode: engine not wired"))
+                return
+            wanted = args.strip().lower()
+            if wanted not in ("ask", "auto", "wild", "plan"):
+                self.emit(
+                    wire.slash_result(False, 2, stderr="mode: usage: /mode ask|auto|wild|plan")
+                )
+                return
+            previous = self._approval_mode
+            if previous == wanted:
+                self.emit(wire.slash_result(True, 0, stdout=f"mode: already on {wanted}"))
+                return
+            setattr(self._loop.execute, "mode", approval.parse_mode(wanted))
+            self._approval_mode = wanted
+            if self._journal is not None:
+                self._journal.append(
+                    "approval.mode", {"from": previous, "to": wanted, "turn": None}
+                )
+            self.emit(wire.slash_result(True, 0, stdout=f"mode: {previous} -> {wanted}"))
+            return
+        if command == "init":
+            # Write the workspace notes file (context.agents_file) skeleton with
+            # the build/test commands the detected project files imply.
+            name = "AGENTS.md"
+            if self.config is not None:
+                name = str(self.config.get("context.agents_file") or "AGENTS.md")
+            target = Path.cwd() / name
+            if target.exists():
+                self.emit(
+                    wire.slash_result(False, 2, stderr=f"init: {name} already exists in {Path.cwd()}")
+                )
+                return
+            text = _init_agents_text(Path.cwd())
+            try:
+                target.write_text(text, encoding="utf-8")
+            except OSError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"init: {error}"))
+                return
+            self.emit(wire.slash_result(True, 0, stdout=f"init: wrote {name}\n{text}"))
+            return
         if command == "model":
             # Switch the model on the active provider for the rest of this
             # session (the provider's base_url, key and kind stay put). The
@@ -1301,3 +1345,46 @@ def main(argv: list[str] | None = None) -> int:
 
     server = build_for_session(session, home, sys.stdout, __version__)
     return server.serve(sys.stdin)
+
+
+# Project files that imply a build or test command, in the order a person
+# would look for them. The skeleton only lists what exists; it never guesses
+# a command for a file that is not there.
+_INIT_HINTS: tuple[tuple[str, str, str], ...] = (
+    ("pyproject.toml", "python", "`pytest -q` and `ruff check .`"),
+    ("requirements.txt", "python", "`pytest -q`"),
+    ("package.json", "node", "`npm test` (and `npm run build` when present)"),
+    ("Cargo.toml", "rust", "`cargo test` and `cargo clippy`"),
+    ("go.mod", "go", "`go test ./...` and `go vet ./...`"),
+    ("Makefile", "make", "`make`"),
+)
+
+
+def _init_agents_text(root: Path) -> str:
+    """The AGENTS.md skeleton `/init` writes: detected commands plus prompts."""
+    found = [
+        f"- {language}: {command}  ({marker})"
+        for marker, language, command in _INIT_HINTS
+        if (root / marker).exists()
+    ]
+    if not found:
+        found = ["- no build files detected; write the commands a person runs here"]
+    lines = [
+        "# AGENTS.md",
+        "",
+        "Project notes Kraken reads at the start of every turn (context.agents_file).",
+        "",
+        "## Build and test",
+        "",
+        *found,
+        "",
+        "## Conventions",
+        "",
+        "- style, naming, files that must not be touched without asking",
+        "",
+        "## Done means",
+        "",
+        "- the build and test commands above pass on the change",
+        "",
+    ]
+    return "\n".join(lines)

@@ -55,6 +55,9 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
         "parallel_tools": 0,
     },
     "agent": {"on_blocked": "ask_user"},
+    # Observational hooks: a shell command run after a tool call / after a
+    # turn, event JSON on stdin. They cannot veto anything; empty is off.
+    "hooks": {"after_tool": "", "after_turn": ""},
     # why: zero retries is the default -- a retry is a decision the operator
     # makes in config, and each one is recorded as provider.retry (docs/05)
     "provider": {
@@ -107,6 +110,8 @@ KINDS: dict[str, str] = {
     "agent.authority": "str",
     "agent.style": "str",
     "agent.on_blocked": "str",
+    "hooks.after_tool": "text",
+    "hooks.after_turn": "text",
     "context.window_tokens": "posint",
     "context.agents_file": "str",
     "provider.retries": "count",
@@ -464,6 +469,12 @@ def _check_kind(dotted: str, value: ConfigValue, kind: str) -> None:
     if kind == "str":
         if not isinstance(value, str) or not value:
             raise ConfigError(f"config: {dotted} must be a non-empty string, got {value!r}")
+        return
+    if kind == "text":
+        # A string that may be empty: an unset hook, an empty file name that
+        # turns a section off. Unlike "str" there is no non-empty rule.
+        if not isinstance(value, str):
+            raise ConfigError(f"config: {dotted} must be a string, got {value!r}")
         return
     if kind == "bool":
         if not isinstance(value, bool):

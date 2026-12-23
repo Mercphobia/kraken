@@ -209,6 +209,14 @@ repeat_limit = 3
 # 0 or 1 keeps them strictly sequential.
 parallel_tools = 0
 
+
+# Observational hooks: a shell command run after a tool call / a finished turn
+# with the event JSON on stdin. They cannot veto anything; output is discarded
+# and a failed hook is journaled as hook.run ok=false. Empty turns them off.
+# [hooks]
+# after_tool = "notify-send 'kraken' \"$(cat)\""
+# after_turn = "jq -r .answer >> ~/kraken-answers.log"
+
 [context]
 # The window compaction must stay ahead of. Compaction runs inside a turn once
 # the request passes 80% of this; raw messages stay in the journal.
