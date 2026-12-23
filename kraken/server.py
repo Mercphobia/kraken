@@ -176,6 +176,9 @@ class StdioServer:
         self._provider_error = ""
         # Shared with the audited tools; the only handle that can clear taint.
         self._taint_state = None
+        # The harness tool table (catalog + discovered MCP tools), kept for
+        # the /mcp panel and for a spec lookup that knows those tools too.
+        self._tool_specs: dict[str, ToolSpec] = {}
         # The conversation so far, handed back to the loop on the next prompt
         # (docs/05: one session is one conversation). Seeded from the journal so
         # a reopened session remembers its turns; after every turn it is the
@@ -243,9 +246,11 @@ class StdioServer:
             return
         base = self._loop.execute
         self._taint_state = getattr(base, "taint_state", None)
+        spec_table = getattr(base, "specs", {})
+        self._tool_specs = spec_table if isinstance(spec_table, dict) else {}
 
         def execute(call):
-            spec = CATALOG_BY_NAME.get(call.name)
+            spec = self._tool_specs.get(call.name) or CATALOG_BY_NAME.get(call.name)
             risk = spec.risk if spec is not None else "unknown"
             summary = (
                 approval.Request(call.id, spec, call.arguments).summary()
@@ -837,6 +842,62 @@ class StdioServer:
                     stdout=f"provider: {previous} -> {target} ({chain[0].kind} {chain[0].model})",
                 )
             )
+            return
+        if command == "mcp":
+            # The MCP panel: configured servers, the session state the pool
+            # knows about, and the tools discovery registered for the loop.
+            servers: dict[str, dict[str, object]] = {}
+            if self.config is not None:
+                for dotted, value in self.config.values.items():
+                    if not dotted.startswith("mcp."):
+                        continue
+                    parts = dotted.split(".", 2)
+                    if len(parts) == 3:
+                        servers.setdefault(parts[1], {})[parts[2]] = value
+            from kraken import mcp as mcp_mod
+
+            live = set(mcp_mod.open_servers())
+            specs = self._tool_specs
+            rows: list[dict[str, object]] = []
+            for name in sorted(servers):
+                entry = servers[name]
+                tool_rows: list[dict[str, str]] = []
+                for spec in specs.values():
+                    if getattr(spec, "impl", "") == "mcp" and spec.mcp_server == name:
+                        tool_rows.append(
+                            {
+                                "name": spec.name,
+                                "tool": spec.mcp_tool,
+                                "risk": spec.risk,
+                                "description": spec.description,
+                            }
+                        )
+                rows.append(
+                    {
+                        "name": name,
+                        "command": str(entry.get("command") or ""),
+                        "env": [str(item) for item in (entry.get("env") or [])],
+                        "session": "open" if name in live else "idle",
+                        "tools": tool_rows,
+                    }
+                )
+            if args.strip() == "--json":
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(rows, ensure_ascii=False)))
+            elif not rows:
+                self.emit(wire.slash_result(True, 0, stdout="no mcp servers configured"))
+            else:
+                lines: list[str] = []
+                for row in rows:
+                    tool_rows = row["tools"] if isinstance(row["tools"], list) else []
+                    lines.append(
+                        f"{row['name']:<12} {row['session']:<5} {len(tool_rows)} tool(s)  {row['command']}"
+                    )
+                    for tool in tool_rows:
+                        if isinstance(tool, dict):
+                            lines.append(
+                                f"  {tool.get('name', '')}  {tool.get('risk', '')}  {tool.get('description', '')}"
+                            )
+                self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
             return
         if command == "untaint":
             # Only the user clears taint. The model has no tool for this, and

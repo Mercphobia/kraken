@@ -1,12 +1,14 @@
-"""MCP client: JSON-RPC 2.0 over a stdio subprocess, one connection per call.
+"""MCP client: JSON-RPC 2.0 over a stdio subprocess, one pooled session per server.
 
 Kraken's tool catalog is declared in Python; MCP tools come from another
 process and cannot be declared ahead of time. Each configured server is
-asked for its tools once at loop build (`tools/list`) and every later call
-starts the server, does the handshake, calls `tools/call` and exits -- a
-short-lived connection needs no lifecycle owner and cannot leak a child
-process between turns. The trade is speed: stateful servers that expect to be
-kept alive are slower here.
+asked for its tools once at loop build (`tools/list`); the connection taken
+then is kept in a module-level pool and reused for every later `tools/call`,
+so a stateful server keeps its state and pays the handshake once. Requests on
+one session are serialized by a lock (JSON-RPC ids on one pipe cannot be
+interleaved without a demultiplexer); a dead or broken session is dropped and
+the call is retried once on a fresh process. `close_all()` (also registered
+with atexit) ends every pooled child.
 
 Config shape:
 
@@ -17,10 +19,12 @@ Config shape:
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import select
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 
@@ -65,6 +69,12 @@ class _Session:
             raise McpError(f"mcp {server}: cannot start {command[0]!r}: {error}") from error
         self._next_id = 0
         self.server = server
+        # One request at a time per pipe: a reply for id N arriving while
+        # another thread waits for N+1 would be dropped by the other reader.
+        self._lock = threading.Lock()
+
+    def alive(self) -> bool:
+        return self._process.poll() is None
 
     def close(self) -> None:
         process = self._process
@@ -85,32 +95,33 @@ class _Session:
     def request(
         self, method: str, params: dict[str, object] | None = None, timeout_s: float = HANDSHAKE_TIMEOUT_S
     ) -> object:
-        self._next_id += 1
-        wanted = self._next_id
-        self._send({"jsonrpc": "2.0", "id": wanted, "method": method, "params": params or {}})
-        deadline = time.monotonic() + timeout_s
-        stdout = self._process.stdout
-        if stdout is None:
-            raise McpError(f"mcp {self.server}: no stdout pipe")
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise McpError(f"mcp {self.server}: no answer to {method} in {timeout_s:.0f}s")
-            ready, _, _ = select.select([stdout], [], [], remaining)
-            if not ready:
-                continue
-            line = stdout.readline()
-            if line == "":
-                raise McpError(f"mcp {self.server}: server closed the pipe during {method}")
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a log line on stdout is noise; the protocol is JSON-RPC
-            if not isinstance(message, dict) or message.get("id") != wanted:
-                continue  # notification or unrelated reply
-            if "error" in message:
-                raise McpError(f"mcp {self.server}: {method} failed: {message['error']}")
-            return message.get("result")
+        with self._lock:
+            self._next_id += 1
+            wanted = self._next_id
+            self._send({"jsonrpc": "2.0", "id": wanted, "method": method, "params": params or {}})
+            deadline = time.monotonic() + timeout_s
+            stdout = self._process.stdout
+            if stdout is None:
+                raise McpError(f"mcp {self.server}: no stdout pipe")
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise McpError(f"mcp {self.server}: no answer to {method} in {timeout_s:.0f}s")
+                ready, _, _ = select.select([stdout], [], [], remaining)
+                if not ready:
+                    continue
+                line = stdout.readline()
+                if line == "":
+                    raise McpError(f"mcp {self.server}: server closed the pipe during {method}")
+                try:
+                    message = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # a log line on stdout is noise; the protocol is JSON-RPC
+                if not isinstance(message, dict) or message.get("id") != wanted:
+                    continue  # notification or unrelated reply
+                if "error" in message:
+                    raise McpError(f"mcp {self.server}: {method} failed: {message['error']}")
+                return message.get("result")
 
     def _send(self, message: dict[str, object]) -> None:
         stdin = self._process.stdin
@@ -162,15 +173,70 @@ def _parse_tools(result: object) -> list[McpTool]:
     return tools
 
 
+_POOL: dict[tuple[str, tuple[str, ...], tuple[str, ...]], _Session] = {}
+_POOL_LOCK = threading.Lock()
+
+
+def _key(
+    server: str, command: list[str], env_lines: tuple[str, ...]
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    return (server, tuple(command), tuple(env_lines))
+
+
+def _session_for(server: str, command: list[str], env_lines: tuple[str, ...]) -> _Session:
+    """The pooled session for a server, spawned and handshaken on first use."""
+    key = _key(server, command, env_lines)
+    with _POOL_LOCK:
+        session = _POOL.get(key)
+        if session is not None and not session.alive():
+            _POOL.pop(key, None)
+            session.close()
+            session = None
+        if session is None:
+            session = _Session(server, list(command), tuple(env_lines))
+            try:
+                session.handshake()
+            except McpError:
+                session.close()
+                raise
+            _POOL[key] = session
+        return session
+
+
+def _drop(server: str, command: list[str], env_lines: tuple[str, ...]) -> None:
+    with _POOL_LOCK:
+        session = _POOL.pop(_key(server, command, env_lines), None)
+    if session is not None:
+        session.close()
+
+
+def close_all() -> None:
+    """Close every pooled server process (atexit calls this too)."""
+    with _POOL_LOCK:
+        sessions = list(_POOL.values())
+        _POOL.clear()
+    for session in sessions:
+        session.close()
+
+
+atexit.register(close_all)
+
+
+def open_servers() -> list[str]:
+    """Names of servers with a live pooled session, for the /mcp panel."""
+    with _POOL_LOCK:
+        return sorted(name for (name, _, _), session in _POOL.items() if session.alive())
+
+
 def list_tools(
     server: str, command: list[str], env_lines: tuple[str, ...] = ()
 ) -> list[McpTool]:
-    session = _Session(server, command, env_lines)
+    session = _session_for(server, command, env_lines)
     try:
-        session.handshake()
         return _parse_tools(session.request("tools/list"))
-    finally:
-        session.close()
+    except McpError:
+        _drop(server, command, env_lines)
+        raise
 
 
 def _text_of(result: object) -> str:
@@ -202,16 +268,37 @@ def call_tool(
     arguments: dict[str, object],
     env_lines: tuple[str, ...] = (),
 ) -> tuple[bool, str]:
-    """Run one MCP tool call; returns (ok, text). Raises McpError on protocol failure."""
-    session = _Session(server, command, env_lines)
-    try:
-        session.handshake()
-        result = session.request("tools/call", {"name": tool, "arguments": arguments}, timeout_s=120.0)
-        text = _text_of(result)
-        is_error = bool(isinstance(result, dict) and result.get("isError"))
-        return (not is_error), text
-    finally:
-        session.close()
+    """Run one MCP tool call on the pooled session; returns (ok, text).
+
+    A protocol failure drops the session and retries once on a fresh process:
+    servers that crashed between turns are common enough that one retry is
+    worth the second spawn. Raises McpError when the retry fails too.
+    """
+    last_error: McpError | None = None
+    for attempt in (0, 1):
+        try:
+            session = _session_for(server, command, env_lines)
+            result = session.request(
+                "tools/call", {"name": tool, "arguments": arguments}, timeout_s=120.0
+            )
+            text = _text_of(result)
+            is_error = bool(isinstance(result, dict) and result.get("isError"))
+            return (not is_error), text
+        except McpError as error:
+            last_error = error
+            _drop(server, command, env_lines)
+            if attempt == 1:
+                break
+    raise last_error if last_error is not None else McpError(f"mcp {server}: call failed")
 
 
-__all__ = ["HANDSHAKE_TIMEOUT_S", "McpError", "McpTool", "PROTOCOL_VERSION", "call_tool", "list_tools"]
+__all__ = [
+    "HANDSHAKE_TIMEOUT_S",
+    "McpError",
+    "McpTool",
+    "PROTOCOL_VERSION",
+    "call_tool",
+    "close_all",
+    "list_tools",
+    "open_servers",
+]

@@ -379,3 +379,161 @@ def test_toolspec_mcp_needs_a_command_and_tool() -> None:
             schema={"type": "object", "properties": {}},
             impl="mcp",
         )
+
+
+# ------------------------------------------------------------------ persistent MCP sessions
+
+COUNTING_SERVER = """
+import json, os, sys
+log = os.environ.get("MCP_START_LOG")
+if log:
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()) + chr(10))
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    method = message.get("method")
+    wanted = message.get("id")
+    if method == "initialize":
+        reply = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}}
+    elif method == "tools/list":
+        reply = {"tools": [{"name": "echo.text", "description": "Echo text",
+                            "inputSchema": {"type": "object",
+                                            "properties": {"text": {"type": "string"}}}}]}
+    elif method == "tools/call":
+        text = str(message.get("params", {}).get("arguments", {}).get("text", ""))
+        if text == "die":
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": wanted,
+                "result": {"content": [{"type": "text", "text": "bye"}]}}) + chr(10))
+            sys.stdout.flush()
+            os.kill(os.getpid(), 9)
+        reply = {"content": [{"type": "text", "text": "echo: " + text}]}
+    else:
+        continue
+    if wanted is not None:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": wanted, "result": reply}) + chr(10))
+        sys.stdout.flush()
+"""
+
+
+def test_one_session_is_reused_across_calls_and_restarted_after_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys as _sys
+
+    from kraken import mcp
+
+    script = tmp_path / "counting_mcp.py"
+    script.write_text(COUNTING_SERVER, encoding="utf-8")
+    log = tmp_path / "starts.log"
+    monkeypatch.setenv("MCP_START_LOG", str(log))
+    command = [_sys.executable, "-u", str(script)]
+    mcp.close_all()
+    try:
+        first = mcp.call_tool("helper", command, "echo.text", {"text": "one"})
+        second = mcp.call_tool("helper", command, "echo.text", {"text": "two"})
+        assert first == (True, "echo: one") and second == (True, "echo: two")
+        starts = log.read_text(encoding="utf-8").splitlines()
+        assert len(starts) == 1, f"expected one server process, got {starts}"
+        assert "helper" in mcp.open_servers()
+        mcp.close_all()
+        assert mcp.open_servers() == []
+        again = mcp.call_tool("helper", command, "echo.text", {"text": "three"})
+        assert again == (True, "echo: three")
+        assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+    finally:
+        mcp.close_all()
+
+
+def test_a_crashed_server_is_replaced_on_the_same_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys as _sys
+
+    from kraken import mcp
+
+    script = tmp_path / "counting_mcp.py"
+    script.write_text(COUNTING_SERVER, encoding="utf-8")
+    log = tmp_path / "starts.log"
+    monkeypatch.setenv("MCP_START_LOG", str(log))
+    command = [_sys.executable, "-u", str(script)]
+    mcp.close_all()
+    try:
+        assert mcp.call_tool("helper", command, "echo.text", {"text": "die"}) == (True, "bye")
+        # The server exited right after answering: the next call must notice,
+        # respawn and still succeed on the first attempt the caller sees.
+        assert mcp.call_tool("helper", command, "echo.text", {"text": "alive"}) == (
+            True,
+            "echo: alive",
+        )
+        assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+    finally:
+        mcp.close_all()
+
+
+class _Sink2:
+    def __init__(self) -> None:
+        self.text = ""
+
+    def write(self, chunk: str) -> int:
+        self.text += chunk
+        return len(chunk)
+
+    def flush(self) -> None:
+        return None
+
+    def events(self) -> list[dict[str, object]]:
+        return [json.loads(line) for line in self.text.splitlines() if line.strip()]
+
+
+def test_slash_mcp_lists_servers_tools_and_session_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys as _sys
+
+    from kraken import mcp, server as server_mod
+
+    server_file = fake_mcp_server(tmp_path)
+    command = f"{_sys.executable} -u {server_file}"
+    home = mcp_home(tmp_path, command)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TEST_KEY", "k")
+    from kraken import runner
+
+    loop, _journal = runner.build_loop(
+        load_config(home / "config.toml"), home, provider=EchoProvider([]), env={}
+    )
+    assert "helper" in mcp.open_servers()
+
+    def drive(args: str) -> list[dict[str, object]]:
+        sink = _Sink2()
+        srv = server_mod.StdioServer(
+            session="s1",
+            store=server_mod.SessionStore(tmp_path / "sessions", server_mod.SystemClock()),
+            out=sink,
+            model="m",
+            version="0.1.0",
+            home=home,
+        )
+        line = json.dumps({"t": "slash", "command": "mcp", "args": args})
+        assert srv.serve(iter([line])) == 0
+        return sink.events()
+
+    events = drive("")
+    results = [event for event in events if event["t"] == "slash.result"]
+    assert results and results[0]["ok"] is True
+    out = str(results[0]["stdout"])
+    assert "helper" in out and "mcp__helper__echo_text" in out and "1 tool(s)" in out
+
+    events = drive("--json")
+    rows = json.loads(str([event for event in events if event["t"] == "slash.result"][0]["stdout"]))
+    assert rows[0]["name"] == "helper" and rows[0]["command"] == command
+    assert rows[0]["tools"][0]["name"] == "mcp__helper__echo_text"
+    assert rows[0]["tools"][0]["risk"] == "exec"
+    assert rows[0]["session"] == "open"
+    mcp.close_all()
