@@ -16,7 +16,7 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -112,6 +112,9 @@ _TRANSPORT_ERRORS = (TimeoutError, ConnectionError, http.client.HTTPException, O
 # cassette file; KRAKEN_CASSETTE=<path> replays it with no network and no key.
 RECORD_ENV = "KRAKEN_RECORD"
 CASSETTE_ENV = "KRAKEN_CASSETTE"
+# KRAKEN_MODEL=<name> swaps the active provider's model for this run only; the
+# slash /model does the same for the rest of a session.
+MODEL_ENV = "KRAKEN_MODEL"
 
 
 @dataclass(frozen=True)
@@ -1405,6 +1408,9 @@ def build_chain(config: Config, env: dict[str, str], home: Path | None = None) -
     if cassette:
         return [CassetteProvider.from_path(Path(cassette))]
     specs = resolve_specs(config, active=override or None)
+    model_override = env.get(MODEL_ENV, "").strip()
+    if model_override and specs:
+        specs = [replace(specs[0], model=model_override), *specs[1:]]
     record = env.get(RECORD_ENV, "")
     providers: list[Provider] = []
     for spec in specs:

@@ -87,7 +87,7 @@ shows it as active.
 
 ## Skills and identity
 
-`skills/` in this repo is a bundled pack of 114 procedures, benign and
+`skills/` in this repo is a bundled pack of 118 procedures, benign and
 offensive side by side. Offensive: web recon and web exploit, API reverse, binary
 exploit, reverse engineering, Android RE and iOS bypass, mobile malware,
 C2 and implant basics, WiFi, MITM, Linux/Windows privesc, Active Directory,
@@ -246,7 +246,8 @@ kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto|w
 kraken skills list | kraken skills install [--force] [--json]
 kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback] | kraken providers remove <name>
 kraken auth login nous|muse|kiro | kraken auth status | kraken auth logout <name>
-kraken run [prompt] [--json]        one turn in-process (prompt or stdin)
+kraken run [prompt] [--json] [--provider NAME] [--model NAME]   one turn in-process
+kraken fork <session> [--turns N] [--json]    new session replaying a finished-turn prefix
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)
 kraken sessions [--json] [--all]    list sessions, with turn counts
 kraken replay <session> [--summary | --json]   read a journal back; never executes
@@ -368,7 +369,14 @@ Every tool call goes through one wrapper and one record.
 - **Providers at runtime.** `/providers` lists the chain over the wire,
   `/provider <name>` switches the active table for the session (the chain
   must build first; a failed switch changes nothing), and the same switch is
-  `provider.switch` in the journal.
+  `provider.switch` in the journal. `/model <name>` does the same for the
+  model on the active provider (`provider.model` in the journal);
+  `kraken run --model NAME` or `KRAKEN_MODEL=NAME` applies it to one run.
+- **Fork.** `kraken fork <session> [--turns N]` writes a new session whose
+  journal carries a prefix of the source (cut only after a `turn.end`, so a
+  fork never starts mid-turn), its own hash chain, and a `session.forked`
+  record naming the source. The source is untouched; `--turns 0` gives an
+  empty fork that still records where it came from.
 - **Taint.** A tool that declares `taint_origin` (fetch, web search, browser)
   marks the session. From then on every call asks, even in `auto`, and the
   flag survives a restart by replaying `taint.set`/`taint.clear` from the

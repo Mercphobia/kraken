@@ -241,8 +241,9 @@ def test_every_subcommand_in_the_plan_exists() -> None:
     # `config` prints the resolved config; `cron` is the scheduler's side of
     # the plan's promise that cron runs fixed commands (docs/11, M7); `setup`
     # is the first-run half of bootstrap: config.toml and IDENTITY.md written
-    # and loaded back before the user meets the engine.
-    assert names == plan | {"config", "cron", "setup", "skills", "providers", "auth"}
+    # and loaded back before the user meets the engine. `fork` branches a
+    # session from a prefix of another's journal (never mid-turn).
+    assert names == plan | {"config", "cron", "setup", "skills", "providers", "auth", "fork"}
     assert plan <= names
 
 

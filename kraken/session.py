@@ -136,6 +136,39 @@ class SessionStore:
         )
         return session
 
+    def fork(self, source_id: str, turns: int | None = None) -> Session:
+        """New session that carries a prefix of `source_id`'s journal.
+
+        The cut lands after a `turn.end`, so a fork never starts mid-turn:
+        `turns` keeps the first N finished turns, None keeps every finished
+        turn. Records are re-appended to a fresh journal (its own hash chain)
+        and a `session.forked` record names the source, so verify and replay
+        treat the fork as the ordinary session it is. The source is untouched.
+        """
+        source = self.get(source_id)
+        records = self.journal_for(source_id).read_all()
+        cut = 0
+        completed = 0
+        for index, record in enumerate(records):
+            if record.kind != "turn.end":
+                continue
+            if turns is not None and completed >= turns:
+                break
+            completed += 1
+            cut = index + 1
+            if turns is not None and completed >= turns:
+                break
+        kept = completed if turns is None else min(turns, completed)
+        session = self.create(cwd=source.cwd)
+        journal = self.journal_for(session.id)
+        journal.append(
+            "session.forked",
+            {"from": source_id, "turns": kept, "records": max(0, cut - 1)},
+        )
+        for record in records[1:cut]:
+            journal.append(record.kind, record.payload)
+        return self.load(session.id)
+
     def get(self, session_id: str) -> Session:
         if not (self.root / f"{session_id}.ndjson").exists():
             raise KeyError(f"unknown session {session_id!r}")

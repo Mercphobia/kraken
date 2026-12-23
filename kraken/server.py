@@ -899,6 +899,41 @@ class StdioServer:
                             )
                 self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
             return
+        if command == "model":
+            # Switch the model on the active provider for the rest of this
+            # session (the provider's base_url, key and kind stay put). The
+            # chain has to build with the new name before the switch is kept.
+            if self.config is None or self._loop is None:
+                self.emit(wire.slash_result(False, 2, stderr="model: engine not wired"))
+                return
+            words = args.strip().split()
+            wanted = words[0] if words else ""
+            if not wanted:
+                self.emit(wire.slash_result(False, 2, stderr="model: usage: /model <name>"))
+                return
+            previous = str(self.config.get("provider.model") or "")
+            if previous == wanted:
+                self.emit(wire.slash_result(True, 0, stdout=f"model: already on {wanted}"))
+                return
+            from kraken.provider import build_chain
+
+            home = self.home if self.home is not None else config_home()
+            env = {**os.environ, "KRAKEN_MODEL": wanted}
+            try:
+                chain = build_chain(self.config, env, home=home)
+            except ProviderError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"model: {error}"))
+                return
+            self.provider = chain[0]
+            self._loop.provider = chain[0]
+            self._loop.fallbacks = chain[1:]
+            self.model = chain[0].model
+            if self._journal is not None:
+                self._journal.append(
+                    "provider.model", {"from": previous, "to": wanted, "turn": None}
+                )
+            self.emit(wire.slash_result(True, 0, stdout=f"model: {previous} -> {wanted}"))
+            return
         if command == "untaint":
             # Only the user clears taint. The model has no tool for this, and
             # the record says who did it: `taint.clear` with no tool or call.

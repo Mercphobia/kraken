@@ -414,10 +414,13 @@ def run_command(args, out=None, err=None) -> int:
 
     home = Path(args.home) if getattr(args, "home", None) else config_home()
     try:
+        environment = dict(os.environ)
+        if getattr(args, "model", None):
+            environment["KRAKEN_MODEL"] = str(args.model)
         result = run_once(
             text,
             home,
-            env=dict(os.environ),
+            env=environment,
             provider_name=getattr(args, "provider", None),
         )
     except (ConfigError, ProviderError) as error:

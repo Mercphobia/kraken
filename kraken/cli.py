@@ -398,6 +398,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=False)
 
+    fork = sub.add_parser("fork", help="new session from a prefix of another session")
+    fork.add_argument("session")
+    fork.add_argument("--turns", type=int, default=None, help="keep only the first N finished turns")
+    fork.add_argument("--json", action="store_true")
+    fork.set_defaults(func=run_fork)
+
     sessions = sub.add_parser("sessions", help="list sessions")
     sessions.add_argument("--json", action="store_true")
     sessions.add_argument(
@@ -527,6 +533,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true")
     # One turn on a named [providers.<name>] table instead of the active one.
     run.add_argument("--provider", default=None, metavar="NAME")
+    run.add_argument(
+        "--model", default=None, metavar="NAME", help="override the active provider's model for this run"
+    )
     run.set_defaults(func=run_prompt)
 
     return parser
@@ -691,6 +700,33 @@ def run_setup(args) -> int:
             print("  kraken doctor")
             print('  kraken run "hello"')
     return 0
+
+
+def run_fork(args) -> int:
+    """`kraken fork <session> [--turns N]`: a new session replaying a prefix.
+
+    The cut is always after a finished turn; the new journal has its own chain
+    and a session.forked record naming the source. The source is untouched.
+    """
+    from kraken.clock import SystemClock
+    from kraken.journal import JournalError
+    from kraken.session import SessionStore
+
+    home = _home(args)
+    if args.turns is not None and args.turns < 0:
+        print("fork: --turns must be 0 or more", file=sys.stderr)
+        return EXIT_BAD_CALL
+    store = SessionStore(home / "sessions", SystemClock())
+    try:
+        session = store.fork(args.session, turns=args.turns)
+    except (KeyError, JournalError) as error:
+        print(f"fork: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    if getattr(args, "json", False):
+        print(json.dumps({"session": session.id, "from": args.session}))
+    else:
+        print(f"session: {session.id} (forked from {args.session})")
+    return EXIT_OK
 
 
 def run_auth(args) -> int:
