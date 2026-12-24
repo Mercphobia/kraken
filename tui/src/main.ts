@@ -77,6 +77,7 @@ export function spawnEngine(argv: string[]): Engine {
 }
 
 function plainLine(line: Line): string {
+  if (line.prefix !== undefined && line.prefix !== "") return `${line.prefix}${line.text}`;
   if (line.band === true) return line.role === "user" ? `> ${line.text}` : `  ${line.text}`;
   return line.text;
 }
@@ -190,6 +191,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
       streamingCursor: ui.transcript.streaming ? (glyphs.spinner === "*" ? "_" : "\u258c") : "",
+      streamingPrefix: glyphs.blockMark,
       working: ui.busy ? "working" : "",
       spinner: spinnerAt(ui.now, glyphs.spinner),
       placeholder: placeholderFor(caps.width, glyphs),

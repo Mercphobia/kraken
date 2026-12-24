@@ -32,6 +32,13 @@ export type Glyphs = {
   // Kraken logo, two lines of half-block pixel art (8 cells wide). Empty in
   // ASCII: the wordmark in the startup block is the logo there.
   logo: string[];
+  // Transcript marks, Claude Code shape but in glyphs the DejaVu/Termux font
+  // actually has: U+25CF dot and U+21B3 corner are one cell there, while the
+  // Claude originals U+23FA and U+23BF would be tofu boxes.
+  welcomeMark: string;
+  userMark: string;
+  blockMark: string;
+  resultMark: string;
 };
 
 export const UNICODE_GLYPHS: Glyphs = {
@@ -53,6 +60,10 @@ export const UNICODE_GLYPHS: Glyphs = {
   //   #.####.#
   //   #.#..#.#
   logo: [" \u2584\u2588\u2588\u2588\u2588\u2584 ", "\u2588 \u2588\u2580\u2580\u2588 \u2588"],
+  welcomeMark: "\u273b ",
+  userMark: "> ",
+  blockMark: "\u25cf ",
+  resultMark: "  \u21b3 ",
 };
 
 export const ASCII_GLYPHS: Glyphs = {
@@ -69,6 +80,10 @@ export const ASCII_GLYPHS: Glyphs = {
   spinner: "*",
   sep: "|",
   logo: [],
+  welcomeMark: "* ",
+  userMark: "> ",
+  blockMark: "* ",
+  resultMark: "  | ",
 };
 
 // A glyph table is only usable when the terminal said UTF-8 and is not the

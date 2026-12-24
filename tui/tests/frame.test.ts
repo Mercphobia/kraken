@@ -68,7 +68,20 @@ test("the footer is the last row and the editor sits above it", () => {
   assert.equal(frame.line(1).trimEnd(), "c");
   assert.equal(frame.line(2).trimEnd(), "d");
   assert.equal(frame.line(3).trimEnd(), ">");
+  // caps is 20 columns wide here: the shortcut hint only appears when there
+  // is room beside the status text (see the wide-footer test below).
   assert.equal(frame.line(4).trimEnd(), "TAINTED");
+});
+
+test("a wide footer shows the shortcut hint on the right", () => {
+  const wide: Caps = { ...caps, width: 80, height: 5 };
+  const frame = buildFrame(
+    { lines: [], input: "", cursor: 0, status: "approval: ask", glyphs: ASCII_GLYPHS },
+    wide,
+  );
+  const footer = frame.line(4).trimEnd();
+  assert.ok(footer.startsWith("approval: ask"), footer);
+  assert.ok(footer.endsWith("? for shortcuts"), footer);
 });
 
 test("no status means no row is spent on it", () => {
@@ -219,4 +232,28 @@ test("the spinner glyph can be overridden and a streaming cursor is appended", (
     caps,
   );
   assert.equal(streamed.line(0).trimEnd(), "coming_");
+});
+
+test("a prefixed line hangs its wrapped rows under the text", () => {
+  const tall: Caps = { ...caps, height: 10, width: 24 };
+  const frame = buildFrame(
+    {
+      lines: [{ text: "123456789012345678901234567890", role: "text", prefix: "> " }],
+      input: "",
+      cursor: 0,
+      glyphs: ASCII_GLYPHS,
+    },
+    tall,
+  );
+  assert.equal(frame.line(0).trimEnd(), "> 1234567890123456789012");
+  assert.equal(frame.line(1).trimEnd(), "  34567890");
+});
+
+test("a narrow footer keeps its facts and drops the shortcut hint", () => {
+  const narrow: Caps = { ...caps, width: 46, height: 10 };
+  const frame = buildFrame(
+    { lines: [], input: "", cursor: 0, status: "stdio | approval: ask", glyphs: ASCII_GLYPHS },
+    narrow,
+  );
+  assert.ok(!frame.line(9).includes("? for shortcuts"), frame.line(9));
 });

@@ -13,8 +13,10 @@ import { UNICODE_GLYPHS } from "../src/glyphs.ts";
 test("a full turn renders ready, prompt, then the streamed answer", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" });
-  assert.equal(t.lines[0].text, "kraken v0.1.0");
-  assert.ok(t.lines.some((line) => line.text === "  echo"), "model is listed");
+  assert.equal(t.lines[0].role, "title");
+  assert.ok(t.lines[0].text.endsWith("Welcome to Kraken!"), t.lines[0].text);
+  assert.ok(t.lines.some((line) => line.text.includes("kraken v0.1.0")), "version is listed");
+  assert.ok(t.lines.some((line) => line.text.includes("echo")), "model is listed");
   const afterReady = t.lines.length;
   t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "hello" });
   t = applyEvent(t, { t: "delta", turn: "t1", text: "Hello " });
@@ -25,9 +27,10 @@ test("a full turn renders ready, prompt, then the streamed answer", () => {
   assert.equal(t.streaming, "");
   const tail = t.lines.slice(-2);
   assert.deepEqual(tail.map((line) => line.text), ["hello", "Hello world"]);
-  assert.equal(tail[0].role, "user");
-  assert.equal(tail[0].band, true);
+  assert.equal(tail[0].role, "userLine");
+  assert.equal(tail[0].prefix, "> ");
   assert.equal(tail[1].role, "text");
+  assert.equal(tail[1].prefix, "* ");
 });
 
 test("turn.end falls back to the answer when nothing streamed", () => {
@@ -43,11 +46,12 @@ test("tool call and result lines carry name, summary, and outcome role", () => {
   t = applyEvent(t, { t: "tool.result", call_id: "c2", ok: false, text: "denied", ms: 1 });
   assert.equal(t.lines[0].text, "read a.txt");
   assert.equal(t.lines[0].role, "tool");
-  assert.equal(t.lines[0].band, true);
+  assert.equal(t.lines[0].prefix, "* ");
   assert.equal(t.lines[1].text, "contents");
-  assert.equal(t.lines[1].role, "tool");
-  assert.equal(t.lines[1].band, true);
+  assert.equal(t.lines[1].role, "dim");
+  assert.equal(t.lines[1].prefix, "  | ");
   assert.equal(t.lines[2].role, "toolError");
+  assert.equal(t.lines[2].prefix, "  | ");
 });
 
 test("approval, error, budget, and slash results render as lines", () => {
@@ -76,7 +80,7 @@ test("a dead stream's fragment does not leak into the next turn", () => {
   t = applyEvent(t, { t: "turn.start", turn: "t2", prompt: "q2" });
   assert.equal(t.streaming, "");
   t = applyEvent(t, { t: "turn.end", turn: "t2", answer: "clean answer", ms: 1 });
-  assert.deepEqual(t.lines.at(-1), { text: "clean answer", role: "text" });
+  assert.deepEqual(t.lines.at(-1), { text: "clean answer", role: "text", prefix: "* " });
 });
 
 test("a fatal error keeps the detail that says how to fix it", () => {
@@ -129,18 +133,12 @@ test("the startup block lists the session, model, and harness modes", () => {
   assert.deepEqual(
     t.lines.map((line) => line.text),
     [
-      "kraken v0.1.0",
-      "escape interrupt | ctrl+c clear/exit | / commands | ctrl+p keys",
-      "",
-      "[Session]",
-      "  s1",
-      "[Model]",
-      "  echo",
-      "[Harness]",
-      "  approval: auto | isolation: none",
+      "* Welcome to Kraken!",
+      "  kraken v0.1.0 | session s1 | echo | approval: auto | isolation: none",
+      "  / commands | @ files | ! shell | ctrl+p keys | esc cancels",
     ],
   );
-  assert.equal(t.lines[3].role, "section");
+  assert.equal(t.lines[0].role, "title");
 });
 
 test("a summary that already names the tool is not prefixed twice", () => {
@@ -160,5 +158,6 @@ test("the startup block opens with the logo the glyph table carries", () => {
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }, UNICODE_GLYPHS);
   assert.equal(t.lines[0].role, "logo");
   assert.equal(t.lines[1].role, "logo");
-  assert.equal(t.lines[2].text, "kraken v0.1.0");
+  assert.equal(t.lines[2].text, "\u273b Welcome to Kraken!");
+  assert.ok(t.lines[3].text.includes("kraken v0.1.0"));
 });

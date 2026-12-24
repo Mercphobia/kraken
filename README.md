@@ -308,30 +308,40 @@ Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
 plain line mode otherwise (pipes, CI, `TERM=dumb`). Both render the same
 transcript lines; plain mode never emits an escape sequence.
 
-Frame layout, top to bottom (pi-style):
+Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
 
 ```
- kraken v0.1.0                        startup block: version, keys, then sections
- escape interrupt | ctrl+c ...        [Session] [Model] [Harness], indented values
- ...transcript...                     plain lines, plus full-width bands:
-  a user prompt                       slate band, text inset one column
-  read: {"path": "..."}               dark band for a tool call and its result
-  half an answer streaming in         dim italic until turn.end commits it
- working ----------------------------   spinner + rule, only while a turn runs
+   [kraken logo: two lines of half-block pixel art, UTF-8 only]
+ * Welcome to Kraken!                  starred greeting (U+273B)
+   kraken v0.1.0 . session stdio . model . approval: ask . isolation: none
+   / commands . @ files . ! shell . ctrl+p keys . esc cancels
+ > write a greeting                    user prompt, bold, "> " mark
+ (dot) Done -- I wrote hello.py...     assistant block, wraps hang under the text
+ (dot) read: {"path": "hello.py"}       tool call (same dot, tool style)
+   (corner) Hello, world!              tool result, indented corner, dim
+ (dot) half an answer (block cursor)   streaming, dim italic until turn.end
+ * working ------------------------     spinner + rule, only while a turn runs
  +----------------------------------+
- | > draft                          |  editor box (one row on short terminals)
+ | > Ask anything . / commands...   |  editor box (one row on short terminals)
  +----------------------------------+
- stdio | approval: ask | isolation: none | tokens left: 880 | TAINTED | model
+ stdio . approval: ask . isolation: none . tokens left: 880 . gpt-test   ? for shortcuts
 ```
 
-- **Startup block**: the kraken logo (two lines of half-block pixel art in
-  UTF-8; the wordmark alone in ASCII), version, the keys that matter first,
-  then `[Session]`, `[Model]`, `[Harness]` sections in the bracketed style.
-- **Transcript**: user prompts and tool calls/results are full-width tinted
-  bands instead of prefix markers; long lines wrap to the width, and a line
-  that starts with a marker (`+`, `-`, a space) wraps under its own text.
-  Streaming deltas are drawn dim italic while they arrive; a cancelled turn
-  drops them.
+- **Welcome block**: logo, `Welcome to Kraken!` with its star, one dim line of
+  session facts (version, session, model, approval, isolation) and one of keys.
+  Plain mode has no footer, so the facts ride in the welcome for both clients.
+- **Transcript markers**, chosen from glyphs the DejaVu/Termux font actually
+  has -- U+25CF dot and U+21B3 corner; Claude Code's U+23FA and U+23BF are
+  tofu there: `> ` for the user, a dot for an assistant block or a tool call,
+  an indented corner for a tool result (dim on success, red on error). Wrapped
+  rows hang under the text, not under the mark. ASCII terminals get `* ` and
+  `  | `.
+- **Adaptive layout**: the size comes from `stdout.columns/rows`, then
+  `stty size`, then `COLUMNS/LINES`, then 80x24; a resize (SIGWINCH) clears
+  and repaints. Under 60 columns the placeholder shortens to
+  `Ask anything  (/ @ !)`, the footer drops the model name and token count
+  before approval or TAINTED, and the `? for shortcuts` hint only appears when
+  there is room beside the status.
 - **Working line**: spinner, `working`, and a rule while a turn is running.
   `Esc` cancels the running turn (pi's "escape interrupt").
 - **`!command`**: a line starting with `!` runs through the engine's audited

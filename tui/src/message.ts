@@ -13,9 +13,12 @@ import type { WireEvent } from "./wire.ts";
 
 export type { WireEvent } from "./wire.ts";
 
-// `band` draws the line on a full-width tinted row (a user prompt, a tool
-// call/result): the block is the marker, so no ">" prefix is needed.
-export type Line = { text: string; role: Role; band?: boolean };
+// `band` draws the line on a full-width tinted row; `prefix` puts a mark in
+// front of the text ("> " for the user, a dot for an assistant block, an
+// indented corner for a tool result) and hangs further wraps under it. The
+// transcript uses prefixes now (Claude Code shape); bands remain for tinted
+// rows elsewhere.
+export type Line = { text: string; role: Role; band?: boolean; prefix?: string };
 
 export type Transcript = { lines: Line[]; streaming: string };
 
@@ -23,13 +26,22 @@ export function createTranscript(): Transcript {
   return { lines: [], streaming: "" };
 }
 
-export function pushLines(transcript: Transcript, text: string, role: Role, band = false): Line[] {
+export function pushLines(
+  transcript: Transcript,
+  text: string,
+  role: Role,
+  style: { band?: boolean; prefix?: string } = {},
+): Line[] {
   if (text === "") return transcript.lines;
+  const prefix = style.prefix ?? "";
+  const hang = " ".repeat(prefix.length);
   return [
     ...transcript.lines,
-    ...text
-      .split("\n")
-      .map((line) => (band ? { text: line, role, band: true } : { text: line, role })),
+    ...text.split("\n").map((line, index) => {
+      const base: Line = { text: line, role, ...(style.band ? { band: true } : {}) };
+      if (prefix !== "") base.prefix = index === 0 ? prefix : hang;
+      return base;
+    }),
   ];
 }
 
@@ -46,31 +58,27 @@ export function applyEvent(
 ): Transcript {
   switch (event.t) {
     case "ready": {
-      // A startup block instead of one line: version, the keys that matter
-      // first, then the loaded facts in bracketed sections (the shape a Pi
-      // session opens with). Plain mode has no footer, so approval and
-      // isolation ride in the Harness section for both clients.
-      const lines: Line[] = [
-        ...glyphs.logo.map((text) => ({ text, role: "logo" as const })),
-        { text: `kraken v${event.version}`, role: "title" },
-        { text: "escape interrupt | ctrl+c clear/exit | / commands | ctrl+p keys", role: "dim" },
-        { text: "", role: "dim" },
-        { text: "[Session]", role: "section" },
-        { text: `  ${event.session}`, role: "dim" },
-        { text: "[Model]", role: "section" },
-        { text: `  ${event.model}`, role: "dim" },
-      ];
-      const harness: string[] = [];
+      // A welcome block in the shape Claude Code opens with: a starred
+      // greeting, then the facts of this session on one dim line and the keys
+      // on the next. Plain mode has no footer, so approval and isolation ride
+      // in the facts for both clients.
+      const sep = ` ${glyphs.sep} `;
+      const facts: string[] = [`kraken v${event.version}`];
+      if (event.session !== "") facts.push(`session ${event.session}`);
+      if (event.model !== "") facts.push(event.model);
       if (event.approval !== undefined && event.approval !== "") {
-        harness.push(`approval: ${event.approval}`);
+        facts.push(`approval: ${event.approval}`);
       }
       if (event.isolation !== undefined && event.isolation !== "") {
-        harness.push(`isolation: ${event.isolation}`);
+        facts.push(`isolation: ${event.isolation}`);
       }
-      if (harness.length > 0) {
-        lines.push({ text: "[Harness]", role: "section" });
-        lines.push({ text: `  ${harness.join(" | ")}`, role: "dim" });
-      }
+      const keys = ["/ commands", "@ files", "! shell", "ctrl+p keys", "esc cancels"];
+      const lines: Line[] = [
+        ...glyphs.logo.map((text) => ({ text, role: "logo" as const })),
+        { text: `${glyphs.welcomeMark}Welcome to Kraken!`, role: "title" },
+        { text: `  ${facts.join(sep)}`, role: "dim" },
+        { text: `  ${keys.join(sep)}`, role: "dim" },
+      ];
       return { ...transcript, lines: [...transcript.lines, ...lines] };
     }
     case "turn.start":
@@ -80,7 +88,7 @@ export function applyEvent(
       return {
         ...transcript,
         streaming: "",
-        lines: pushLines(transcript, event.prompt, "user", true),
+        lines: pushLines(transcript, event.prompt, "userLine", { prefix: glyphs.userMark }),
       };
     case "delta":
       return { ...transcript, streaming: transcript.streaming + event.text };
@@ -95,17 +103,24 @@ export function applyEvent(
       // Prefer what actually streamed; the answer field is the fallback
       // for engines that never stream.
       const text = transcript.streaming !== "" ? transcript.streaming : event.answer;
-      return { lines: pushLines(transcript, text, "text"), streaming: "" };
+      return {
+        lines: pushLines(transcript, text, "text", { prefix: glyphs.blockMark }),
+        streaming: "",
+      };
     }
     case "tool.call":
       return {
         ...transcript,
-        lines: pushLines(transcript, toolLine(event.name, event.summary), "tool", true),
+        lines: pushLines(transcript, toolLine(event.name, event.summary), "tool", {
+          prefix: glyphs.blockMark,
+        }),
       };
     case "tool.result":
       return {
         ...transcript,
-        lines: pushLines(transcript, event.text, event.ok ? "tool" : "toolError", true),
+        lines: pushLines(transcript, event.text, event.ok ? "dim" : "toolError", {
+          prefix: glyphs.resultMark,
+        }),
       };
     case "approval.request":
       return {

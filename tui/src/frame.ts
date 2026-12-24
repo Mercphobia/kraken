@@ -52,6 +52,9 @@ export type FrameInput = {
   // Drawn after the streaming fragment as a cursor (the answer is still
   // arriving); empty draws nothing.
   streamingCursor?: string;
+  // Mark in front of the streaming text, so a reply being written looks like
+  // the block it becomes when turn.end commits it.
+  streamingPrefix?: string;
   // Glyph table; the default is the ASCII one so tests do not depend on a
   // locale (the client passes glyphsFor(caps)).
   glyphs?: Glyphs;
@@ -116,7 +119,13 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
     // clipped at the right edge, and the row budget counts wrapped rows.
     const streaming: Line[] = hasText(frame.streaming)
       ? wrapped(
-          [{ text: frame.streaming + (frame.streamingCursor ?? ""), role: "working" }],
+          [
+            {
+              text: frame.streaming + (frame.streamingCursor ?? ""),
+              role: "working",
+              prefix: frame.streamingPrefix,
+            },
+          ],
           caps.width,
         )
       : [];
@@ -222,13 +231,20 @@ function drawFooter(screen: ScreenBuffer, y: number, status: string, caps: Caps)
   const index = status.indexOf(marker);
   if (index < 0) {
     screen.writeText(0, y, status, styleFor("dim", caps));
-    return;
+  } else {
+    const before = status.slice(0, index);
+    screen.writeText(0, y, before, styleFor("dim", caps));
+    const x = stringWidth(before);
+    screen.writeText(x, y, marker, styleFor("warn", caps));
+    screen.writeText(x + marker.length, y, status.slice(index + marker.length), styleFor("dim", caps));
   }
-  const before = status.slice(0, index);
-  screen.writeText(0, y, before, styleFor("dim", caps));
-  const x = stringWidth(before);
-  screen.writeText(x, y, marker, styleFor("warn", caps));
-  screen.writeText(x + marker.length, y, status.slice(index + marker.length), styleFor("dim", caps));
+  // The Claude Code footer hint, right-aligned, only when the status text left
+  // room for it: a narrow phone footer keeps its facts and loses the hint.
+  const hint = "? for shortcuts";
+  const hintX = caps.width - hint.length - 1;
+  if (caps.width >= 60 && hintX >= stringWidth(status) + 2) {
+    screen.writeText(hintX, y, hint, styleFor("dim", caps));
+  }
 }
 
 // A framed block fits the rows it is given: header first, footer last, body
@@ -260,6 +276,19 @@ export function wrapped(lines: Line[], width: number): Line[] {
   for (const line of lines) {
     if (line.text === "") {
       out.push(line);
+      continue;
+    }
+    if (line.prefix !== undefined && line.prefix !== "") {
+      // The mark stays on the first row; wrapped rows hang under the text.
+      const markWidth = stringWidth(line.prefix);
+      const { rows } = wrap(line.text, Math.max(1, width - markWidth));
+      rows.forEach((piece, index) => {
+        out.push({
+          text: `${index === 0 ? line.prefix : " ".repeat(markWidth)}${piece}`,
+          role: line.role,
+          ...(line.band ? { band: true } : {}),
+        });
+      });
       continue;
     }
     if (line.band) {
