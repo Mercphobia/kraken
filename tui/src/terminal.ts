@@ -47,6 +47,17 @@ function sttySize(): { rows: number; cols: number } | null {
   }
 }
 
+function streamSize(): { rows: number; cols: number } | null {
+  // Node reads TIOCGWINSZ when it makes stdout a tty stream; on Termux this is
+  // the only size probe that needs neither /dev/tty nor `stty`.
+  const out = process.stdout as { columns?: number; rows?: number };
+  const cols = out.columns;
+  const rows = out.rows;
+  return typeof cols === "number" && typeof rows === "number" && cols > 0 && rows > 0
+    ? { rows, cols }
+    : null;
+}
+
 function hasCommand(name: string, env: Record<string, string | undefined>): boolean {
   const path = env.PATH ?? "";
   for (const dir of path.split(delimiter)) {
@@ -68,6 +79,7 @@ export function gatherProbes(): Probes {
     stdoutTTY: process.stdout.isTTY ?? false,
     ttyInitOk: ttyInitWorks(),
     sttySize: sttySize(),
+    streamSize: streamSize(),
     env,
     platform: process.platform,
     commands: {

@@ -111,3 +111,61 @@ def test_frame_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
             proc.kill()
             proc.wait(timeout=5)
         os.close(master)
+
+
+def test_a_resize_clears_and_repaints_the_frame(tmp_path: Path) -> None:
+    """Termux shrinks the pty when the soft keyboard opens (and widens it when
+    it closes). The client must notice SIGWINCH/`resize`, clear the stale
+    frame and repaint at the new width instead of wrapping every row."""
+    home = config_home(tmp_path / "kh")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    env = {
+        **os.environ,
+        "TERM": "xterm-256color",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "KRAKEN_HOME": str(home),
+        "KRAKEN_PROVIDER": "echo",
+        "KRAKEN_TEST_KEY": "test-key",
+    }
+    def give_ctty() -> None:
+        # A real controlling terminal: the kernel sends SIGWINCH to the
+        # foreground process group when the window size changes, which is what
+        # Node turns into the stream's "resize" event.
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    proc = subprocess.Popen(
+        [
+            "node",
+            str(REPO / "tui" / "src" / "main.ts"),
+            "--",
+            sys.executable,
+            "-m",
+            "kraken.cli",
+            "--stdio",
+        ],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=env,
+        cwd=str(tmp_path),
+        close_fds=True,
+        preexec_fn=give_ctty,
+    )
+    os.close(slave)
+    try:
+        opening = read_until(master, b"isolation:", 20)
+        assert b"isolation:" in opening, opening[-2000:]
+        # A narrow phone-shaped terminal: 46 columns instead of 80.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 46, 0, 0))
+        repaint = read_until(master, b"\x1b[2J", 10)
+        assert b"\x1b[2J" in repaint, repaint[-2000:]
+        os.write(master, b"\x03")
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        os.close(master)

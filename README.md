@@ -293,6 +293,12 @@ scripts/run-tui.sh                  # picks node tui/src/main.ts, with the right
 node tui/src/main.ts -- .venv/bin/kraken --stdio
 ```
 
+The TUI takes its size from the tty stream itself (`stdout.columns/rows`),
+then `stty size`, then `COLUMNS/LINES`, then 80x24 -- on Termux `/dev/tty` can
+be refused while the stream knows the real size. A `resize` (SIGWINCH, e.g.
+the soft keyboard opening) re-probes, clears and repaints at the new width
+instead of wrapping the stale frame.
+
 `scripts/run-tui.sh` exists for Termux: its nodejs package can be Node 22.x
 where type stripping needs `--experimental-strip-types` until 22.18; the
 launcher reads `node --version` and adds the flag (or refuses with the exact

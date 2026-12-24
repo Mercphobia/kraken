@@ -33,6 +33,11 @@ export type Probes = {
   // `stty size < /dev/tty` output, or null when /dev/tty is absent or stty
   // failed. Rows first: that is the order stty prints.
   sttySize: { rows: number; cols: number } | null;
+  // process.stdout.columns/rows when stdout is a terminal. Preferred over
+  // sttySize: it needs no /dev/tty open and no stty binary -- on Termux the
+  // open can be refused, and an 80x24 guess on a 45-column phone terminal
+  // wraps every row into mush.
+  streamSize?: { rows: number; cols: number } | null;
   env: Record<string, string | undefined>;
   // process.platform, injected so an Android result can be faked on Linux.
   platform: string;
@@ -66,10 +71,11 @@ export function detectCaps(probes: Probes): Caps {
     tier = "ioctl";
   }
 
-  // why: 80x24 is the plan's floor (docs/03-platform.md, detection step 3) --
-  // the size a pipe with no other information is assumed to be.
-  const width = probes.sttySize?.cols ?? positiveInt(env.COLUMNS) ?? 80;
-  const height = probes.sttySize?.rows ?? positiveInt(env.LINES) ?? 24;
+  // The tty stream's own numbers first, then `stty size`, then the env, then
+  // the 80x24 floor (docs/03-platform.md, detection step 3).
+  const size = probes.streamSize ?? probes.sttySize;
+  const width = size?.cols ?? positiveInt(env.COLUMNS) ?? 80;
+  const height = size?.rows ?? positiveInt(env.LINES) ?? 24;
 
   const isTermux =
     env.TERMUX_VERSION !== undefined || (env.PREFIX ?? "").includes("com.termux");

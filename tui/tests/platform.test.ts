@@ -57,6 +57,34 @@ test("a failed tty open falls to ioctl when stty still answers", () => {
   assert.equal(caps.height, 24);
 });
 
+test("the stream's own size wins over stty and the env (the Termux case)", () => {
+  const from_stream = detectCaps(
+    probes({
+      stdinTTY: true,
+      stdoutTTY: true,
+      ttyInitOk: true,
+      sttySize: null,
+      streamSize: { rows: 30, cols: 46 },
+      env: { TERM: "xterm-256color", LANG: "en_US.UTF-8", COLUMNS: "80", LINES: "24" },
+    }),
+  );
+  assert.equal(from_stream.tier, "tty");
+  assert.equal(from_stream.width, 46);
+  assert.equal(from_stream.height, 30);
+
+  const beats_stty = detectCaps(
+    probes({
+      stdinTTY: true,
+      stdoutTTY: true,
+      ttyInitOk: true,
+      sttySize: { rows: 24, cols: 80 },
+      streamSize: { rows: 31, cols: 52 },
+    }),
+  );
+  assert.equal(beats_stty.width, 52);
+  assert.equal(beats_stty.height, 31);
+});
+
 test("one non-tty stream is enough to leave the tty tier", () => {
   const caps = detectCaps(
     probes({ stdinTTY: true, stdoutTTY: false, ttyInitOk: true, sttySize: { rows: 24, cols: 80 } }),

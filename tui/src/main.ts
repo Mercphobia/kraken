@@ -144,7 +144,8 @@ export async function runPlainClient(
   return outcome.code ?? 1;
 }
 
-async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number> {
+async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<number> {
+  let caps = initialCaps;
   const glyphs = glyphsFor(caps);
   const raw = openRawTerminal();
   if (raw === null) return runPlainClient(engineArgv, process.stdin, process.stdout);
@@ -201,6 +202,20 @@ async function runFrameClient(engineArgv: string[], caps: Caps): Promise<number>
     process.stdout.write(diff(prev, frame, caps) + `\x1b[${pos.y + 1};${pos.x + 1}H`);
     prev = frame;
   };
+  // Termux resizes the pty when the soft keyboard opens or closes, and any
+  // terminal can be resized at any time. Re-probe the size, clear the old
+  // frame and repaint at the new width; without this every row wraps into the
+  // wrong place until the client is restarted.
+  const onResize = () => {
+    const next = detectCaps(gatherProbes());
+    if (next.width === caps.width && next.height === caps.height) return;
+    caps = next;
+    prev = null;
+    if (stopped) return;
+    process.stdout.write("\x1b[2J\x1b[H");
+    render();
+  };
+  process.stdout.on("resize", onResize);
   // The working spinner cycles once per tick group: braille when the glyph
 // table is the Unicode one, plain rotation otherwise.
 const SPINNER_BRAILLE = ["\u280b", "\u2819", "\u2839", "\u2838", "\u283c", "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"];
@@ -305,6 +320,7 @@ const dispatch = (event: UiEvent | WireEvent) => {
     ]);
   } finally {
     stopped = true;
+    process.stdout.off("resize", onResize);
     clearInterval(ticker);
     raw.setRaw(false);
     process.stdout.write("\x1b[?25h\n");
