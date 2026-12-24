@@ -6,24 +6,90 @@
 # that reaches for sudo on its own is a script that installs things you did not
 # ask for.
 
+# Colours only when stdout is a terminal, TERM is not dumb, NO_COLOR is unset.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  C_RESET=$'\033[0m'
+  C_BOLD=$'\033[1m'
+  C_DIM=$'\033[2m'
+  C_STEP=$'\033[1;36m'
+  C_OK=$'\033[32m'
+  C_WARN=$'\033[33m'
+  C_ERR=$'\033[31m'
+  C_ACC=$'\033[95m'
+else
+  C_RESET='' C_BOLD='' C_DIM='' C_STEP='' C_OK='' C_WARN='' C_ERR='' C_ACC=''
+fi
+
+# Print the small wordmark at the top of an installer, with a subtitle.
+banner() {
+  [ -t 1 ] || return 0
+  [ -z "${KRAKEN_QUIET_BANNER:-}" ] || return 0
+  printf '\n%s' "$C_ACC"
+  printf '  __                  __              \n'
+  printf ' / /_____ ___________/ /__  %s%s%s\n' "$C_BOLD" "${1:-kraken}" "$C_RESET$C_ACC"
+  printf '/  %s_%s/ // / __/___/ //_/  %s%s%s\n' "'" "'" "$C_DIM" "${2:-agent harness}" "$C_RESET$C_ACC"
+  printf '/_/\_\\_,_/\__/    \_,_/            %s\n' "$C_RESET"
+}
+
 # Print one step heading, the shape every bootstrap line uses.
 step() {
-  printf '== %s ==\n' "$*"
+  printf '\n%s== %s ==%s\n' "$C_STEP" "$*" "$C_RESET"
 }
 
 # Report one fact under a step. Two-space indent keeps headings readable.
 note() {
-  printf '  %s\n' "$*"
+  printf '  %s-%s %s\n' "$C_DIM" "$C_RESET" "$*"
 }
 
 # Something the user should know but that does not stop the installation.
 warn() {
-  printf 'warning: %s\n' "$*" >&2
+  printf '%swarning:%s %s\n' "$C_WARN" "$C_RESET" "$*" >&2
 }
 
 # Something that stops the installation, with the fix on the next line.
 fail() {
-  printf 'error: %s\n' "$*" >&2
+  printf '%serror:%s %s\n' "$C_ERR" "$C_RESET" "$*" >&2
+}
+
+# bin_dir -- where user-writable commands live: $PREFIX/bin on Termux (already
+# on PATH), ~/.local/bin elsewhere.
+bin_dir() {
+  if [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]; then
+    printf '%s\n' "${PREFIX:-/data/data/com.termux/files/usr}/bin"
+  else
+    printf '%s\n' "$HOME/.local/bin"
+  fi
+}
+
+# link_command SRC NAME DESTDIR -- drop a two-line wrapper so a command works
+# from any directory after the installer finishes.
+link_command() {
+  local src="$1" name="$2" dest="$3"
+  mkdir -p "$dest"
+  cat >"$dest/$name" <<WRAPPER
+#!/usr/bin/env bash
+exec "$src" "\$@"
+WRAPPER
+  chmod +x "$dest/$name"
+  printf '%s\n' "$dest/$name"
+}
+
+# link_commands ROOT -- install the `kraken` and `kraken-tui` wrappers and
+# print where they went.
+link_commands() {
+  local root="$1" dest
+  dest="$(bin_dir)"
+  link_command "$root/.venv/bin/kraken" kraken "$dest" >/dev/null
+  link_command "$root/scripts/run-tui.sh" kraken-tui "$dest" >/dev/null
+  printf '%s\n' "$dest"
+}
+
+# ensure_on_path DIR -- warn once when DIR is not on PATH.
+ensure_on_path() {
+  case ":${PATH}:" in
+    *":$1:"*) ;;
+    *) warn "$1 is not on PATH: export PATH=\"$1:\$PATH\" and open a new shell" ;;
+  esac
 }
 
 # version_at_least HAVE NEED -- true when HAVE >= NEED, comparing dot-separated

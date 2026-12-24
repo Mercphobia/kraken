@@ -88,15 +88,19 @@ if [ "${1:-}" = "--tests" ]; then
   fi
 fi
 
-step "next steps"
-cat <<'EOF'
-  1. .venv/bin/kraken setup           config.toml + IDENTITY.md, with defaults
-     (export KRAKEN_HOME=/path/to/dir to keep them somewhere else)
-  2. export the variable named by api_key_env
-  3. .venv/bin/kraken doctor          verify the machine
-  4. .venv/bin/kraken run "hello"     one turn in-process
-     node tui/src/main.ts -- .venv/bin/kraken --stdio    the TUI
+if [ "${KRAKEN_NO_NEXT_STEPS:-}" != "1" ]; then
+  step "next steps"
+  cat <<'EOF'
+  1. source it      . .venv/bin/activate
+     or link the commands: see scripts/install-termux.sh / scripts/install-linux.sh
+  2. kraken setup   config.toml + IDENTITY.md, with defaults
+                    (export KRAKEN_HOME=/path/to/dir to keep them somewhere else)
+  3. export the variable named by api_key_env
+  4. kraken doctor  verify the machine
+  5. kraken run "hello"    one turn in-process
+     scripts/run-tui.sh     the TUI (or `kraken-tui` once linked)
   no key yet? KRAKEN_PROVIDER=echo .venv/bin/kraken run "hello"
 EOF
+fi
 
-echo "bootstrap: done"
+note "bootstrap: done"

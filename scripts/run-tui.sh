@@ -9,8 +9,8 @@
 #   scripts/run-tui.sh [engine args...]
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-source scripts/lib.sh
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/lib.sh"
 
 node_ver="$(node_version || true)"
 if [ -z "$node_ver" ]; then
@@ -29,7 +29,7 @@ else
   exit 1
 fi
 
-engine="${KRAKEN_BIN:-.venv/bin/kraken}"
+engine="${KRAKEN_BIN:-$ROOT/.venv/bin/kraken}"
 if [ ! -x "$engine" ]; then
   engine="$(command -v kraken || true)"
 fi
@@ -38,4 +38,5 @@ if [ -z "$engine" ] || [ ! -x "$engine" ]; then
   exit 1
 fi
 
-exec node ${flags[@]+"${flags[@]}"} tui/src/main.ts -- "$engine" --stdio "$@"
+# The caller's directory is the workspace: only the TUI script path is fixed.
+exec node ${flags[@]+"${flags[@]}"} "$ROOT/tui/src/main.ts" -- "$engine" --stdio "$@"

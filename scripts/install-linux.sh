@@ -29,6 +29,8 @@ case "${1:-}" in
     ;;
 esac
 
+banner "kraken install" "Linux $(uname -m)"
+
 step "platform"
 scripts/check-platform.sh || true
 
@@ -55,6 +57,22 @@ if ! cargo_bin >/dev/null; then
 fi
 
 step "bootstrap"
-./bootstrap.sh "$@"
+KRAKEN_NO_NEXT_STEPS=1 ./bootstrap.sh "$@"
 
-echo "installed: run .venv/bin/kraken doctor to verify"
+step "commands"
+dest="$(link_commands "$(pwd)")"
+note "kraken      -> $dest/kraken"
+note "kraken-tui  -> $dest/kraken-tui"
+ensure_on_path "$dest"
+
+step "next steps"
+cat <<'EOF'
+  kraken setup            config.toml + IDENTITY.md, with defaults
+  export the variable named by api_key_env
+  kraken doctor           verify the machine
+  kraken-tui              the TUI in the current directory
+EOF
+
+step "verify"
+.venv/bin/kraken --version
+note "installed: run 'kraken doctor' to verify"

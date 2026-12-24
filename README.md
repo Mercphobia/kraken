@@ -23,6 +23,19 @@ binary in `tools-rs/target/`, both inside this folder.
 ## Install
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/Mercphobia/kraken/main/install.sh | bash
+```
+
+That one line clones (or updates) the repo under `~/kraken`, runs the
+platform installer (Termux or Linux), and links `kraken` and `kraken-tui`
+into `$PREFIX/bin` on Termux (already on PATH) or `~/.local/bin` elsewhere --
+after it, `kraken --version` and `kraken-tui` work from any directory.
+Overrides: `KRAKEN_DIR`, `KRAKEN_REPO_URL`, `KRAKEN_REF`; extra args pass
+through (`... | bash -s -- --tests`).
+
+From a checkout instead:
+
+```sh
 git clone <this repo> kraken && cd kraken
 
 scripts/install-linux.sh      # measure, name what is missing, bootstrap
@@ -34,8 +47,10 @@ scripts/install-termux.sh     # pkg install python nodejs git openssh ripgrep [t
 ```
 
 `scripts/check-platform.sh` is read-only and prints what this machine is in
-Kraken's terms (os, python/node/cargo versions against the floors, terminal
-tier). The installers never run `sudo`: they name the missing package and stop
+Kraken's terms (os, python/node/cargo versions against the floors, clipboard,
+opener, termux-api, terminal tier). The installers end by linking `kraken`
+(engine) and `kraken-tui` (TUI launcher, picks the node flag per version) so
+the commands work from any directory. The installers never run `sudo`: they name the missing package and stop
 only when python3 itself is missing or too old.
 
 The bootstrap checks the versions, reuses `.venv` if it already exists,

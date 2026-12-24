@@ -34,6 +34,8 @@ if [ ! -d /data/data/com.termux ] && [ -z "${TERMUX_VERSION:-}" ]; then
   exit 1
 fi
 
+banner "kraken install" "Termux $(uname -m)"
+
 step "packages"
 pkg install -y python nodejs git openssh ripgrep
 if pkg install -y termux-api; then
@@ -53,16 +55,25 @@ step "platform"
 scripts/check-platform.sh || true
 
 step "bootstrap"
-./bootstrap.sh "$@"
+KRAKEN_NO_NEXT_STEPS=1 ./bootstrap.sh "$@"
+
+step "commands"
+dest="$(link_commands "$(pwd)")"
+note "kraken      -> $dest/kraken"
+note "kraken-tui  -> $dest/kraken-tui"
+ensure_on_path "$dest"
 
 step "next steps"
 cat <<'EOF'
-  mkdir -p $HOME/.config/kraken
-  cp config.example.toml $HOME/.config/kraken/config.toml
-  edit base_url, model, and api_key_env, then export the key variable
-  .venv/bin/kraken doctor                                     verify
-  scripts/run-tui.sh                                          the TUI (picks the node flag)
-  termux-wake-lock && scripts/run-tui.sh                      keep Android from suspending it
+  kraken setup            config.toml + IDENTITY.md, with defaults
+  edit base_url/model and export the variable named by api_key_env
+  kraken doctor           verify the machine (platform, termux, tty, provider)
+  kraken run "hello"      one turn in-process
+  kraken-tui              the TUI in the current directory
+  termux-wake-lock && kraken-tui   keep Android from suspending a long session
+  no key yet? KRAKEN_PROVIDER=echo kraken run "hello"
 EOF
 
-echo "installed: run .venv/bin/kraken doctor to verify"
+step "verify"
+.venv/bin/kraken --version
+note "installed: run 'kraken doctor' to verify"
