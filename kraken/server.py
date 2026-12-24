@@ -410,7 +410,13 @@ class StdioServer:
             if not isinstance(text, str):
                 self.emit(wire.error("wire", "prompt without text"))
                 return
-            self._prompt(text)
+            raw_images = request.fields.get("images")
+            images = (
+                [str(item) for item in raw_images]
+                if isinstance(raw_images, list) and raw_images
+                else None
+            )
+            self._prompt(text, images=images)
             return
         if request.t == "slash":
             command = request.fields.get("command")
@@ -475,7 +481,7 @@ class StdioServer:
                 pending_prompt = None
         self._history = history
 
-    def _prompt(self, text: str) -> None:
+    def _prompt(self, text: str, images: list[str] | None = None) -> None:
         turn = new_id(SystemClock().now_ms())
         with self._state_lock:
             self._turn_pending = max(0, self._turn_pending - 1)
@@ -517,7 +523,9 @@ class StdioServer:
             self._seed_history()
             started = SystemClock().now_ms()
             try:
-                result = self._loop.run(text, messages=list(self._history), turn=turn)
+                result = self._loop.run(
+                    text, messages=list(self._history), turn=turn, images=images
+                )
             except Exception as error:
                 self.emit(wire.error("engine", str(error), fatal=True))
                 self.emit(
@@ -961,6 +969,31 @@ class StdioServer:
                     "approval.mode", {"from": previous, "to": wanted, "turn": None}
                 )
             self.emit(wire.slash_result(True, 0, stdout=f"mode: {previous} -> {wanted}"))
+            return
+        if command == "image":
+            # Attach one image to a prompt in the wire: `/image <path> [text]`.
+            # The path is read and sniffed first, so a bad file fails the slash
+            # instead of starting a turn that dies before the provider answers.
+            if self._loop is None or self.provider is None:
+                self.emit(wire.slash_result(False, 2, stderr="image: engine not wired"))
+                return
+            words = args.strip().split(None, 1)
+            if not words:
+                self.emit(wire.slash_result(False, 2, stderr="image: usage: /image <path> [prompt]"))
+                return
+            path = words[0]
+            text = words[1] if len(words) > 1 else "Describe this image."
+            from kraken import images as images_mod
+
+            try:
+                images_mod.read_image(path)
+            except images_mod.ImageError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"image: {error}"))
+                return
+            self.emit(wire.slash_result(True, 0, stdout=f"image: {path}"))
+            with self._state_lock:
+                self._turn_pending += 1
+            self._prompt(text, images=[path])
             return
         if command == "undo":
             # Put back the bytes the newest write/edit replaced. One /undo per

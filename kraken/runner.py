@@ -401,6 +401,7 @@ def run_once(
     provider=None,
     approver=None,
     provider_name: str | None = None,
+    images: list[str] | None = None,
 ) -> TurnRun:
     """One prompt, one turn. Raises ConfigError/ProviderError with the real text.
 
@@ -419,7 +420,7 @@ def run_once(
     loop, journal = build_loop(
         config, home, provider, approver=approver, env=environment, fallbacks=fallbacks
     )
-    result = loop.run(prompt)
+    result = loop.run(prompt, images=images)
     return TurnRun(
         session=journal.session,
         turn=result.turn,
@@ -449,6 +450,7 @@ def run_command(args, out=None, err=None) -> int:
             home,
             env=environment,
             provider_name=getattr(args, "provider", None),
+            images=getattr(args, "image", None),
         )
     except (ConfigError, ProviderError) as error:
         # The config's or the provider's own words, whole: a summary here is the

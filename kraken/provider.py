@@ -22,6 +22,7 @@ from typing import Protocol
 
 from kraken.config import Config, ConfigError
 from kraken import net
+from kraken.images import data_url
 from kraken.provider_presets import PRESETS
 
 
@@ -311,7 +312,15 @@ class EchoProvider:
             last = ""
             for message in reversed(req.messages):
                 if message.get("role") == "user":
-                    last = str(message.get("content", ""))
+                    raw_content = message.get("content", "")
+                    if isinstance(raw_content, list):
+                        last = " ".join(
+                            str(part.get("text") or "")
+                            for part in raw_content
+                            if isinstance(part, dict) and part.get("type") == "text"
+                        )
+                    else:
+                        last = str(raw_content)
                     break
             reply = Reply(text=last)
         yield from _reply_events(reply)
@@ -358,7 +367,7 @@ class OpenAIProvider:
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]:
         body: dict[str, object] = {
             "model": self.model,
-            "messages": req.messages,
+            "messages": _openai_messages(req.messages),
             "stream": self.streaming,
         }
         if req.tools:
@@ -751,6 +760,30 @@ def _as_provider_error(error: Exception) -> ProviderError:
     return ProviderError(f"transport: {error}")
 
 
+def _openai_content(content: object) -> object:
+    """A parts list (text + image) -> OpenAI chat content blocks; strings pass."""
+    if not isinstance(content, list):
+        return content
+    out: list[dict[str, object]] = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "image":
+            out.append({"type": "image_url", "image_url": {"url": data_url(part)}})
+        elif part.get("type") == "text":
+            out.append({"type": "text", "text": str(part.get("text") or "")})
+    return out
+
+
+def _openai_messages(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
+    for message in messages:
+        item = dict(message)
+        item["content"] = _openai_content(message.get("content"))
+        out.append(item)
+    return out
+
+
 def _anthropic_messages(
     messages: list[dict[str, object]],
 ) -> tuple[str, list[dict[str, object]]]:
@@ -812,8 +845,28 @@ def _anthropic_messages(
             push("user", blocks)
         else:
             content = message.get("content")
-            text = content if isinstance(content, str) else json.dumps(content)
-            push("user", [{"type": "text", "text": text}])
+            if isinstance(content, list):
+                blocks = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "image":
+                        blocks.append(
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": str(part.get("media_type") or ""),
+                                    "data": str(part.get("data") or ""),
+                                },
+                            }
+                        )
+                    elif part.get("type") == "text":
+                        blocks.append({"type": "text", "text": str(part.get("text") or "")})
+                push("user", blocks or [{"type": "text", "text": ""}])
+            else:
+                text = content if isinstance(content, str) else json.dumps(content)
+                push("user", [{"type": "text", "text": text}])
     return "\n\n".join(part for part in system_parts if part), out
 
 
@@ -1113,6 +1166,17 @@ def _responses_input(messages: list[dict[str, object]]) -> list[dict[str, object
                             "arguments": str(function.get("arguments") or "{}"),
                         }
                     )
+            continue
+        if isinstance(content, list):
+            blocks: list[dict[str, object]] = []
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "image":
+                    blocks.append({"type": "input_image", "image_url": data_url(part)})
+                elif part.get("type") == "text":
+                    blocks.append({"type": "input_text", "text": str(part.get("text") or "")})
+            items.append({"role": role, "content": blocks})
             continue
         items.append({"role": role, "content": text})
     return items

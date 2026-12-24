@@ -384,6 +384,14 @@ Every tool call goes through one wrapper and one record.
   `provider.switch` in the journal. `/model <name>` does the same for the
   model on the active provider (`provider.model` in the journal);
   `kraken run --model NAME` or `KRAKEN_MODEL=NAME` applies it to one run.
+- **Images.** `kraken run "what is this" --image shot.png` (repeatable, up to
+  4, 10 MiB each) attaches PNG/JPEG/GIF/WebP to the prompt; the media type is
+  sniffed from the bytes, never the file name. In a session the wire takes
+  `{"t":"prompt","text":...,"images":["path",...]}` or the slash `/image
+  <path> [prompt]`. History carries the turn as parts (text + base64 image);
+  OpenAI gets `image_url`, Anthropic an `image` block with a base64 source,
+  the Responses wire `input_image`. A wrong or huge file fails the command
+  with a sentence, not a crash.
 - **Checkpoints / undo.** `harness.checkpoints = true` (default) snapshots the
   bytes a `write` or `edit` is about to replace into
   `<home>/checkpoints/<session>.jsonl` (0600) right before the tool runs --

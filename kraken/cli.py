@@ -536,6 +536,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--model", default=None, metavar="NAME", help="override the active provider's model for this run"
     )
+    run.add_argument(
+        "--image",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="attach an image (PNG/JPEG/GIF/WebP) to this prompt; repeatable",
+    )
     run.set_defaults(func=run_prompt)
 
     return parser

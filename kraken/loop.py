@@ -156,6 +156,7 @@ class Loop:
         messages: list[dict[str, object]] | None = None,
         parent_turn: str | None = None,
         turn: str | None = None,
+        images: list[str] | None = None,
     ) -> TurnResult:
         """Run one turn to completion and close it with exactly one turn.end.
 
@@ -182,7 +183,12 @@ class Loop:
                 }
                 for call in interrupted
             )
-        history.append({"role": "user", "content": prompt})
+        content: object = prompt
+        if images:
+            from kraken import images as images_mod
+
+            content = images_mod.content_parts(prompt, list(images))
+        history.append({"role": "user", "content": content})
 
         self.journal.append(
             "turn.start",
