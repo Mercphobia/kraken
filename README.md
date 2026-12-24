@@ -31,7 +31,10 @@ platform installer (Termux or Linux), and links `kraken` and `kraken-tui`
 into `$PREFIX/bin` on Termux (already on PATH) or `~/.local/bin` elsewhere --
 after it, `kraken --version` and `kraken-tui` work from any directory.
 Overrides: `KRAKEN_DIR`, `KRAKEN_REPO_URL`, `KRAKEN_REF`; extra args pass
-through (`... | bash -s -- --tests`).
+through (`... | bash -s -- --tests`). The one-liner needs the repository to be
+reachable without credentials (public raw URL); for a private repo either
+`gh auth login` first (the installer then falls back to `gh repo clone`, and
+to the ssh url) or point `KRAKEN_REPO_URL` at a copy you can clone.
 
 From a checkout instead:
 

@@ -34,46 +34,51 @@ if [ ! -d /data/data/com.termux ] && [ -z "${TERMUX_VERSION:-}" ]; then
   exit 1
 fi
 
-banner "kraken install" "Termux $(uname -m)"
+banner "install" "Termux $(uname -m)  $( [ -n "${TERMUX_VERSION:-}" ] && printf 'v%s' "$TERMUX_VERSION" || true)"
 
 step "packages"
-pkg install -y python nodejs git openssh ripgrep
-if pkg install -y termux-api; then
-  note "termux-api installed: clipboard, notification, open available"
+act "Installing python nodejs git openssh ripgrep with pkg..."
+if pkg install -y python nodejs git openssh ripgrep >/dev/null 2>&1; then
+  ok "python $(python_version || echo '?')  node $(node_version || echo '?')  ripgrep"
+else
+  pkg install -y python nodejs git openssh ripgrep || fail "pkg install failed; check the network and run it again"
+fi
+act "Installing termux-api (clipboard, notification, open)..."
+if pkg install -y termux-api >/dev/null 2>&1; then
+  ok "termux-api present"
 else
   warn "termux-api unavailable: clipboard and notification degrade to printing"
 fi
-note "python: $(python_version || echo unknown), node: $(node_version || echo unknown)"
-# rust is best-effort: pkg may not carry it for every architecture.
-if pkg install -y rust; then
-  note "rust installed"
+act "Installing rust (needed only to build the tools binary)..."
+if cargo_bin >/dev/null 2>&1; then
+  ok "cargo already present ($(cargo_bin))"
+elif pkg install -y rust >/dev/null 2>&1; then
+  ok "rust installed with pkg"
 else
   warn "rust unavailable: continuing without the tools binary (Python fallback)"
 fi
 
-step "platform"
-scripts/check-platform.sh || true
+step "system check"
+bash scripts/check-platform.sh || true
 
 step "bootstrap"
 KRAKEN_NO_NEXT_STEPS=1 ./bootstrap.sh "$@"
 
 step "commands"
 dest="$(link_commands "$(pwd)")"
-note "kraken      -> $dest/kraken"
-note "kraken-tui  -> $dest/kraken-tui"
+ok "kraken      -> $dest/kraken"
+ok "kraken-tui  -> $dest/kraken-tui"
 ensure_on_path "$dest"
 
-step "next steps"
-cat <<'EOF'
-  kraken setup            config.toml + IDENTITY.md, with defaults
-  edit base_url/model and export the variable named by api_key_env
-  kraken doctor           verify the machine (platform, termux, tty, provider)
-  kraken run "hello"      one turn in-process
-  kraken-tui              the TUI in the current directory
-  termux-wake-lock && kraken-tui   keep Android from suspending a long session
-  no key yet? KRAKEN_PROVIDER=echo kraken run "hello"
-EOF
-
-step "verify"
-.venv/bin/kraken --version
-note "installed: run 'kraken doctor' to verify"
+version="$(.venv/bin/kraken --version 2>/dev/null || echo kraken)"
+summary "$version installed" \
+  "" \
+  "next:" \
+  "  kraken setup      config.toml + IDENTITY.md, with defaults" \
+  "  export the variable named by api_key_env" \
+  "  kraken doctor     verify the machine (platform, termux, tty, provider)" \
+  "  kraken run \"hello\"    one turn in-process" \
+  "  kraken-tui        the TUI in the current directory" \
+  "  termux-wake-lock && kraken-tui   keep Android from suspending a long session" \
+  "" \
+  "no key yet?  KRAKEN_PROVIDER=echo kraken run \"hello\""

@@ -38,6 +38,8 @@ case "${1:-}" in
     ;;
 esac
 
+banner "bootstrap" "python >= $PY_NEED  node >= $NODE_NEED"
+
 step "requirements"
 py="$(python_version || true)"
 if [ -z "$py" ]; then
@@ -48,30 +50,34 @@ if ! version_at_least "$py" "$PY_NEED"; then
   fail "python3 $py is older than $PY_NEED: the engine uses stdlib features that need $PY_NEED"
   exit 1
 fi
-note "python3 $py  ok (need >= $PY_NEED)"
+ok "python3 $py"
 
 node="$(node_version || true)"
 if [ -z "$node" ]; then
   warn "node not found: the TUI client needs node >= $NODE_NEED; the engine works without it"
 elif version_at_least "$node" "$NODE_NEED"; then
-  note "node $node  ok (need >= $NODE_NEED for the TUI)"
+  ok "node $node"
 else
   warn "node $node is older than $NODE_NEED: the TUI client will not run"
 fi
 
 step "venv"
 if [ -x .venv/bin/python ]; then
-  note ".venv exists, reusing it"
+  ok "reusing .venv"
 else
+  act "Creating .venv..."
   python3 -m venv .venv
 fi
 # --quiet hides progress, not errors; the extra is what the test suite needs.
-.venv/bin/pip install --quiet -e ".[dev]"
-note "installed $(.venv/bin/kraken --version)"
+act "Installing the package (editable, with the dev extra)..."
+PIP_DISABLE_PIP_VERSION_CHECK=1 .venv/bin/pip install --quiet -e ".[dev]"
+ok "installed $(.venv/bin/kraken --version)"
 
 step "rust tools"
-if cargo_bin >/dev/null; then
+if cargo_bin >/dev/null 2>&1; then
+  act "Building the tools binary with cargo..."
   scripts/build-tools.sh
+  ok "kraken-tools ready"
 else
   warn "cargo not found: skipping the tools binary (tier-1 fallback applies)"
   note "install rustup (https://rustup.rs) and re-run ./bootstrap.sh to build it"
@@ -89,18 +95,18 @@ if [ "${1:-}" = "--tests" ]; then
 fi
 
 if [ "${KRAKEN_NO_NEXT_STEPS:-}" != "1" ]; then
-  step "next steps"
-  cat <<'EOF'
-  1. source it      . .venv/bin/activate
-     or link the commands: see scripts/install-termux.sh / scripts/install-linux.sh
-  2. kraken setup   config.toml + IDENTITY.md, with defaults
-                    (export KRAKEN_HOME=/path/to/dir to keep them somewhere else)
-  3. export the variable named by api_key_env
-  4. kraken doctor  verify the machine
-  5. kraken run "hello"    one turn in-process
-     scripts/run-tui.sh     the TUI (or `kraken-tui` once linked)
-  no key yet? KRAKEN_PROVIDER=echo .venv/bin/kraken run "hello"
-EOF
+  summary "$(.venv/bin/kraken --version) bootstrapped" \
+    "" \
+    "next:" \
+    "  source it:   . .venv/bin/activate" \
+    "  or link it:  scripts/install-linux.sh  (scripts/install-termux.sh on a phone)" \
+    "  kraken setup             config.toml + IDENTITY.md, with defaults" \
+    "  export the variable named by api_key_env" \
+    "  kraken doctor            verify the machine" \
+    "  kraken run \"hello\"       one turn in-process" \
+    "  scripts/run-tui.sh       the TUI (or kraken-tui once linked)" \
+    "" \
+    "no key yet?  KRAKEN_PROVIDER=echo .venv/bin/kraken run \"hello\""
+else
+  note "bootstrap: done"
 fi
-
-note "bootstrap: done"

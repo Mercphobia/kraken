@@ -29,10 +29,10 @@ case "${1:-}" in
     ;;
 esac
 
-banner "kraken install" "Linux $(uname -m)"
+banner "install" "Linux $(uname -m)"
 
-step "platform"
-scripts/check-platform.sh || true
+step "system check"
+bash scripts/check-platform.sh || true
 
 step "requirements"
 py="$(python_version || true)"
@@ -40,7 +40,7 @@ if [ -z "$py" ] || ! version_at_least "$py" "3.11"; then
   fail "python3 >= 3.11 is required${py:+ (found $py)}: install it with your package manager, then re-run"
   exit 1
 fi
-note "python3 $py  ok"
+ok "python3 $py"
 
 node="$(node_version || true)"
 if [ -z "$node" ]; then
@@ -48,11 +48,13 @@ if [ -z "$node" ]; then
 elif ! version_at_least "$node" "22.18"; then
   warn "node $node is older than 22.18: the TUI client will not run"
 else
-  note "node $node  ok"
+  ok "node $node"
 fi
 
-if ! cargo_bin >/dev/null; then
-  note "cargo not found: the tools binary will be skipped, tier-1 tools fall back to Python"
+if cargo_bin >/dev/null 2>&1; then
+  ok "cargo $(cargo_bin)"
+else
+  warn "cargo not found: the tools binary is skipped, tier-1 tools fall back to Python"
   note "for the Rust tools: curl https://sh.rustup.rs -sSf | sh, then re-run"
 fi
 
@@ -61,18 +63,18 @@ KRAKEN_NO_NEXT_STEPS=1 ./bootstrap.sh "$@"
 
 step "commands"
 dest="$(link_commands "$(pwd)")"
-note "kraken      -> $dest/kraken"
-note "kraken-tui  -> $dest/kraken-tui"
+ok "kraken      -> $dest/kraken"
+ok "kraken-tui  -> $dest/kraken-tui"
 ensure_on_path "$dest"
 
-step "next steps"
-cat <<'EOF'
-  kraken setup            config.toml + IDENTITY.md, with defaults
-  export the variable named by api_key_env
-  kraken doctor           verify the machine
-  kraken-tui              the TUI in the current directory
-EOF
-
-step "verify"
-.venv/bin/kraken --version
-note "installed: run 'kraken doctor' to verify"
+version="$(.venv/bin/kraken --version 2>/dev/null || echo kraken)"
+summary "$version installed" \
+  "" \
+  "next:" \
+  "  kraken setup      config.toml + IDENTITY.md, with defaults" \
+  "  export the variable named by api_key_env" \
+  "  kraken doctor     verify the machine" \
+  "  kraken run \"hello\"    one turn in-process" \
+  "  kraken-tui        the TUI in the current directory" \
+  "" \
+  "no key yet?  KRAKEN_PROVIDER=echo kraken run \"hello\""

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# allow-non-ascii: installer status glyphs (arrow, check, cross) and the
+# block-letter wordmark, used only on a UTF-8 terminal; every non-UTF-8 or
+# piped run gets the ASCII fallbacks below.
 # Shared helpers for the installer scripts. Sourced, never executed.
 #
 # Everything here is plain bash: no package manager, no network, no sudo.
@@ -11,44 +14,111 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
   C_RESET=$'\033[0m'
   C_BOLD=$'\033[1m'
   C_DIM=$'\033[2m'
-  C_STEP=$'\033[1;36m'
+  C_STEP=$'\033[1;35m'
   C_OK=$'\033[32m'
   C_WARN=$'\033[33m'
   C_ERR=$'\033[31m'
-  C_ACC=$'\033[95m'
+  C_ACC=$'\033[36m'
+  C_RULE=$'\033[2;37m'
 else
-  C_RESET='' C_BOLD='' C_DIM='' C_STEP='' C_OK='' C_WARN='' C_ERR='' C_ACC=''
+  C_RESET='' C_BOLD='' C_DIM='' C_STEP='' C_OK='' C_WARN='' C_ERR='' C_ACC='' C_RULE=''
 fi
 
-# Print the small wordmark at the top of an installer, with a subtitle.
+# Glyph set: Unicode when the terminal locale is UTF-8 and stdout is a
+# terminal; plain words everywhere else (pipes, LC_ALL=C, TERM=dumb).
+_lang="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
+_lang="${_lang,,}"
+_utf8=0
+case "$_lang" in
+  *utf-8* | *utf8*) _utf8=1 ;;
+esac
+A_ARROW="->"
+A_OK="ok"
+A_FAIL="x"
+A_DOT="-"
+_art=0
+if [ -t 1 ] && [ "$_utf8" = 1 ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  A_ARROW=$(printf '\342\206\222')
+  A_OK=$(printf '\342\234\223')
+  A_FAIL=$(printf '\342\234\227')
+  A_DOT=$(printf '\302\267')
+  _art=1
+fi
+
+# A dim rule across the terminal, for the closing card.
+rule() {
+  local width="${COLUMNS:-70}" i line=""
+  [ "$width" -ge 40 ] 2>/dev/null || width=70
+  [ "$width" -le 78 ] || width=78
+  for ((i = 0; i < width; i++)); do line="$line-"; done
+  printf '%s%s%s\n' "$C_RULE" "$line" "$C_RESET"
+}
+
+# banner TITLE SUBTITLE -- the block-letter wordmark on a wide UTF-8 terminal,
+# a small ASCII mark everywhere else. Silent when not a terminal, or when the
+# wrapping installer already drew it (KRAKEN_QUIET_BANNER=1).
 banner() {
   [ -t 1 ] || return 0
   [ -z "${KRAKEN_QUIET_BANNER:-}" ] || return 0
-  printf '\n%s' "$C_ACC"
-  printf '  __                  __              \n'
-  printf ' / /_____ ___________/ /__  %s%s%s\n' "$C_BOLD" "${1:-kraken}" "$C_RESET$C_ACC"
-  printf '/  %s_%s/ // / __/___/ //_/  %s%s%s\n' "'" "'" "$C_DIM" "${2:-agent harness}" "$C_RESET$C_ACC"
-  printf '/_/\_\\_,_/\__/    \_,_/            %s\n' "$C_RESET"
+  local width="${COLUMNS:-80}"
+  printf '\n'
+  if [ "$_art" = 1 ] && [ "$width" -ge 62 ]; then
+    printf '%s' "$C_STEP"
+    printf '██╗  ██╗██████╗  █████╗ ██╗  ██╗███████╗███╗   ██╗\n'
+    printf '██║ ██╔╝██╔══██╗██╔══██╗██║ ██╔╝██╔════╝████╗  ██║\n'
+    printf '█████╔╝ ██████╔╝███████║█████╔╝ █████╗  ██╔██╗ ██║\n'
+    printf '██╔═██╗ ██╔══██╗██╔══██║██╔═██╗ ██╔══╝  ██║╚██╗██║\n'
+    printf '██║  ██╗██║  ██║██║  ██║██║  ██╗███████╗██║ ╚████║\n'
+    printf '╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═══╝\n'
+    printf '%s' "$C_RESET"
+  else
+    printf '%s  K R A K E N%s\n' "$C_STEP" "$C_RESET"
+  fi
+  printf '  %s%s%s  %s%s%s\n\n' "$C_BOLD" "${1:-install}" "$C_RESET" "$C_DIM" "${2:-agent harness}" "$C_RESET"
 }
 
 # Print one step heading, the shape every bootstrap line uses.
 step() {
-  printf '\n%s== %s ==%s\n' "$C_STEP" "$*" "$C_RESET"
+  printf '\n%s%s %s%s\n' "$C_STEP" "$A_ARROW" "$*" "$C_RESET"
 }
 
-# Report one fact under a step. Two-space indent keeps headings readable.
+# Something being worked on right now: "-> checking for git...".
+act() {
+  printf '  %s%s%s %s\n' "$C_ACC" "$A_ARROW" "$C_RESET" "$*"
+}
+
+# A finished thing: "✓ git found".
+ok() {
+  printf '  %s%s%s %s\n' "$C_OK" "$A_OK" "$C_RESET" "$*"
+}
+
+# Report one fact under a step.
 note() {
-  printf '  %s-%s %s\n' "$C_DIM" "$C_RESET" "$*"
+  printf '  %s%s%s %s\n' "$C_DIM" "$A_DOT" "$C_RESET" "$*"
 }
 
 # Something the user should know but that does not stop the installation.
 warn() {
-  printf '%swarning:%s %s\n' "$C_WARN" "$C_RESET" "$*" >&2
+  printf '  %s%s%s %swarning:%s %s\n' "$C_WARN" "$A_FAIL" "$C_RESET" "$C_WARN" "$C_RESET" "$*" >&2
 }
 
 # Something that stops the installation, with the fix on the next line.
 fail() {
-  printf '%serror:%s %s\n' "$C_ERR" "$C_RESET" "$*" >&2
+  printf '  %s%s%s %serror:%s %s\n' "$C_ERR" "$A_FAIL" "$C_RESET" "$C_ERR" "$C_RESET" "$*" >&2
+}
+
+# summary TITLE LINES... -- the closing card: a rule, the title with a check,
+# then one dim line per fact.
+summary() {
+  local title="$1" line
+  shift
+  printf '\n'
+  rule
+  printf '  %s%s%s %s%s%s\n' "$C_OK" "$A_OK" "$C_RESET" "$C_BOLD" "$title" "$C_RESET"
+  for line in "$@"; do
+    printf '    %s%s%s\n' "$C_DIM" "$line" "$C_RESET"
+  done
+  rule
 }
 
 # bin_dir -- where user-writable commands live: $PREFIX/bin on Termux (already
@@ -117,7 +187,7 @@ python_version() {
   python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null
 }
 
-# node_version -- "26.12" (major.minor) from the node on PATH, or empty.
+# node_version -- "26.12" (major.minor) from the node on PATH, or empty when absent.
 node_version() {
   command -v node >/dev/null 2>&1 || return 1
   node --version 2>/dev/null | sed 's/^v//' | awk -F. '{ print $1 "." $2 }'
