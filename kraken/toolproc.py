@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import shutil
 import subprocess
 import time
 from collections.abc import Callable
@@ -42,16 +43,39 @@ class ToolResult:
     error: str | None
 
 
+def binary_candidates(
+    which: Callable[[str], str | None] | None = None,
+    prefix: str | None = None,
+) -> list[Path]:
+    """Where the tools binary is looked for, in order.
+
+    The repo build comes first (bootstrap leaves it under tools-rs/target),
+    then PATH, then Termux's `$PREFIX/bin`, which is where `pkg`-managed files
+    live on a phone. `which` and `prefix` are parameters so a test never has
+    to change the real PATH or environment.
+    """
+    root = Path(__file__).resolve().parent.parent
+    candidates = [
+        root / "tools-rs" / "target" / "release" / BINARY_NAME,
+        root / "tools-rs" / "target" / "debug" / BINARY_NAME,
+    ]
+    finder = shutil.which if which is None else which
+    on_path = finder(BINARY_NAME)
+    if on_path:
+        candidates.append(Path(on_path))
+    prefix_value = os.environ.get("PREFIX", "") if prefix is None else prefix
+    if prefix_value:
+        candidates.append(Path(prefix_value) / "bin" / BINARY_NAME)
+    return candidates
+
+
 def find_binary(search: list[Path] | None = None) -> Path:
     """Locate the binary or say where it was looked for.
 
     A bare "tools: missing" leaves the reader guessing; naming the paths tried
     is the difference between a message and a hint.
     """
-    candidates = search or [
-        Path(__file__).resolve().parent.parent / "tools-rs" / "target" / "release" / BINARY_NAME,
-        Path(__file__).resolve().parent.parent / "tools-rs" / "target" / "debug" / BINARY_NAME,
-    ]
+    candidates = list(search) if search is not None else binary_candidates()
     for candidate in candidates:
         if candidate.is_file():
             return candidate

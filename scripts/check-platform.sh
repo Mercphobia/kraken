@@ -50,6 +50,28 @@ else
   printf 'cargo:     missing (tier-1 tools will use the Python fallback)\n'
 fi
 
+clip="$(command -v termux-clipboard-set || command -v wl-copy || command -v xclip || true)"
+if [ -n "$clip" ]; then
+  printf 'clipboard: %s\n' "$clip"
+else
+  printf 'clipboard: none (copy degrades to printing the text)\n'
+fi
+
+opener="$(command -v termux-open || command -v xdg-open || true)"
+if [ -n "$opener" ]; then
+  printf 'opener:    %s\n' "$opener"
+else
+  printf 'opener:    none (paths are printed instead of opened)\n'
+fi
+
+if [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]; then
+  if command -v termux-notification >/dev/null 2>&1; then
+    printf 'termux-api: present (notification, clipboard, open)\n'
+  else
+    printf 'termux-api: absent (pkg install termux-api for clipboard/notification)\n'
+  fi
+fi
+
 if [ -t 0 ] && [ -t 1 ]; then
   printf 'terminal:  tty (frame mode available)\n'
 else

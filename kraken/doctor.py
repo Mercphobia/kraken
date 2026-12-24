@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
-from kraken import __version__, toolproc
+from kraken import __version__, host as host_mod, toolproc
 from kraken.clock import SystemClock
 from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.identity import IdentityError, load_identity, numbered_pin
@@ -168,6 +168,7 @@ def run(
 ) -> Report:
     report = Report()
 
+    _host_checks(report, host_mod.detect(env=env))
     report.add("python", "ok", f"{platform.python_version()} on {sys.platform}")
 
     try:
@@ -202,6 +203,25 @@ def run(
     _harness_check(report, config, home_path, env)
 
     return report
+
+
+def _host_checks(report: Report, host: host_mod.Host) -> None:
+    """The platform line and the two commands docs/03-platform.md says degrade.
+
+    Clipboard and opener are reported as `none` rather than `missing`: absence
+    prints the text or the path (the matrix's "degrade, not crash"), so they
+    must not turn a working phone into a fatal report.
+    """
+    report.add("platform", "ok", host.label)
+    if host.termux:
+        detail = f"prefix {host.prefix}"
+        if host.termux_api:
+            detail += "; termux-api present"
+        else:
+            detail += "; termux-api absent (clipboard/notification degrade)"
+        report.add("termux", "ok", detail)
+    report.add("clipboard", "ok" if host.clipboard else "none", host.clipboard or "no clipboard command; copy prints the text")
+    report.add("opener", "ok" if host.opener else "none", host.opener or "no opener command; paths are printed")
 
 
 def _identity_check(

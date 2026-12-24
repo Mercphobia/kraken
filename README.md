@@ -27,7 +27,7 @@ git clone <this repo> kraken && cd kraken
 
 scripts/install-linux.sh      # measure, name what is missing, bootstrap
 # or, on Termux:
-scripts/install-termux.sh     # pkg install python nodejs git openssh [rust], then bootstrap
+scripts/install-termux.sh     # pkg install python nodejs git openssh ripgrep [termux-api] [rust], then bootstrap
 # or, if you have the tools already:
 ./bootstrap.sh                # .venv + editable install + Rust tools
 ./bootstrap.sh --tests        # the same, then the Python and TUI suites
@@ -258,7 +258,7 @@ kraken knowledge [--json] [--all] [--retract <id>] [--reason <text>]
 kraken usage [--json] [--session <id>]         tokens and tool calls per turn
 kraken identity [--json]            the pinned IDENTITY.md
 kraken config [--json]              the resolved config (no secret values)
-kraken doctor [--json]              platform, terminal, config, journal, provider, harness
+kraken doctor [--json]              platform/termux, clipboard, opener, terminal, config, journal, provider, harness
 kraken cron list                    print the stored schedules
 kraken cron tick [--now ISO] [--json]  fire the due jobs once (what a crontab line calls)
 ```
@@ -271,8 +271,14 @@ still fails the anchor.
 ## The TUI
 
 ```sh
+scripts/run-tui.sh                  # picks node tui/src/main.ts, with the right flag per node version
 node tui/src/main.ts -- .venv/bin/kraken --stdio
 ```
+
+`scripts/run-tui.sh` exists for Termux: its nodejs package can be Node 22.x
+where type stripping needs `--experimental-strip-types` until 22.18; the
+launcher reads `node --version` and adds the flag (or refuses with the exact
+upgrade line) instead of failing on the first `.ts` import.
 
 Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
 plain line mode otherwise (pipes, CI, `TERM=dumb`). Both render the same

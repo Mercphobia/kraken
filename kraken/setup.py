@@ -218,6 +218,7 @@ checkpoints = true
 # [hooks]
 # after_tool = "notify-send 'kraken' \"$(cat)\""
 # after_turn = "jq -r .answer >> ~/kraken-answers.log"
+# after_turn = "termux-notification --title kraken --content 'turn done'"
 
 [context]
 # The window compaction must stay ahead of. Compaction runs inside a turn once

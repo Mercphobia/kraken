@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Launch the TUI with whatever Node this machine has.
+#
+# Termux ships Node 22 LTS: default type stripping is on from 22.18, needs
+# --experimental-strip-types on 22.6-22.17, and is absent before 22.6. The
+# launcher picks the right invocation instead of failing with a SyntaxError on
+# the first `.ts` import.
+#
+#   scripts/run-tui.sh [engine args...]
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+source scripts/lib.sh
+
+node_ver="$(node_version || true)"
+if [ -z "$node_ver" ]; then
+  fail "node not found: pkg install nodejs (Termux) or apt install nodejs (Linux)"
+  exit 1
+fi
+
+flags=()
+if version_at_least "$node_ver" "22.18"; then
+  :
+elif version_at_least "$node_ver" "22.6"; then
+  flags+=(--experimental-strip-types)
+  warn "node $node_ver: type stripping sits behind a flag until 22.18"
+else
+  fail "node $node_ver is older than 22.6: upgrade nodejs (pkg install nodejs)"
+  exit 1
+fi
+
+engine="${KRAKEN_BIN:-.venv/bin/kraken}"
+if [ ! -x "$engine" ]; then
+  engine="$(command -v kraken || true)"
+fi
+if [ -z "$engine" ] || [ ! -x "$engine" ]; then
+  fail "kraken engine not found: run ./bootstrap.sh first"
+  exit 1
+fi
+
+exec node ${flags[@]+"${flags[@]}"} tui/src/main.ts -- "$engine" --stdio "$@"

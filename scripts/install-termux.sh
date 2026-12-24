@@ -35,7 +35,12 @@ if [ ! -d /data/data/com.termux ] && [ -z "${TERMUX_VERSION:-}" ]; then
 fi
 
 step "packages"
-pkg install -y python nodejs git openssh
+pkg install -y python nodejs git openssh ripgrep
+if pkg install -y termux-api; then
+  note "termux-api installed: clipboard, notification, open available"
+else
+  warn "termux-api unavailable: clipboard and notification degrade to printing"
+fi
 note "python: $(python_version || echo unknown), node: $(node_version || echo unknown)"
 # rust is best-effort: pkg may not carry it for every architecture.
 if pkg install -y rust; then
@@ -56,7 +61,8 @@ cat <<'EOF'
   cp config.example.toml $HOME/.config/kraken/config.toml
   edit base_url, model, and api_key_env, then export the key variable
   .venv/bin/kraken doctor                                     verify
-  node tui/src/main.ts -- .venv/bin/kraken --stdio            the TUI
+  scripts/run-tui.sh                                          the TUI (picks the node flag)
+  termux-wake-lock && scripts/run-tui.sh                      keep Android from suspending it
 EOF
 
 echo "installed: run .venv/bin/kraken doctor to verify"
