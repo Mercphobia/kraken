@@ -24,7 +24,7 @@ import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
 import { statusLine } from "./status.ts";
-import { glyphsFor } from "./glyphs.ts";
+import { glyphsFor, type Glyphs } from "./glyphs.ts";
 
 type Engine = {
   send: (request: WireRequest) => void;
@@ -186,15 +186,13 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
               ? renderPanel(ui.panels[ui.overlay])
               : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
-      status: statusLine(ui, glyphs.sep),
+      status: statusLine(ui, glyphs.sep, caps.width),
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
       streamingCursor: ui.transcript.streaming ? (glyphs.spinner === "*" ? "_" : "\u258c") : "",
       working: ui.busy ? "working" : "",
       spinner: spinnerAt(ui.now, glyphs.spinner),
-      placeholder: glyphs.spinner === "*"
-        ? "Ask anything (/ commands, @ files, ! shell)"
-        : "Ask anything \u00b7 / commands \u00b7 @ files \u00b7 ! shell",
+      placeholder: placeholderFor(caps.width, glyphs),
       glyphs,
     };
     const frame = buildFrame(frameInput, caps);
@@ -218,6 +216,15 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   process.stdout.on("resize", onResize);
   // The working spinner cycles once per tick group: braille when the glyph
 // table is the Unicode one, plain rotation otherwise.
+// Narrow terminals (a phone in portrait is ~45 columns) get a shorter hint, so
+// the placeholder is not cut mid-word by the editor border.
+function placeholderFor(width: number, glyphs: Glyphs): string {
+  if (width < 60) return "Ask anything  (/ @ !)";
+  return glyphs.spinner === "*"
+    ? "Ask anything (/ commands, @ files, ! shell)"
+    : "Ask anything \u00b7 / commands \u00b7 @ files \u00b7 ! shell";
+}
+
 const SPINNER_BRAILLE = ["\u280b", "\u2819", "\u2839", "\u2838", "\u283c", "\u2834", "\u2826", "\u2827", "\u2807", "\u280f"];
 const SPINNER_ASCII = ["|", "/", "-", "\\"];
 function spinnerAt(now: number, fallback: string): string {

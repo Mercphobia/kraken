@@ -10,17 +10,35 @@ import type { UiState } from "./state/ui.ts";
 // (approval with AUTO marked, isolation, tokens left, TAINTED), then the
 // model. `sep` is the glyph table's separator ("|" in ASCII, a middle dot in
 // UTF-8 terminals), so the same facts read the same on every tier.
-export function statusLine(ui: UiState, sep = "|"): string {
-  const parts: string[] = [];
-  if (ui.session !== "") parts.push(ui.session);
+export function statusLine(ui: UiState, sep = "|", width?: number): string {
+  // drop: lower is dropped earlier when the terminal is too narrow. approval
+  // and TAINTED are 100+: a phone screen loses the model name before it loses
+  // the fact that a turn runs unattended or data from the network touched it.
+  type Part = { text: string; drop: number };
+  const parts: Part[] = [];
+  if (ui.session !== "") parts.push({ text: ui.session, drop: 40 });
   if (ui.approval !== "") {
     // `auto` is marked, not hidden: unattended runs must not look like the
     // mode that asks first.
-    parts.push(ui.approval === "auto" ? "approval: AUTO (unattended)" : `approval: ${ui.approval}`);
+    parts.push({
+      text: ui.approval === "auto" ? "approval: AUTO (unattended)" : `approval: ${ui.approval}`,
+      drop: 100,
+    });
   }
-  if (ui.isolation !== "") parts.push(`isolation: ${ui.isolation}`);
-  if (ui.tokensLeft !== null) parts.push(`tokens left: ${ui.tokensLeft}`);
-  if (ui.tainted) parts.push("TAINTED");
-  if (ui.model !== "") parts.push(ui.model);
-  return parts.join(` ${sep} `);
+  if (ui.isolation !== "") parts.push({ text: `isolation: ${ui.isolation}`, drop: 30 });
+  if (ui.tokensLeft !== null) parts.push({ text: `tokens left: ${ui.tokensLeft}`, drop: 20 });
+  if (ui.tainted) parts.push({ text: "TAINTED", drop: 100 });
+  if (ui.model !== "") parts.push({ text: ui.model, drop: 10 });
+  const render = () => parts.map((part) => part.text).join(` ${sep} `);
+  if (width !== undefined) {
+    while (render().length > width) {
+      let worst = -1;
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].drop < 100 && (worst < 0 || parts[i].drop < parts[worst].drop)) worst = i;
+      }
+      if (worst < 0) break; // only the protected facts are left
+      parts.splice(worst, 1);
+    }
+  }
+  return render();
 }

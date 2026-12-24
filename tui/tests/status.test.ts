@@ -46,3 +46,22 @@ test("the separator comes from the glyph table", () => {
   const ui = { ...createUiState(), approval: "ask", isolation: "none" };
   assert.equal(statusLine(ui, "\u00b7"), "approval: ask \u00b7 isolation: none");
 });
+
+test("a narrow footer drops the model name and tokens, never approval or TAINTED", () => {
+  const ui = {
+    ...createUiState(),
+    session: "stdio",
+    approval: "ask",
+    isolation: "none",
+    tokensLeft: 118664,
+    tainted: true,
+    model: "gpt-test",
+  };
+  const full = statusLine(ui, "-");
+  assert.ok(full.includes("gpt-test") && full.includes("tokens left"));
+  const narrow = statusLine(ui, "-", 34);
+  assert.ok(narrow.length <= 34, narrow);
+  assert.ok(narrow.includes("approval: ask"), narrow);
+  assert.ok(narrow.includes("TAINTED"), narrow);
+  assert.ok(!narrow.includes("tokens left"), narrow);
+});
