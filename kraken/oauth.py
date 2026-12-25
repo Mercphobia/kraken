@@ -10,7 +10,12 @@ Three providers, each with its own dialect on top of the same device flow:
   (x-api-version: 1.0.0) to mint `{api_key}` valid 24h, stored as the access
   token; the account token is kept as the refresh material and the refresh
   is a re-mint.
-- `kiro` -- AWS Kiro: JSON device request to the Kiro auth service with
+- `kiro` -- AWS Kiro: Google/Github sign in with a JSON device request to
+  the Kiro auth service; AWS Builder ID (and IAM Identity Center later) sign
+  in with plain AWS SSO-OIDC on `oidc.us-east-1.amazonaws.com` (register a
+  public client, device authorization on the AWS start URL, CreateToken).
+  Builder ID has no profile of its own, so the fixed Builder ID ARN the IDE
+  sends is stored as profileArn. Old note: JSON device request to the Kiro auth service with
   `{clientId: "Kiro-CLI", loginProvider}` (Google or Github), JSON poll whose
   progress arrives in `status` (authorization_pending until authorized), and
   refresh by POSTing `{refreshToken}` to /refreshToken. The profileArn from
@@ -63,8 +68,51 @@ OAUTH_PROVIDERS: dict[str, dict[str, str]] = {
         "refresh_url": "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken",
         "client_id": "Kiro-CLI",
         "login_provider": "Google",
+        # AWS Builder ID / IAM Identity Center sign in through AWS SSO-OIDC,
+        # which Kiro does not gate. Builder ID has no profile of its own (Kiro
+        # answers ListAvailableProfiles with 403 for it), so the fixed ARN the
+        # IDE sends for that login is stored as profileArn; the social default
+        # is the fallback when a Google/Github poll leaves it empty.
+        "builder_region": "us-east-1",
+        "builder_start_url": "https://view.awsapps.com/start",
+        "builder_client_name": "kraken-cli",
+        "builder_scopes": (
+            "codewhisperer:completions,codewhisperer:analysis,codewhisperer:conversations,"
+            "codewhisperer:transformations,codewhisperer:taskassist"
+        ),
+        "builder_profile_arn": "arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX",
+        "social_profile_arn": "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK",
     },
 }
+
+# Kiro's sign-in providers, normalised the way the CLI flags accept them.
+_KIRO_PROVIDERS = {
+    "google": "Google",
+    "github": "Github",
+    "builderid": "BuilderId",
+    "builder-id": "BuilderId",
+    "builder_id": "BuilderId",
+    "aws": "BuilderId",
+    "awsbuilderid": "BuilderId",
+    "aws-builder-id": "BuilderId",
+}
+
+
+def kiro_provider(options: dict[str, str] | None = None) -> str:
+    """Google | Github | BuilderId from the options/flag (default Google)."""
+    raw = str((options or {}).get("login_provider") or "").strip()
+    if not raw:
+        return OAUTH_PROVIDERS["kiro"]["login_provider"]
+    normal = _KIRO_PROVIDERS.get(raw.lower())
+    if normal is None:
+        raise OAuthError(
+            f"oauth: unknown kiro sign-in provider {raw!r} (use Google, Github or BuilderId)"
+        )
+    return normal
+
+
+def _aws_base(entry: dict[str, str]) -> str:
+    return f"https://oidc.{entry['builder_region']}.amazonaws.com"
 
 
 class OAuthError(RuntimeError):
@@ -145,8 +193,54 @@ def request_device(
         )
     elif style == "meta":
         status, payload = post(entry["device_url"], {"client_id": entry["client_id"]}, None)
+    elif kiro_provider(options) == "BuilderId":
+        # AWS Builder ID goes through AWS SSO-OIDC, not Kiro's device endpoint
+        # (that one only knows Google and Github). Register a public client,
+        # then start device authorization on the AWS start URL.
+        aws = _aws_base(entry)
+        status, registered = post(
+            f"{aws}/client/register",
+            {
+                "clientName": entry["builder_client_name"],
+                "clientType": "public",
+                "scopes": entry["builder_scopes"].split(","),
+                "grantTypes": [DEVICE_GRANT, "refresh_token"],
+            },
+            None,
+            as_json=True,
+        )
+        if status != 200 or not registered.get("clientId") or not registered.get("clientSecret"):
+            raise OAuthError(f"oauth: AWS client registration failed (HTTP {status}): {registered}")
+        status, authorized = post(
+            f"{aws}/device_authorization",
+            {
+                "clientId": str(registered["clientId"]),
+                "clientSecret": str(registered["clientSecret"]),
+                "startUrl": entry["builder_start_url"],
+            },
+            None,
+            as_json=True,
+        )
+        if status != 200 or not authorized.get("deviceCode") or not authorized.get("userCode"):
+            raise OAuthError(f"oauth: AWS device authorization failed (HTTP {status}): {authorized}")
+        uri = authorized.get("verificationUriComplete") or authorized.get("verificationUri") or ""
+        return {
+            "device_code": str(authorized["deviceCode"]),
+            "user_code": str(authorized["userCode"]),
+            "verification_uri": str(uri),
+            "verification_uri_complete": str(uri),
+            "interval": max(1, _as_int(authorized.get("interval"), 5)),
+            "expires_in": max(1, _as_int(authorized.get("expiresIn"), 600)),
+            "flow_fields": {
+                "flow": "builder",
+                "client_id": str(registered["clientId"]),
+                "client_secret": str(registered["clientSecret"]),
+                "region": entry["builder_region"],
+                "start_url": entry["builder_start_url"],
+            },
+        }
     else:
-        login_provider = options.get("login_provider") or entry["login_provider"]
+        login_provider = kiro_provider(options)
         status, payload = post(
             entry["device_url"],
             {"clientId": entry["client_id"], "loginProvider": login_provider},
@@ -188,6 +282,7 @@ def poll_token(
     post=_post,
     sleep=time.sleep,
     monotonic=time.monotonic,
+    flow: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """Poll until the user approves, the code expires, or the deadline passes."""
     entry = spec(name)
@@ -195,6 +290,50 @@ def poll_token(
     deadline = monotonic() + max(1, expires_in)
     wait = max(1, interval)
     while monotonic() < deadline:
+        if style == "kiro" and flow is not None and flow.get("flow") == "builder":
+            base = f"https://oidc.{flow.get('region') or 'us-east-1'}.amazonaws.com"
+            status, payload = post(
+                f"{base}/token",
+                {
+                    "clientId": flow.get("client_id", ""),
+                    "clientSecret": flow.get("client_secret", ""),
+                    "grantType": DEVICE_GRANT,
+                    "deviceCode": device_code,
+                },
+                None,
+                as_json=True,
+            )
+            if status == 200 and payload.get("accessToken"):
+                return {
+                    **payload,
+                    "profileArn": entry["builder_profile_arn"],
+                    "identityProvider": "BuilderId",
+                    "clientId": flow.get("client_id", ""),
+                    "clientSecret": flow.get("client_secret", ""),
+                    "region": flow.get("region") or "us-east-1",
+                    "startUrl": flow.get("start_url", ""),
+                }
+            error = str(payload.get("error") or payload.get("__type") or "")
+            if error in ("authorization_pending", "AuthorizationPendingException"):
+                sleep(wait)
+                continue
+            if error in ("slow_down", "SlowDownException"):
+                wait = min(wait + 5, 30)
+                sleep(wait)
+                continue
+            if error in (
+                "expired_token",
+                "ExpiredTokenException",
+                "access_denied",
+                "AccessDeniedException",
+            ):
+                raise OAuthError(
+                    f"oauth: {error}; run `kraken auth login {name} --login-provider BuilderId` again"
+                )
+            if status >= 500 or status == 429:
+                sleep(wait)
+                continue
+            raise OAuthError(f"oauth: AWS device poll failed (HTTP {status}): {payload}")
         if style == "kiro":
             status, payload = post(
                 entry["poll_url"],
@@ -278,18 +417,32 @@ def _record_from(name: str, payload: dict[str, object], now: float) -> dict[str,
     style = entry["style"]
     if style == "kiro":
         expires_in = payload.get("expiresIn")
-        return {
+        identity = str(payload.get("identityProvider") or "")
+        builder = identity == "BuilderId"
+        record: dict[str, object] = {
             "provider": name,
             "access_token": str(payload.get("accessToken") or ""),
             "refresh_token": str(payload.get("refreshToken") or ""),
             "token_type": "Bearer",
-            "profile_arn": str(payload.get("profileArn") or ""),
-            "identity_provider": str(payload.get("identityProvider") or ""),
+            "profile_arn": str(
+                payload.get("profileArn")
+                or (entry["builder_profile_arn"] if builder else entry["social_profile_arn"])
+            ),
+            "identity_provider": identity,
+            "flow": "builder" if builder else "social",
             "obtained_at": now,
             "expires_at": (now + float(expires_in)) if isinstance(expires_in, (int, float)) else None,
             "service": "https://prod.us-east-1.auth.desktop.kiro.dev",
-            "client_id": entry["client_id"],
+            "client_id": str(payload.get("clientId") or entry["client_id"]),
         }
+        if payload.get("clientSecret"):
+            record["client_secret"] = str(payload["clientSecret"])
+        if payload.get("region"):
+            record["region"] = str(payload["region"])
+        start_url = payload.get("startUrl") or payload.get("start_url")
+        if start_url:
+            record["start_url"] = str(start_url)
+        return record
     if style == "meta":
         return {
             "provider": name,
@@ -369,6 +522,7 @@ def login(
         post=post,
         sleep=sleep,
         monotonic=monotonic,
+        flow=device.get("flow_fields") if isinstance(device.get("flow_fields"), dict) else None,
     )
     if entry["style"] == "meta":
         identity = str(payload.get("access_token") or "")
@@ -394,6 +548,39 @@ def refresh(home: Path, name: str, *, post=_post, now=None) -> dict[str, object]
         refresh_token = str(stored.get("refresh_token") or "")
         if not refresh_token:
             raise OAuthError("oauth: kiro has no refresh token; run `kraken auth login kiro`")
+        if stored.get("flow") == "builder":
+            # AWS SSO-OIDC CreateToken with refresh_token; the registration's
+            # client id and secret ride along.
+            region = str(stored.get("region") or entry["builder_region"])
+            status, payload = post(
+                f"https://oidc.{region}.amazonaws.com/token",
+                {
+                    "clientId": str(stored.get("client_id") or ""),
+                    "clientSecret": str(stored.get("client_secret") or ""),
+                    "refreshToken": refresh_token,
+                    "grantType": "refresh_token",
+                },
+                None,
+                as_json=True,
+            )
+            if status != 200 or not payload.get("accessToken"):
+                raise OAuthError(
+                    f"oauth: kiro Builder ID refresh failed (HTTP {status}): {payload}; "
+                    "run `kraken auth login kiro --login-provider BuilderId`"
+                )
+            payload = {
+                **payload,
+                "refreshToken": payload.get("refreshToken") or refresh_token,
+                "profileArn": entry["builder_profile_arn"],
+                "identityProvider": "BuilderId",
+                "clientId": stored.get("client_id", ""),
+                "clientSecret": stored.get("client_secret", ""),
+                "region": region,
+                "startUrl": stored.get("start_url", ""),
+            }
+            record = _record_from(name, payload, stamp)
+            _write_record(home, name, record)
+            return record
         status, payload = post(
             entry["refresh_url"], {"refreshToken": refresh_token}, None, as_json=True
         )
@@ -405,7 +592,7 @@ def refresh(home: Path, name: str, *, post=_post, now=None) -> dict[str, object]
         if not payload.get("refreshToken"):
             payload["refreshToken"] = refresh_token
         if not payload.get("profileArn"):
-            payload["profileArn"] = stored.get("profile_arn", "")
+            payload["profileArn"] = stored.get("profile_arn") or entry["social_profile_arn"]
         record = _record_from(name, payload, stamp)
         _write_record(home, name, record)
         return record
@@ -499,6 +686,7 @@ __all__ = [
     "read_tokens",
     "refresh",
     "request_device",
+    "kiro_provider",
     "spec",
     "status",
     "token_file",

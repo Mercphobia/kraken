@@ -283,8 +283,9 @@ def run_setup(
     if chosen:
         values["base_url"] = str(PRESETS[chosen]["base_url"])
         values["api_key_env"] = str(PRESETS[chosen]["api_key_env"])
-        # The catalog carries no default model: do not offer another vendor's.
-        values["model"] = ""
+        # A preset's own default model rides along (kiro, muse); presets
+        # without one keep the field empty -- never another vendor's model.
+        values["model"] = str(PRESETS[chosen].get("model", ""))
 
     # Explicit flags win over the preset (and over the defaults).
     for key, value in (
@@ -303,9 +304,9 @@ def run_setup(
             values["api_key_env"] = ask(
                 "name of the env var holding the API key", values["api_key_env"]
             )
-        # The catalog carries no default model: for a preset the bracket is
-        # empty (or the --model flag) rather than a model from another vendor.
-        model_default = values["model"] if (not chosen or model) else ""
+        # The bracket is the preset's own default model when it has one, the
+        # --model flag when passed, empty otherwise.
+        model_default = values["model"]
         values["model"] = ask("provider model", model_default)
         if not uses_oauth:
             # Hermes stores the key; this stores it in secrets.env (mode 600),
@@ -318,7 +319,7 @@ def run_setup(
     if chosen and ask is None and not values["model"].strip():
         raise ValueError(
             f"setup: --model is required with --preset {chosen} "
-            "(the catalog carries no default model)"
+            "(no default model for this preset)"
         )
     for key in ("base_url", "model", "api_key_env"):
         if not values[key].strip():

@@ -407,3 +407,19 @@ def test_the_setup_screen_repaints_after_a_resize(tmp_path: Path) -> None:
             proc.kill()
             proc.wait(timeout=5)
         os.close(master)
+
+
+def test_kiro_and_muse_prefill_the_model_step_with_their_default(tmp_path: Path) -> None:
+    rows = provider_rows(tmp_path / "kh", {})
+    kiro = Wizard(rows, preset="kiro")
+    kiro.handle("enter")
+    assert kiro.step == STEP_MODEL
+    assert kiro.model == "claude-sonnet-4.5"
+    screen = text_of(kiro)
+    assert "default claude-sonnet-4.5" in screen
+    kiro.handle("enter")  # the default is kept without typing
+    assert kiro.step == STEP_APPROVAL  # oauth skips the key step
+
+    muse = Wizard(rows, preset="muse")
+    muse.handle("enter")
+    assert muse.model == "muse-spark-1.3"

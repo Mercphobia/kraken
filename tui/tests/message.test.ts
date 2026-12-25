@@ -22,7 +22,8 @@ test("a full turn renders ready, prompt, then the streamed answer", () => {
   t = applyEvent(t, { t: "delta", turn: "t1", text: "Hello " });
   t = applyEvent(t, { t: "delta", turn: "t1", text: "world" });
   assert.equal(t.streaming, "Hello world");
-  assert.equal(t.lines.length, afterReady + 1); // nothing from the deltas yet
+  // a blank spacer row plus the prompt: nothing from the deltas yet
+  assert.equal(t.lines.length, afterReady + 2);
   t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "Hello world", ms: 12 });
   assert.equal(t.streaming, "");
   const tail = t.lines.slice(-2);

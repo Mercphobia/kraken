@@ -520,8 +520,8 @@ def build_parser() -> argparse.ArgumentParser:
     auth.add_argument(
         "--login-provider",
         default=None,
-        choices=["Google", "Github"],
-        help="kiro sign-in provider (default Google)",
+        metavar="PROVIDER",
+        help="kiro sign-in provider: Google (default), Github, or BuilderId (AWS Builder ID)",
     )
     auth.add_argument("--json", action="store_true")
     auth.set_defaults(func=run_auth)

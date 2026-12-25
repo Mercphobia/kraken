@@ -262,3 +262,26 @@ def test_cli_setup_preset_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str
     config = load_config(home / "config.toml")
     assert config.get("provider.name") == "deepseek"
     assert config.get("providers.deepseek.preset") == "deepseek"
+
+
+def test_a_preset_with_a_default_model_needs_no_model_flag(tmp_path: Path) -> None:
+    # kiro and muse ship their own default model, so `setup --preset kiro --yes`
+    # writes a usable config without asking for one.
+    home = tmp_path / "kh"
+    report = run_setup(home, preset="kiro", identity=False, skills=False)
+    assert report["preset"] == "kiro"
+    config = load_config(home / "config.toml")
+    assert config.get("providers.kiro.model") == "claude-sonnet-4.5"
+    assert config.get("provider.model") == "claude-sonnet-4.5"
+
+    home2 = tmp_path / "kh2"
+    report2 = run_setup(home2, preset="muse", identity=False, skills=False)
+    assert report2["preset"] == "muse"
+    assert load_config(home2 / "config.toml").get("providers.muse.model") == "muse-spark-1.3"
+
+
+def test_a_preset_without_a_default_model_still_requires_one(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    with pytest.raises(ValueError) as error:
+        run_setup(home, preset="openrouter", identity=False, skills=False)
+    assert "--model is required with --preset openrouter" in str(error.value)

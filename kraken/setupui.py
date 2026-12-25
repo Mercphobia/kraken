@@ -63,7 +63,14 @@ def provider_rows(home: Path, env: dict[str, str]) -> list[dict[str, str]]:
             state = "key set"
         else:
             state = "key missing"
-        rows.append({**row, "auth": auth, "state": state})
+        rows.append(
+            {
+                **row,
+                "auth": auth,
+                "state": state,
+                "model": str(PRESETS[row["name"]].get("model", "")),
+            }
+        )
     rows.append(
         {
             "name": "custom",
@@ -72,6 +79,7 @@ def provider_rows(home: Path, env: dict[str, str]) -> list[dict[str, str]]:
             "api_key_env": "KRAKEN_API_KEY",
             "auth": "api_key",
             "state": "manual",
+            "model": "",
         }
     )
     return rows
@@ -95,6 +103,10 @@ class Wizard:
         self.query = ""
         self.index = 0
         self.model = (model or "").strip()
+        # The model a preset brought with it: picking a provider prefills the
+        # model step with this default (kiro, muse), and switching providers
+        # replaces only a model that is still that default.
+        self.default_model = ""
         self.api_key = (api_key or "").strip()
         self.api_key_env_flag = (api_key_env or "").strip()
         self.base_url = ""
@@ -184,6 +196,10 @@ class Wizard:
                 self.error = "no provider matches that filter"
             else:
                 self.selected = row
+                preset_model = str(row.get("model") or "")
+                if preset_model and (not self.model.strip() or self.model == self.default_model):
+                    self.model = preset_model
+                self.default_model = preset_model
                 self.step = STEP_URL if row.get("name") == "custom" else STEP_MODEL
                 self.index = 0
         elif len(key) == 1 and key.isprintable():
@@ -366,7 +382,11 @@ class Wizard:
             style = "sel" if selected else ("dim" if entry["name"] == "custom" else "")
             row(f"{marker} {cols}", style)
         row("")
-        row(f"{len(visible)} of {len(self.rows)} providers {g['dot']} {cursor + 1}/{len(visible) or 1}", "dim")
+        if self.query.strip():
+            count_line = f"{len(visible)} of {len(self.rows)} providers {g['dot']} {cursor + 1}/{len(visible) or 1}"
+        else:
+            count_line = f"{len(visible)} providers {g['dot']} {cursor + 1}/{len(visible) or 1}"
+        row(count_line, "dim")
 
     def _render_url(self, row: Callable[[str, str], None]) -> None:
         row("endpoint")
@@ -386,7 +406,11 @@ class Wizard:
         row("model")
         row(f"> {self.model}_", "accent")
         row("")
-        row("the catalog carries no default model: type the model id", "dim")
+        default = str(entry.get("model") or "")
+        if default:
+            row(f"default {default} {g['arrow']} enter keeps it, or type another model id", "dim")
+        else:
+            row("the catalog carries no default model: type the model id", "dim")
 
     def _render_key(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
         entry = self.selected or {}
@@ -592,7 +616,7 @@ def run(
                         break
                     break  # redraw for the new state
     finally:
-        sink.write("\x1b[?25h\x1b[?1049l")
+        sink.write("\x1b[0m\x1b[?25h\x1b[?1049l")
         sink.flush()
 
     if verdict == "cancel":
@@ -640,11 +664,24 @@ def offer_login(home: Path, name: str, source, sink) -> bool:
         answer = ""
     if answer.strip().lower() not in ("y", "yes"):
         return False
+    options: dict[str, str] | None = None
+    if name == "kiro":
+        # Kiro signs in with Google, Github or AWS Builder ID (the last one
+        # through AWS SSO-OIDC rather than Kiro's own device endpoint).
+        sink.write("sign in with which provider (Google/Github/BuilderId) [Google]: ")
+        sink.flush()
+        try:
+            choice = source.readline().strip()
+        except OSError:
+            choice = ""
+        if choice:
+            options = {"login_provider": choice}
     try:
         oauth.login(
             home,
             name,
             output=lambda line: (sink.write(line + "\n"), sink.flush()),
+            options=options,
         )
     except oauth.OAuthError as error:
         sink.write(f"{error}\n")

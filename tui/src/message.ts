@@ -81,15 +81,21 @@ export function applyEvent(
       ];
       return { ...transcript, lines: [...transcript.lines, ...lines] };
     }
-    case "turn.start":
+    case "turn.start": {
       // A new turn starts with an empty stream. Without this, a turn that died
       // halfway leaves its fragment in `streaming`, and the next turn's answer
-      // is replaced by it.
+      // is replaced by it. One blank line before the prompt keeps turns apart
+      // the way Claude Code's transcript reads; the first turn has none.
+      const previous = transcript.lines.at(-1);
+      const spacer: Line[] =
+        previous !== undefined && previous.text !== "" ? [{ text: "", role: "dim" }] : [];
+      const withSpacer: Transcript = { ...transcript, lines: [...transcript.lines, ...spacer] };
       return {
-        ...transcript,
+        ...withSpacer,
         streaming: "",
-        lines: pushLines(transcript, event.prompt, "userLine", { prefix: glyphs.userMark }),
+        lines: pushLines(withSpacer, event.prompt, "userLine", { prefix: glyphs.userMark }),
       };
+    }
     case "delta":
       return { ...transcript, streaming: transcript.streaming + event.text };
     case "turn.end": {

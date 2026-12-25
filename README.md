@@ -213,10 +213,21 @@ api_key_env = "OLLAMA_KEY"        # any non-empty value for keyless locals
     inference key; the stored account token is re-minted when it runs out.
     Preset is `kind = "responses"` at `https://api.meta.ai/v1` with
     `x-api-version: 1.0.0`.
-  - `kiro` (AWS Kiro): JSON device flow on
-    `prod.us-east-1.auth.desktop.kiro.dev` (Google or Github via
-    `--login-provider`), refresh via `/refreshToken`; the `profileArn` from
-    the login rides in the request body as `origin: "KIRO_CLI"` +
+  - `kiro` (AWS Kiro): two sign-in shapes behind one flag:
+    - Google / Github (`--login-provider Google|Github`, default Google):
+      JSON device flow on `prod.us-east-1.auth.desktop.kiro.dev`, refresh via
+      `/refreshToken`.
+    - AWS Builder ID (`--login-provider BuilderId`, or the setup wizard asks):
+      plain AWS SSO-OIDC on `oidc.us-east-1.amazonaws.com` -- RegisterClient
+      (public, `codewhisperer:*` scopes), device authorization on
+      `https://view.awsapps.com/start`, CreateToken poll; refresh is a
+      `grant_type=refresh_token` CreateToken with the stored client id/secret.
+      Builder ID has no profile, so the fixed ARN the IDE sends
+      (`arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX`) is
+      stored as `profileArn`; the social default
+      (`...:699475941385:profile/EHGA3GRVQMUK`) covers a poll that leaves it
+      empty.
+    The `profileArn` rides in the request body as `origin: "KIRO_CLI"` +
     `profileArn` against `https://runtime.us-east-1.kiro.dev/v1`.
   `kraken auth status [--json]` and `kraken auth logout <name>` manage them;
   the access token refreshes itself when it is within a minute of expiry.
@@ -229,7 +240,9 @@ qwen-oauth, alibaba, alibaba-coding-plan, tencent-tokenhub/tokenplan, zai,
 kimi-coding(-cn), minimax(-cn), fireworks, deepinfra, novita, nebius,
 nvidia, huggingface, arcee, gmi, stepfun, upstage, ollama-cloud, ollama,
 lmstudio, vllm, llamacpp) and fills base_url, api_key_env and kind; the
-table still names its model and may override any field:
+table still names its model and may override any field. `kiro` and `muse` carry
+their own default model (`claude-sonnet-4.5`, `muse-spark-1.3`): setup prefills
+it, Enter keeps it, and `setup --preset kiro --yes` needs no `--model`:
 
 ```toml
 [providers.openrouter]
@@ -263,7 +276,8 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto|wild] [--force] [--yes]
 kraken skills list | kraken skills install [--force] [--json]
 kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback] | kraken providers remove <name>
-kraken auth login nous|muse|kiro | kraken auth status | kraken auth logout <name>
+kraken auth login nous|muse|kiro [--login-provider BuilderId]
+                                   kraken auth status | kraken auth logout <name>
 kraken run [prompt] [--json] [--provider NAME] [--model NAME]   one turn in-process
 kraken fork <session> [--turns N] [--json]    new session replaying a finished-turn prefix
 kraken --stdio [session]            wire server on stdin/stdout (used by the TUI)

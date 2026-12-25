@@ -483,3 +483,91 @@ def test_muse_preset_carries_the_api_version_header(tmp_path: Path) -> None:
     assert spec.kind == "responses" and spec.auth == "oauth"
     assert spec.base_url == "https://api.meta.ai/v1"
     assert spec.headers == ("x-api-version: 1.0.0",)
+
+
+def test_kiro_builder_id_runs_the_aws_sso_oidc_device_flow(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_post(url, data, headers=None, timeout=30.0, *, as_json=False):
+        calls.append((url, dict(data)))
+        if url.endswith("/client/register"):
+            assert data["clientType"] == "public"
+            assert "codewhisperer:conversations" in data["scopes"]
+            return 200, {"clientId": "cid-1", "clientSecret": "csec-1"}
+        if url.endswith("/device_authorization"):
+            assert data["startUrl"] == "https://view.awsapps.com/start"
+            assert data["clientId"] == "cid-1" and data["clientSecret"] == "csec-1"
+            return 200, {
+                "deviceCode": "dev-1",
+                "userCode": "WXYZ-1234",
+                "verificationUriComplete": "https://device.sso.us-east-1.amazonaws.com/",
+                "expiresIn": 600,
+                "interval": 1,
+            }
+        if url.endswith("/token"):
+            if data.get("grantType") == "refresh_token":
+                assert data["clientId"] == "cid-1" and data["clientSecret"] == "csec-1"
+                assert data["refreshToken"] == "ref-1"
+                return 200, {"accessToken": "new-access", "refreshToken": "ref-2", "expiresIn": 3600}
+            assert data["grantType"] == "urn:ietf:params:oauth:grant-type:device_code"
+            assert data["deviceCode"] == "dev-1"
+            return 200, {"accessToken": "access-1", "refreshToken": "ref-1", "expiresIn": 3600}
+        raise AssertionError(url)
+
+    assert oauth.kiro_provider({"login_provider": "builder-id"}) == "BuilderId"
+    record = oauth.login(
+        tmp_path / "kh",
+        "kiro",
+        post=fake_post,
+        sleep=lambda _s: None,
+        options={"login_provider": "builder-id"},
+    )
+    assert record["flow"] == "builder"
+    assert record["identity_provider"] == "BuilderId"
+    assert record["profile_arn"] == "arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX"
+    assert record["client_secret"] == "csec-1" and record["region"] == "us-east-1"
+    assert record["access_token"] == "access-1"
+    assert all("oidc.us-east-1.amazonaws.com" in url for url, _payload in calls), calls
+
+    calls.clear()
+    refreshed = oauth.refresh(tmp_path / "kh", "kiro", post=fake_post, now=10_000.0)
+    assert refreshed["access_token"] == "new-access"
+    assert refreshed["profile_arn"] == record["profile_arn"]
+    assert calls and calls[0][0].endswith("oidc.us-east-1.amazonaws.com/token")
+
+
+def test_kiro_builder_id_poll_waits_through_pending(tmp_path: Path) -> None:
+    polls = {"count": 0}
+
+    def fake_post(url, data, headers=None, timeout=30.0, *, as_json=False):
+        if url.endswith("/client/register"):
+            return 200, {"clientId": "cid-1", "clientSecret": "csec-1"}
+        if url.endswith("/device_authorization"):
+            return 200, {
+                "deviceCode": "dev-1",
+                "userCode": "WXYZ-1234",
+                "verificationUri": "https://device.sso.us-east-1.amazonaws.com/",
+                "expiresIn": 600,
+                "interval": 1,
+            }
+        polls["count"] += 1
+        if polls["count"] == 1:
+            return 400, {"error": "authorization_pending"}
+        return 200, {"accessToken": "access-2", "refreshToken": "ref-3", "expiresIn": 3600}
+
+    sleeps: list[float] = []
+    record = oauth.login(
+        tmp_path / "kh",
+        "kiro",
+        post=fake_post,
+        sleep=sleeps.append,
+        options={"login_provider": "BuilderId"},
+    )
+    assert record["access_token"] == "access-2"
+    assert sleeps == [1]
+
+
+def test_kiro_rejects_a_unknown_sign_in_provider() -> None:
+    with pytest.raises(oauth.OAuthError) as error:
+        oauth.kiro_provider({"login_provider": "yahoo"})
+    assert "Google, Github or BuilderId" in str(error.value)

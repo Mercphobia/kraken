@@ -28,9 +28,9 @@ PRESETS: dict[str, dict[str, object]] = {
     "nous": {"base_url": "https://inference-api.nousresearch.com/v1", "api_key_env": "NOUS_API_KEY", "kind": "openai", "auth": "oauth"},
     # Device-code logins: `kraken auth login muse` / `kraken auth login kiro`.
     # muse mints a 24h key from the Meta account token; the Responses wire.
-    "muse": {"base_url": "https://api.meta.ai/v1", "api_key_env": "META_API_KEY", "kind": "responses", "auth": "oauth", "headers": ["x-api-version: 1.0.0"]},
+    "muse": {"base_url": "https://api.meta.ai/v1", "api_key_env": "META_API_KEY", "kind": "responses", "auth": "oauth", "headers": ["x-api-version: 1.0.0"], "model": "muse-spark-1.3"},
     # kiro's runtime speaks the Responses wire with origin + profileArn added.
-    "kiro": {"base_url": "https://runtime.us-east-1.kiro.dev/v1", "api_key_env": "KIRO_API_KEY", "kind": "responses", "auth": "oauth"},
+    "kiro": {"base_url": "https://runtime.us-east-1.kiro.dev/v1", "api_key_env": "KIRO_API_KEY", "kind": "responses", "auth": "oauth", "model": "claude-sonnet-4.5"},
     "actual": {"base_url": "https://api.actual.inc/v1", "api_key_env": "ACTUAL_API_KEY", "kind": "openai"},
     "xiaomi": {"base_url": "https://api.xiaomimimo.com/v1", "api_key_env": "XIAOMI_API_KEY", "kind": "openai"},
     # -- aggregators and gateways ------------------------------------------
@@ -93,6 +93,7 @@ def preset_rows() -> list[dict[str, str]]:
             "kind": str(entry["kind"]),
             "base_url": str(entry["base_url"]),
             "api_key_env": str(entry["api_key_env"]),
+            "model": str(entry.get("model", "")),
         }
         for name, entry in sorted(PRESETS.items())
     ]
