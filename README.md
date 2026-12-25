@@ -241,8 +241,11 @@ kimi-coding(-cn), minimax(-cn), fireworks, deepinfra, novita, nebius,
 nvidia, huggingface, arcee, gmi, stepfun, upstage, ollama-cloud, ollama,
 lmstudio, vllm, llamacpp) and fills base_url, api_key_env and kind; the
 table still names its model and may override any field. `kiro` and `muse` carry
-their own default model (`claude-sonnet-4.5`, `muse-spark-1.3`): setup prefills
-it, Enter keeps it, and `setup --preset kiro --yes` needs no `--model`:
+their own default model (`claude-sonnet-4.5`, `muse-spark-1.3`) and a short list
+of known ids (kiro: claude-sonnet-4.6, claude-opus-4.5, claude-sonnet-5, auto;
+muse: muse-spark-1.1, muse-wonder-1.0): setup prefills the model step and lists
+them, so up/down + Enter picks one, Enter alone keeps the default, typing
+edits a custom id, and `setup --preset kiro --yes` needs no `--model`:
 
 ```toml
 [providers.openrouter]

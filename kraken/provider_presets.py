@@ -28,9 +28,9 @@ PRESETS: dict[str, dict[str, object]] = {
     "nous": {"base_url": "https://inference-api.nousresearch.com/v1", "api_key_env": "NOUS_API_KEY", "kind": "openai", "auth": "oauth"},
     # Device-code logins: `kraken auth login muse` / `kraken auth login kiro`.
     # muse mints a 24h key from the Meta account token; the Responses wire.
-    "muse": {"base_url": "https://api.meta.ai/v1", "api_key_env": "META_API_KEY", "kind": "responses", "auth": "oauth", "headers": ["x-api-version: 1.0.0"], "model": "muse-spark-1.3"},
+    "muse": {"base_url": "https://api.meta.ai/v1", "api_key_env": "META_API_KEY", "kind": "responses", "auth": "oauth", "headers": ["x-api-version: 1.0.0"], "model": "muse-spark-1.3", "models": ["muse-spark-1.3", "muse-spark-1.1", "muse-wonder-1.0"]},
     # kiro's runtime speaks the Responses wire with origin + profileArn added.
-    "kiro": {"base_url": "https://runtime.us-east-1.kiro.dev/v1", "api_key_env": "KIRO_API_KEY", "kind": "responses", "auth": "oauth", "model": "claude-sonnet-4.5"},
+    "kiro": {"base_url": "https://runtime.us-east-1.kiro.dev/v1", "api_key_env": "KIRO_API_KEY", "kind": "responses", "auth": "oauth", "model": "claude-sonnet-4.5", "models": ["claude-sonnet-4.5", "claude-sonnet-4.6", "claude-opus-4.5", "claude-sonnet-5", "auto"]},
     "actual": {"base_url": "https://api.actual.inc/v1", "api_key_env": "ACTUAL_API_KEY", "kind": "openai"},
     "xiaomi": {"base_url": "https://api.xiaomimimo.com/v1", "api_key_env": "XIAOMI_API_KEY", "kind": "openai"},
     # -- aggregators and gateways ------------------------------------------

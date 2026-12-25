@@ -454,3 +454,25 @@ def test_ctrl_c_during_the_sign_in_offer_is_not_a_traceback(
     assert result is False
     assert "sign-in cancelled" in sink.text
     assert "kraken auth login kiro --login-provider BuilderId" in sink.text
+
+
+def test_the_model_step_lists_known_models_and_arrows_pick_one(tmp_path: Path) -> None:
+    rows = provider_rows(tmp_path / "kh", {})
+    wizard = Wizard(rows, preset="kiro")
+    wizard.handle("enter")
+    screen = text_of(wizard)
+    assert "claude-sonnet-4.6" in screen and "claude-opus-4.5" in screen and "auto" in screen
+    wizard.handle("down")
+    assert wizard.model == "claude-sonnet-4.6"
+    wizard.handle("up")
+    assert wizard.model == "claude-sonnet-4.5"
+    wizard.handle("enter")
+    assert wizard.step == STEP_APPROVAL
+
+    muse = Wizard(rows, preset="muse")
+    muse.handle("enter")
+    assert "muse-wonder-1.0" in text_of(muse)
+    muse.handle("down")
+    assert muse.model == "muse-spark-1.1"
+    # the 46-column phone screen still fits every row
+    assert len(muse.render(46, 22)) <= 22

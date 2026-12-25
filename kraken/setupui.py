@@ -69,6 +69,7 @@ def provider_rows(home: Path, env: dict[str, str]) -> list[dict[str, str]]:
                 "auth": auth,
                 "state": state,
                 "model": str(PRESETS[row["name"]].get("model", "")),
+                "models": list(PRESETS[row["name"]].get("models") or []),
             }
         )
     rows.append(
@@ -80,6 +81,7 @@ def provider_rows(home: Path, env: dict[str, str]) -> list[dict[str, str]]:
             "auth": "api_key",
             "state": "manual",
             "model": "",
+            "models": [],
         }
     )
     return rows
@@ -107,6 +109,7 @@ class Wizard:
         # model step with this default (kiro, muse), and switching providers
         # replaces only a model that is still that default.
         self.default_model = ""
+        self.models: list[str] = []
         self.api_key = (api_key or "").strip()
         self.api_key_env_flag = (api_key_env or "").strip()
         self.base_url = ""
@@ -196,6 +199,7 @@ class Wizard:
                 self.error = "no provider matches that filter"
             else:
                 self.selected = row
+                self.models = [str(item) for item in (row.get("models") or [])]
                 preset_model = str(row.get("model") or "")
                 if preset_model and (not self.model.strip() or self.model == self.default_model):
                     self.model = preset_model
@@ -230,7 +234,19 @@ class Wizard:
             self.base_url += key
         return "redraw"
 
+    def _cycle_model(self, step: int) -> None:
+        if not self.models:
+            return
+        if self.model in self.models:
+            index = (self.models.index(self.model) + step) % len(self.models)
+            self.model = self.models[index]
+        else:
+            self.model = self.models[0] if step > 0 else self.models[-1]
+
     def _key_text(self, key: str, field: str, *, next_step: int) -> str:
+        if field == "model" and self.models and key in ("up", "down"):
+            self._cycle_model(-1 if key == "up" else 1)
+            return "redraw"
         if key == "esc":
             if self.step == STEP_KEY:
                 self.step = STEP_MODEL
@@ -241,6 +257,8 @@ class Wizard:
             self.error = ""
             return "redraw"
         if key == "enter":
+            if field == "model" and not self.model.strip() and getattr(self, "models", None):
+                self.model = self.models[0]
             if field == "model" and not self.model.strip():
                 self.error = "model is required"
                 return "redraw"
@@ -340,6 +358,10 @@ class Wizard:
             if short:
                 return f"filter {g['dot']} move {g['dot']} enter pick {g['dot']} esc quit"
             return f"type to filter {g['dot']} up/down move {g['dot']} {g['arrow']} enter: pick {g['dot']} esc: quit"
+        if self.step == STEP_MODEL and self.models:
+            if short:
+                return f"up/down pick {g['dot']} enter next {g['dot']} esc back"
+            return f"up/down pick {g['dot']} enter accepts {g['dot']} type to edit {g['dot']} esc: back"
         if self.step in (STEP_URL, STEP_MODEL, STEP_KEY):
             if short:
                 return f"edit {g['dot']} enter next {g['dot']} esc back"
@@ -406,8 +428,17 @@ class Wizard:
         row("model")
         row(f"> {self.model}_", "accent")
         row("")
+        models = [str(item) for item in (entry.get("models") or [])]
         default = str(entry.get("model") or "")
-        if default:
+        if models:
+            for option in models:
+                chosen = option == self.model
+                mark = g["key_on"] if chosen else g["key_off"]
+                row(f"{mark} {option}", "sel" if chosen else "dim")
+            row("")
+            if default:
+                row(f"default {default} {g['arrow']} enter keeps it, up/down picks another", "dim")
+        elif default:
             row(f"default {default} {g['arrow']} enter keeps it, or type another model id", "dim")
         else:
             row("the catalog carries no default model: type the model id", "dim")
