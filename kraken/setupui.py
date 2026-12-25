@@ -665,24 +665,34 @@ def offer_login(home: Path, name: str, source, sink) -> bool:
     if answer.strip().lower() not in ("y", "yes"):
         return False
     options: dict[str, str] | None = None
-    if name == "kiro":
-        # Kiro signs in with Google, Github or AWS Builder ID (the last one
-        # through AWS SSO-OIDC rather than Kiro's own device endpoint).
-        sink.write("sign in with which provider (Google/Github/BuilderId) [Google]: ")
-        sink.flush()
-        try:
-            choice = source.readline().strip()
-        except OSError:
-            choice = ""
-        if choice:
-            options = {"login_provider": choice}
     try:
+        if name == "kiro":
+            # Kiro signs in with Google, Github or AWS Builder ID (the last one
+            # through AWS SSO-OIDC rather than Kiro's own device endpoint).
+            sink.write("sign in with which provider (Google/Github/BuilderId) [Google]: ")
+            sink.flush()
+            try:
+                choice = source.readline().strip()
+            except OSError:
+                choice = ""
+            if choice:
+                options = {"login_provider": choice}
         oauth.login(
             home,
             name,
             output=lambda line: (sink.write(line + "\n"), sink.flush()),
             options=options,
         )
+    except KeyboardInterrupt:
+        # Ctrl+C while waiting for the browser is not an error: setup already
+        # wrote the config, so say the one command that finishes the sign-in
+        # later instead of a traceback.
+        hint = f"kraken auth login {name}"
+        if options and options.get("login_provider"):
+            hint += f" --login-provider {options['login_provider']}"
+        sink.write(f"\nsign-in cancelled; run it later: {hint}\n")
+        sink.flush()
+        return False
     except oauth.OAuthError as error:
         sink.write(f"{error}\n")
         sink.flush()

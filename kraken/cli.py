@@ -773,6 +773,9 @@ def run_auth(args) -> int:
         else:
             removed = oauth.logout(home, args.name)
             print(f"{args.name}: {'logged out' if removed else 'was not logged in'}")
+    except KeyboardInterrupt:
+        print("\ncancelled", file=sys.stderr)
+        return 130
     except oauth.OAuthError as error:
         print(str(error), file=sys.stderr)
         return EXIT_FAILED

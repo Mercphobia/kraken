@@ -423,3 +423,34 @@ def test_kiro_and_muse_prefill_the_model_step_with_their_default(tmp_path: Path)
     muse = Wizard(rows, preset="muse")
     muse.handle("enter")
     assert muse.model == "muse-spark-1.3"
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.text = ""
+
+    def write(self, chunk: str) -> int:
+        self.text += chunk
+        return len(chunk)
+
+    def flush(self) -> None:
+        return None
+
+
+def test_ctrl_c_during_the_sign_in_offer_is_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    from kraken import oauth
+
+    def interrupted(home, name, *, output=None, options=None):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(oauth, "login", interrupted)
+    sink = _Sink()
+    source = io.StringIO("y\nBuilderId\n")
+    result = setupui.offer_login(tmp_path / "kh", "kiro", source, sink)
+    assert result is False
+    assert "sign-in cancelled" in sink.text
+    assert "kraken auth login kiro --login-provider BuilderId" in sink.text

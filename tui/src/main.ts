@@ -335,9 +335,11 @@ const dispatch = (event: UiEvent | WireEvent) => {
     process.stdout.off("resize", onResize);
     clearInterval(ticker);
     raw.setRaw(false);
-    // Show the cursor, reset attributes, leave the alternate screen: the
-    // terminal goes back to what it showed before the client started.
-    process.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l");
+    // Show the cursor, reset attributes, leave the alternate screen, then
+    // clear and home. A terminal that honours ?1049l restores the shell that
+    // was there; one that ignores it (some Android emulators) would otherwise
+    // keep the last frame on screen -- the clear makes either case end clean.
+    process.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l\x1b[2J\x1b[H");
     raw.close();
   }
   engine.send({ t: "shutdown" });
