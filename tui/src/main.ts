@@ -248,7 +248,10 @@ const dispatch = (event: UiEvent | WireEvent) => {
 
   try {
     raw.setRaw(true);
-    process.stdout.write("\x1b[?25l"); // hide the cursor; frames place it explicitly
+    // Alternate screen, like Claude Code / pi: the frame lives on its own
+    // buffer, so leaving restores the shell exactly as it was instead of
+    // leaving the last frame glued to the prompt.
+    process.stdout.write("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
     render();
     await Promise.race([
       new Promise<void>((resolve) => {
@@ -332,7 +335,9 @@ const dispatch = (event: UiEvent | WireEvent) => {
     process.stdout.off("resize", onResize);
     clearInterval(ticker);
     raw.setRaw(false);
-    process.stdout.write("\x1b[?25h\n");
+    // Show the cursor, reset attributes, leave the alternate screen: the
+    // terminal goes back to what it showed before the client started.
+    process.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l");
     raw.close();
   }
   engine.send({ t: "shutdown" });

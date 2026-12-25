@@ -362,3 +362,48 @@ def test_after_an_oauth_preset_the_screen_offers_the_login(tmp_path: Path) -> No
         assert out.getvalue().count("sign in to nous now") == 1
     finally:
         oauth.login = original
+
+
+def test_a_narrow_window_gets_a_compact_wizard_that_fits(tmp_path: Path) -> None:
+    from kraken.setupui import Wizard, provider_rows
+
+    wizard = Wizard(provider_rows(tmp_path / "kh", {}), preset="openai")
+    lines = wizard.render(46, 22)
+    texts = [text for text, _style in lines]
+    assert len(lines) <= 22, "a frame taller than the window clips its bottom"
+    assert any("step 1/6 provider" in text for text in texts), texts[:5]
+    assert any("filter" in text and "esc quit" in text for text in texts), texts[-3:]
+    assert all(len(text) <= 46 for text in texts), [text for text in texts if len(text) > 46]
+
+
+def test_the_filtered_list_keeps_the_cursor_row_visible(tmp_path: Path) -> None:
+    from kraken.setupui import Wizard, provider_rows
+
+    rows = provider_rows(tmp_path / "kh", {})
+    wizard = Wizard(rows, preset="openai")  # cursor near the end of 45 rows
+    assert wizard.index > 10
+    wizard.query = "openai"
+    lines = wizard.render(46, 22)
+    texts = [text for text, _style in lines]
+    assert any("openai" in text and "key missing" in text for text in texts), texts
+
+
+def test_the_setup_screen_repaints_after_a_resize(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    proc, master = spawn(tmp_path, home)
+    try:
+        opening = read_until(master, b"KRAKEN SETUP", 10.0)
+        assert b"KRAKEN SETUP" in opening
+        # A phone-shaped window: the wizard must notice the new size while it
+        # waits for a key (the soft keyboard does this at any moment) and draw
+        # the compact frame instead of the clipped wide one.
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 22, 46, 0, 0))
+        repaint = read_until(master, b"step 1/6 provider", 5.0)
+        assert b"step 1/6 provider" in repaint, repaint[-600:]
+        os.write(master, b"\x1b")
+        assert proc.wait(timeout=10) == 1
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        os.close(master)

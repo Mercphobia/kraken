@@ -285,10 +285,14 @@ class Wizard:
         row("KRAKEN SETUP", "title")
         bar("├", "┤")
 
-        step_line = " ".join(
-            f"[{index + 1} {name}]" if index == self.step else f" {index + 1} {name} "
-            for index, name in enumerate(STEPS)
-        )
+        if inner < 56:
+            # A phone column cannot hold the six-step strip; name the step.
+            step_line = f"step {self.step + 1}/{len(STEPS)} {STEPS[self.step]}"
+        else:
+            step_line = " ".join(
+                f"[{index + 1} {name}]" if index == self.step else f" {index + 1} {name} "
+                for index, name in enumerate(STEPS)
+            )
         row(step_line, "dim")
         row("", "")
 
@@ -309,27 +313,38 @@ class Wizard:
             row("")
             row(f"! {self.error}", "err")
         row("")
-        hint = self._hint(g)
+        hint = self._hint(g, inner)
         row(hint, "dim")
         bar(g["bl"], g["br"])
         return out
 
-    def _hint(self, g: dict[str, str]) -> str:
+    def _hint(self, g: dict[str, str], inner: int = 80) -> str:
+        short = inner < 50
         if self.step == STEP_PROVIDER:
+            if short:
+                return f"filter {g['dot']} move {g['dot']} enter pick {g['dot']} esc quit"
             return f"type to filter {g['dot']} up/down move {g['dot']} {g['arrow']} enter: pick {g['dot']} esc: quit"
         if self.step in (STEP_URL, STEP_MODEL, STEP_KEY):
+            if short:
+                return f"edit {g['dot']} enter next {g['dot']} esc back"
             return f"type to edit {g['dot']} {g['arrow']} enter: next {g['dot']} esc: back"
         if self.step == STEP_APPROVAL:
+            if short:
+                return f"space toggle {g['dot']} enter next {g['dot']} esc back"
             return f"left/right or space: toggle {g['dot']} {g['arrow']} enter: next {g['dot']} esc: back"
+        if short:
+            return f"enter write config {g['dot']} esc back"
         return f"{g['arrow']} enter: write config {g['dot']} esc: back"
 
     def _render_provider(self, row: Callable[[str, str], None], inner: int, height: int, g: dict[str, str]) -> None:
         visible = self.filtered()
-        # keep the viewport around the cursor; header/footer use ~9 rows
-        window = max(3, height - 13)
-        start = 0
-        if self.index >= window:
-            start = self.index - window + 1
+        # The cursor is modulo the filtered list: index 43 with one match is
+        # row 0, not row 43. The viewport follows that cursor, never past the
+        # end (a filtered list used to render blank rows this way).
+        cursor = self.index % len(visible) if visible else 0
+        # header/footer use ~13 rows; an error line takes two more
+        window = max(3, height - 13 - (2 if self.error else 0))
+        start = 0 if cursor < window else cursor - window + 1
         shown = visible[start : start + window]
         row(f"filter: {self.query or '(all)'}")
         row("")
@@ -339,7 +354,7 @@ class Wizard:
         base_w = max(12, inner - 20 - 9 - 13 - 8) if wide else 0
         for offset, entry in enumerate(shown):
             position = start + offset
-            selected = position == (self.index % len(visible)) if visible else False
+            selected = position == cursor if visible else False
             marker = g["mark"] if selected else " "
             if wide:
                 cols = (
@@ -351,7 +366,7 @@ class Wizard:
             style = "sel" if selected else ("dim" if entry["name"] == "custom" else "")
             row(f"{marker} {cols}", style)
         row("")
-        row(f"{len(visible)} of {len(self.rows)} providers {g['dot']} {self.index + 1}/{len(visible) or 1}", "dim")
+        row(f"{len(visible)} of {len(self.rows)} providers {g['dot']} {cursor + 1}/{len(visible) or 1}", "dim")
 
     def _render_url(self, row: Callable[[str, str], None]) -> None:
         row("endpoint")
@@ -433,9 +448,18 @@ def _raw(stream) -> Iterator[None]:
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
-def read_key(stream) -> str:
-    """One key token: multi-byte escapes collapse to names like 'up'."""
+def read_key(stream, timeout: float | None = None) -> str:
+    """One key token: multi-byte escapes collapse to names like 'up'.
+
+    With `timeout` seconds set, an idle stream returns "" instead of blocking:
+    the wizard uses that to notice a window resize (the phone's soft keyboard
+    changes the pty size at any moment) and repaint before reading more keys.
+    """
     fd = stream.fileno()
+    if timeout is not None:
+        ready, _, _ = select.select([fd], [], [], timeout)
+        if not ready:
+            return ""
     first = os.read(fd, 1)
     if not first:
         return "ctrl-c"
@@ -497,8 +521,15 @@ def _style(text: str, style: str) -> str:
 
 def draw(lines: list[tuple[str, str]], out) -> None:
     out.write("\x1b[H")
-    for text, style in lines:
-        out.write(_style(text, style) + "\x1b[K\n")
+    # No newline after the last line: on a frame as tall as the window that
+    # newline scrolls the screen by one row and pushes the header off the top.
+    last = len(lines) - 1
+    for index, (text, style) in enumerate(lines):
+        out.write(_style(text, style) + "\x1b[K")
+        if index < last:
+            # CR LF: a row exactly as wide as the terminal sets the pending
+            # wrap flag, and a bare LF would then cost an extra blank row.
+            out.write("\r\n")
     out.write("\x1b[J")
     out.flush()
 
@@ -532,15 +563,34 @@ def run(
     sink.write("\x1b[?1049h\x1b[?25l")
     sink.flush()
     verdict = "redraw"
+
+    def size_now() -> tuple[int, int]:
+        try:
+            size = os.get_terminal_size(sink.fileno() if hasattr(sink, "fileno") else 1)
+            return (size.columns, size.lines)
+        except OSError:
+            return (80, 24)
+
     try:
         with _raw(source):
-            while True:
-                size = os.get_terminal_size(sink.fileno() if hasattr(sink, "fileno") else 1)
-                draw(wizard.render(size.columns, size.lines, palette), sink)
-                key = read_key(source)
-                verdict = wizard.handle(key)
-                if verdict in ("done", "cancel"):
-                    break
+            finished = False
+            while not finished:
+                width, height = size_now()
+                draw(wizard.render(width, height, palette), sink)
+                # Wait for a key while watching the window size: on a phone the
+                # soft keyboard resizes the pty at any moment, and a frame
+                # drawn for the old height would leave its bottom cut off.
+                while not finished:
+                    key = read_key(source, timeout=0.2)
+                    if size_now() != (width, height):
+                        break  # repaint for the new size before reading more
+                    if key == "":
+                        continue
+                    verdict = wizard.handle(key)
+                    if verdict in ("done", "cancel"):
+                        finished = True
+                        break
+                    break  # redraw for the new state
     finally:
         sink.write("\x1b[?25h\x1b[?1049l")
         sink.flush()

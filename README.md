@@ -299,6 +299,14 @@ be refused while the stream knows the real size. A `resize` (SIGWINCH, e.g.
 the soft keyboard opening) re-probes, clears and repaints at the new width
 instead of wrapping the stale frame.
 
+The frame runs on the alternate screen (`CSI ?1049h`); leaving (Ctrl+C,
+exit, an engine crash) resets attributes, shows the cursor and restores the
+shell exactly as it was instead of leaving the last frame on the prompt.
+`kraken setup` follows the same rules: it re-reads the window size while it
+waits for a key (the phone keyboard resizes the pty), writes `\r\n` between
+rows so a full-width frame never costs a blank row, and under 56 columns shows
+`step N/6 name` with a short hint instead of the six-step strip.
+
 `scripts/run-tui.sh` exists for Termux: its nodejs package can be Node 22.x
 where type stripping needs `--experimental-strip-types` until 22.18; the
 launcher reads `node --version` and adds the flag (or refuses with the exact

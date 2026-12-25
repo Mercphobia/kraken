@@ -94,6 +94,7 @@ def test_frame_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
         # Frame mode, not line mode: cursor addressing and the hidden cursor are
         # on the wire from the first paint.
         assert b"\x1b[" in opening, "frame mode must address the screen"
+        assert b"\x1b[?1049h" in opening, "the frame runs on the alternate screen"
         assert b"approval:" in opening, "the status line is part of the frame"
         assert b"isolation:" in opening
 
@@ -102,10 +103,13 @@ def test_frame_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
         answered = read_until(master, b"hello from a pty", 15)
         assert b"hello from a pty" in answered, answered[-2000:]
 
-        # Ctrl+C on an empty draft is the exit chord.
+        # Ctrl+C on an empty draft is the exit chord, and the client leaves
+        # the alternate screen so the shell prompt is clean again.
         os.write(master, b"\x03")
         code = proc.wait(timeout=10)
         assert code == 0
+        tail = read_until(master, b"\x1b[?1049l", 3)
+        assert b"\x1b[?1049l" in tail, tail[-400:]
     finally:
         if proc.poll() is None:
             proc.kill()
