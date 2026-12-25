@@ -678,34 +678,9 @@ def run_setup(args) -> int:
     if args.json:
         print(json.dumps(report, ensure_ascii=False))
     else:
-        print(f"config:   {report['config']} {report['config_path']}")
-        api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
-        if api.get("status") == "stored":
-            print(f"api key:  stored in {api['file']} ({api['env']}, {api['masked']})")
-        elif api.get("status") == "oauth":
-            print(f"auth:     oauth (run: {api.get('hint')})")
-        elif api.get("status") == "skipped":
-            print(f"api key:  not stored (export {api.get('env')}=... or pass --api-key)")
-        if report.get("preset"):
-            print(
-                f"provider: {report['preset']} (preset; model {report['values']['model']}, "
-                f"key {report['values']['api_key_env']})"
-            )
-        print(f"identity: {report['identity']} {report['identity_path']}")
-        skills_report = report.get("skills")
-        if isinstance(skills_report, dict):
-            print(
-                f"skills:   {skills_report['written']} written, "
-                f"{skills_report['kept']} kept"
-            )
-        if report["config"] == "written":
-            print("next:")
-            if api.get("status") == "oauth":
-                print(f"  {api.get('hint')}")
-            elif api.get("status") != "stored":
-                print(f"  export {report['values']['api_key_env']}=...")
-            print("  kraken doctor")
-            print('  kraken run "hello"')
+        from kraken.setupui import _print_report as print_setup_report
+
+        print_setup_report(report, sys.stdout)
     return 0
 
 

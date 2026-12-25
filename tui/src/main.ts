@@ -259,7 +259,12 @@ const dispatch = (event: UiEvent | WireEvent) => {
         // own, in order, so a coalesced chunk is typed rather than dropped.
         const handleKey = (rawKey: string) => {
           const action = routeKey(
-            { overlay: ui.overlay, dockOpen: ui.dock !== null, busy: ui.busy },
+            {
+              overlay: ui.overlay,
+              dockOpen: ui.dock !== null,
+              busy: ui.busy,
+              draftEmpty: ui.editor.text === "",
+            },
             parseKey(rawKey),
           );
           switch (action.type) {

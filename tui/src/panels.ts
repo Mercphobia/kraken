@@ -85,6 +85,7 @@ const KEY_ROWS: string[] = [
   "Ctrl+M memory",
   "Ctrl+I identity",
   "Ctrl+P keys (cycle)",
+  "? shortcuts (empty draft)",
   "! command   run a shell command",
   "@           pick a file into the draft",
   "/           command palette",

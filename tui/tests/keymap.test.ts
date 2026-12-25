@@ -120,3 +120,11 @@ test("the command palette sees its keys and Escape closes it", () => {
   assert.deepEqual(routeKey(ctx, parseKey("v")), { type: "commands", raw: "v" });
   assert.deepEqual(routeKey(ctx, parseKey("\x1b")), { type: "close-panel" });
 });
+
+test("? opens the shortcuts panel only on an empty draft", () => {
+  const key = parseKey("?");
+  const empty = routeKey({ overlay: null, dockOpen: false, draftEmpty: true }, key);
+  assert.deepEqual(empty, { type: "open-panel", panel: "keys" });
+  const draft = routeKey({ overlay: null, dockOpen: false, draftEmpty: false }, key);
+  assert.deepEqual(draft, { type: "editor", raw: "?" });
+});

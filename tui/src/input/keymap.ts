@@ -112,7 +112,14 @@ export type UiAction =
   | { type: "editor"; raw: string }
   | { type: "none" };
 
-export type RouteContext = { overlay: PanelKind | null; dockOpen: boolean; busy?: boolean };
+export type RouteContext = {
+  overlay: PanelKind | null;
+  dockOpen: boolean;
+  busy?: boolean;
+  // True when the editor buffer is empty: `?` opens the shortcuts panel only
+  // then, so a question mark in a sentence still types normally.
+  draftEmpty?: boolean;
+};
 
 export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   // Chords first, in every context -- see the file header.
@@ -121,6 +128,15 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (key.ctrl && key.name === "i") return { type: "open-panel", panel: "identity" };
   if (key.ctrl && key.name === "p") {
     return ctx.overlay === "keys" ? { type: "cycle-picker" } : { type: "open-panel", panel: "keys" };
+  }
+  if (
+    key.name === "?" &&
+    !key.ctrl &&
+    !key.alt &&
+    ctx.overlay === null &&
+    ctx.draftEmpty === true
+  ) {
+    return { type: "open-panel", panel: "keys" };
   }
   if (ctx.dockOpen && key.alt && key.name === "y") return { type: "dock-decide", approved: true };
   if (ctx.dockOpen && key.alt && key.name === "n") return { type: "dock-decide", approved: false };
@@ -161,6 +177,7 @@ export const HINT_BINDINGS: Array<{
   { hint: "Ctrl+M memory", raw: "\x1b[109;5u", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+I identity", raw: "\x1b[105;5u", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+P keys", raw: "\x10", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
+  { hint: "? shortcuts", raw: "?", ctx: { overlay: null, dockOpen: false, draftEmpty: true }, expect: "open-panel" },
   { hint: "Tab full diff", raw: "\t", ctx: { overlay: null, dockOpen: true }, expect: "dock-tab" },
   { hint: "Alt+Y approve", raw: "\x1by", ctx: { overlay: null, dockOpen: true }, expect: "dock-decide" },
   { hint: "Alt+N reject", raw: "\x1bn", ctx: { overlay: null, dockOpen: true }, expect: "dock-decide" },

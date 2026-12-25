@@ -732,33 +732,49 @@ def offer_login(home: Path, name: str, source, sink) -> bool:
 
 
 def _print_report(report: dict[str, object], sink) -> None:
-    """The same plain result lines the flag-driven setup prints."""
+    """The closing card: a rule, the title with a check, then one dim line per fact.
+
+    Shared by the wizard screen and the flag-driven `kraken setup`, so both
+    end the same way the installer ends (rule, mark, lines, rule).
+    """
     values = report.get("values") if isinstance(report.get("values"), dict) else {}
-    sink.write(f"config:   {report['config']} {report['config_path']}\n")
+    lines: list[str] = [f"config:   {report['config']} {report['config_path']}"]
     api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
     if api.get("status") == "stored":
-        sink.write(f"api key:  stored in {api['file']} ({api['env']}, {api['masked']})\n")
+        lines.append(f"api key:  stored in {api['file']} ({api['env']}, {api['masked']})")
     elif api.get("status") == "oauth":
-        sink.write(f"auth:     oauth (run: {api.get('hint')})\n")
+        lines.append(f"auth:     oauth (run: {api.get('hint')})")
     elif api.get("status") == "skipped":
-        sink.write(f"api key:  not stored (export {api.get('env')}=... or pass --api-key)\n")
+        lines.append(f"api key:  not stored (export {api.get('env')}=... or pass --api-key)")
     if report.get("preset"):
-        sink.write(
+        lines.append(
             f"provider: {report['preset']} (preset; model {values.get('model', '')}, "
-            f"key {values.get('api_key_env', '')})\n"
+            f"key {values.get('api_key_env', '')})"
         )
-    sink.write(f"identity: {report['identity']} {report['identity_path']}\n")
+    lines.append(f"identity: {report['identity']} {report['identity_path']}")
     skills_report = report.get("skills")
     if isinstance(skills_report, dict):
-        sink.write(f"skills:   {skills_report['written']} written, {skills_report['kept']} kept\n")
+        lines.append(
+            f"skills:   {skills_report['written']} written, {skills_report['kept']} kept"
+        )
     if report["config"] == "written":
-        sink.write("next:\n")
+        lines.append("")
+        lines.append("next:")
         if api.get("status") == "oauth":
-            sink.write(f"  {api.get('hint')}\n")
+            lines.append(f"  {api.get('hint')}")
         elif api.get("status") != "stored":
-            sink.write(f"  export {values.get('api_key_env', 'KRAKEN_API_KEY')}=...\n")
-        sink.write("  kraken doctor\n")
-        sink.write('  kraken run "hello"\n')
+            lines.append(f"  export {values.get('api_key_env', 'KRAKEN_API_KEY')}=...")
+        lines.append("  kraken doctor")
+        lines.append('  kraken run "hello"')
+        lines.append("  kraken-tui")
+    encoding = (getattr(sink, "encoding", "") or "").lower()
+    mark = "\u2713" if "utf" in encoding and os.environ.get("TERM", "") != "dumb" else "ok"
+    width = 66
+    rule = "-" * width
+    sink.write(f"\n{rule}\n  {mark} kraken setup: {report['config']}\n")
+    for line in lines:
+        sink.write(f"    {line}\n" if line else "\n")
+    sink.write(f"{rule}\n")
     sink.flush()
 
 
