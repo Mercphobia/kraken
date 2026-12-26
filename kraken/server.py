@@ -788,6 +788,24 @@ class StdioServer:
             )
             self.emit(wire.slash_result(result.ok, 0 if result.ok else 1, stdout=result.text))
             return
+        if command == "git":
+            from kraken import pytools
+
+            words = args.strip().split()
+            action = words[0] if words else "status"
+            if action not in ("status", "diff"):
+                self.emit(wire.slash_result(False, 2, stderr="git: usage: git status|diff [--staged]"))
+                return
+            git_tool = "git_status" if action == "status" else "git_diff"
+            tool_args: dict[str, object] = {"staged": "--staged" in words or "staged" in words}
+            result = pytools.run_python_tool(
+                git_tool,
+                tool_args,
+                self.home if self.home is not None else config_home(),
+                cwd=Path.cwd(),
+            )
+            self.emit(wire.slash_result(result.ok, 0 if result.ok else 1, stdout=result.text))
+            return
         if command == "providers":
             if self.config is None:
                 self.emit(wire.slash_result(False, 2, stderr="providers: config not loaded"))

@@ -69,6 +69,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "anchor", description: "is the journal head signed?" },
   { name: "shell", description: "run a command: shell <cmd>" },
   { name: "map", description: "workspace file map with symbols" },
+  { name: "git", description: "git status or diff: git status|diff [--staged]" },
 ];
 
 // The `/` palette rides on the commands panel the way the `@` picker rides on
