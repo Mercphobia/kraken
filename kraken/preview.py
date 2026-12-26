@@ -37,10 +37,67 @@ def _new_contents(tool: str, arguments: dict[str, object], current: str) -> str 
     return None
 
 
+def _apply_patch_preview(
+    arguments: dict[str, object], workspace: Path | None
+) -> list[tuple[str, str, str]]:
+    edits = arguments.get("edits")
+    if not isinstance(edits, list):
+        return []
+    state: dict[Path, str] = {}
+    labels: dict[Path, str] = {}
+    order: list[Path] = []
+    for item in edits:
+        if not isinstance(item, dict):
+            continue
+        raw_path = item.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            continue
+        target = Path(raw_path).expanduser()
+        if not target.is_absolute():
+            target = (workspace or Path.cwd()) / target
+        if target not in state:
+            state[target] = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+            labels[target] = raw_path
+            order.append(target)
+        current = state[target]
+        if item.get("create") is True:
+            content = item.get("content")
+            if isinstance(content, str):
+                state[target] = content
+        elif item.get("delete") is True:
+            state[target] = ""
+        else:
+            old = item.get("old")
+            new = item.get("new")
+            if isinstance(old, str) and isinstance(new, str) and old in current:
+                count = -1 if item.get("replace_all") is True else 1
+                state[target] = current.replace(old, new, count)
+    return [(labels[path], path.read_text(encoding="utf-8", errors="replace") if path.is_file() else "", state[path]) for path in order]
+
+
 def diff_lines(
     tool: str, arguments: dict[str, object], workspace: Path | None = None
 ) -> list[str]:
-    """Unified-diff lines for a write/edit call; [] when there is nothing to show."""
+    """Unified-diff lines for a write/edit/apply_patch call; [] when nothing to show."""
+    if tool == "apply_patch":
+        chunks: list[str] = []
+        for label, current, candidate in _apply_patch_preview(arguments, workspace):
+            if candidate == current:
+                continue
+            chunks.extend(
+                difflib.unified_diff(
+                    current.splitlines(),
+                    candidate.splitlines(),
+                    fromfile=f"a/{label}",
+                    tofile=f"b/{label}",
+                    lineterm="",
+                    n=CONTEXT_LINES,
+                )
+            )
+        if len(chunks) > MAX_DIFF_LINES:
+            hidden = len(chunks) - MAX_DIFF_LINES
+            return [*chunks[:MAX_DIFF_LINES], f"... ({hidden} more diff lines omitted)"]
+        return chunks
     if tool not in ("write", "edit"):
         return []
     path_value = arguments.get("path")
@@ -50,13 +107,13 @@ def diff_lines(
     if not target.is_absolute():
         target = (workspace or Path.cwd()) / target
     current = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
-    new = _new_contents(tool, arguments, current)
-    if new is None or new == current:
+    new_text = _new_contents(tool, arguments, current)
+    if new_text is None or new_text == current:
         return []
     lines = list(
         difflib.unified_diff(
             current.splitlines(),
-            new.splitlines(),
+            new_text.splitlines(),
             fromfile=f"a/{path_value}",
             tofile=f"b/{path_value}",
             lineterm="",

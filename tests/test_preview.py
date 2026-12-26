@@ -71,3 +71,23 @@ def test_context_is_three_lines_either_side() -> None:
 def test_only_write_and_edit_have_previews(tmp_path: Path) -> None:
     assert diff_lines("shell", {"cmd": "echo hi"}, tmp_path) == []
     assert diff_lines("read", {"path": "x"}, tmp_path) == []
+
+
+def test_apply_patch_preview_combines_files_without_writing(tmp_path: Path) -> None:
+    first = tmp_path / "a.txt"
+    first.write_text("one\n", encoding="utf-8")
+    second = tmp_path / "b.txt"
+    second.write_text("old\n", encoding="utf-8")
+    lines = diff_lines(
+        "apply_patch",
+        {
+            "edits": [
+                {"path": "a.txt", "old": "one", "new": "two"},
+                {"path": "b.txt", "old": "old", "new": "new"},
+            ]
+        },
+        tmp_path,
+    )
+    assert "-one" in lines and "+two" in lines
+    assert "-old" in lines and "+new" in lines
+    assert first.read_text(encoding="utf-8") == "one\n"
