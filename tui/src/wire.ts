@@ -31,7 +31,7 @@ export type WireEvent =
       timeout_s?: number;
     }
   | { t: "turn.end"; turn: string; answer: string; ms: number; reason?: string }
-  | { t: "error"; where: string; message: string; fatal: boolean }
+  | { t: "error"; where: string; message: string; detail?: string; fatal: boolean }
   | { t: "budget"; kind: string; count: number; limit: number; remaining?: number }
   | { t: "taint"; on: boolean; tool: string; call_id: string }
   | { t: "slash.result"; ok: boolean; code: number; stdout: string; stderr: string };

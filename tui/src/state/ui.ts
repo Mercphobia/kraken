@@ -226,7 +226,10 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
   return { state: { ...state, transcript }, send: [] };
 }
 
-export function reduce(state: UiState, event: UiEvent | { t: string }): ReduceOutcome {
+export function reduce(
+  state: UiState,
+  event: UiEvent | { t: string; [key: string]: unknown },
+): ReduceOutcome {
   switch (event.t) {
     case "ui.open-panel": {
       const { panel } = event as Extract<UiEvent, { t: "ui.open-panel" }>;
