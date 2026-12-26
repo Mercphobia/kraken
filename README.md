@@ -556,6 +556,8 @@ Declared in the catalog with effects, risk, and reversibility; the harness
 decides confirmation from the declaration, and every call is journaled.
 
 - **Tier 1 (Rust):** `shell`, `read`, `write`, `edit`, `search`, `list`
+- **Workspace (Python):** `apply_patch` (atomic multi-file edits, checkpointed
+  per file), `repo_map`, `git_status`, `git_diff`, `git_commit`
 - **Tier 2 (Python):** `web_search`, `web_extract`, `fetch`, `todo`
 - **Tier 3 (Python):** `knowledge`, `memory`, `skill_view`, `skill_manage`,
   `cron`, `recall`, `delegate` -- claims with retraction, quota'd cross-session
