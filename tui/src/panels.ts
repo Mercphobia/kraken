@@ -68,6 +68,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "delete", description: "tombstone a session: delete <session>" },
   { name: "anchor", description: "is the journal head signed?" },
   { name: "shell", description: "run a command: shell <cmd>" },
+  { name: "map", description: "workspace file map with symbols" },
 ];
 
 // The `/` palette rides on the commands panel the way the `@` picker rides on

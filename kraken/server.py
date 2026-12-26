@@ -775,6 +775,19 @@ class StdioServer:
         if command == "files":
             self.emit(wire.slash_result(True, 0, stdout=json.dumps(_workspace_files(args))))
             return
+        if command == "map":
+            from kraken import pytools
+
+            raw_limit = args.strip()
+            limit = int(raw_limit) if raw_limit.isdigit() else 80
+            result = pytools.run_python_tool(
+                "repo_map",
+                {"limit": limit},
+                self.home if self.home is not None else config_home(),
+                cwd=Path.cwd(),
+            )
+            self.emit(wire.slash_result(result.ok, 0 if result.ok else 1, stdout=result.text))
+            return
         if command == "providers":
             if self.config is None:
                 self.emit(wire.slash_result(False, 2, stderr="providers: config not loaded"))
