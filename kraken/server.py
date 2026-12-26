@@ -797,7 +797,12 @@ class StdioServer:
                 self.emit(wire.slash_result(False, 2, stderr="git: usage: git status|diff [--staged]"))
                 return
             git_tool = "git_status" if action == "status" else "git_diff"
-            tool_args: dict[str, object] = {"staged": "--staged" in words or "staged" in words}
+            tool_args: dict[str, object] = {
+                "staged": "--staged" in words or "staged" in words
+            }
+            diff_paths = [word for word in words[1:] if not word.startswith("-") and word != "staged"]
+            if action == "diff" and diff_paths:
+                tool_args["path"] = diff_paths[0]
             result = pytools.run_python_tool(
                 git_tool,
                 tool_args,
