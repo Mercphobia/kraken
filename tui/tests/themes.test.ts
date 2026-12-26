@@ -32,6 +32,14 @@ const roles: Role[] = [
   "title",
   "border",
   "prompt",
+  "code",
+  "syntaxKeyword",
+  "syntaxString",
+  "syntaxNumber",
+  "syntaxComment",
+  "syntaxFunction",
+  "syntaxType",
+  "syntaxOperator",
 ];
 
 test("every role resolves at every color depth", () => {

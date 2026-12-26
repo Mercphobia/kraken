@@ -337,6 +337,10 @@ Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
 plain line mode otherwise (pipes, CI, `TERM=dumb`). Both render the same
 transcript lines; plain mode never emits an escape sequence.
 
+Fenced code blocks are highlighted by language (comments, strings, numbers,
+keywords, calls, types) over a tinted block, and Markdown headings render in
+the section style; the palette keeps those roles readable at 16 and 0 colors.
+
 Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
 
 ```

@@ -162,3 +162,23 @@ test("the startup block opens with the logo the glyph table carries", () => {
   assert.equal(t.lines[2].text, "\u273b Welcome to Kraken!");
   assert.ok(t.lines[3].text.includes("kraken v0.1.0"));
 });
+
+test("fenced code blocks carry their language for syntax highlighting", () => {
+  let t = createTranscript();
+  t = applyEvent(t, {
+    t: "turn.end",
+    turn: "t1",
+    answer: "intro\n```python\ndef run():\n    return 1\n```\n# Heading\noutro",
+    ms: 2,
+  });
+  const code = t.lines.filter((line) => line.code === "python");
+  assert.deepEqual(code.map((line) => line.text), ["def run():", "    return 1"]);
+  assert.ok(t.lines.some((line) => line.role === "section" && line.text === "# Heading"));
+  assert.equal(t.lines.find((line) => line.text === "intro")?.role, "text");
+});
+
+test("a fenced block without a language defaults to text", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "```\nraw\n```", ms: 1 });
+  assert.equal(t.lines.find((line) => line.text === "raw")?.code, "text");
+});

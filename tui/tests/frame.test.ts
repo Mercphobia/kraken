@@ -35,6 +35,22 @@ test("transcript fills the rows above the input row", () => {
   assert.equal(frame.line(4).trimEnd(), ">");
 });
 
+test("code lines paint syntax roles over a tinted block", () => {
+  const frame = buildFrame(
+    {
+      lines: [{ text: "def run():", role: "code", code: "python" }],
+      input: "",
+      cursor: 0,
+    },
+    caps,
+  );
+  assert.equal(frame.line(0).trimEnd(), "def run():");
+  assert.equal(frame.cellAt(0, 0).style.fg, 213, "keyword");
+  assert.equal(frame.cellAt(4, 0).style.fg, 117, "function");
+  assert.equal(frame.cellAt(0, 0).style.bg, 235, "token keeps the code background");
+  assert.equal(frame.cellAt(19, 0).style.bg, 235, "row padding keeps the code background");
+});
+
 test("overflow keeps the newest lines, not the oldest", () => {
   const frame = buildFrame(
     { lines: lines("1", "2", "3", "4", "5", "6", "7"), input: "", cursor: 0 },

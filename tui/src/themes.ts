@@ -25,7 +25,15 @@ export type Role =
   | "toolError"
   | "working"
   | "logo"
-  | "userLine";
+  | "userLine"
+  | "code"
+  | "syntaxKeyword"
+  | "syntaxString"
+  | "syntaxNumber"
+  | "syntaxComment"
+  | "syntaxFunction"
+  | "syntaxType"
+  | "syntaxOperator";
 
 // Palette indexes are the xterm 256 set: 203 a soft red for errors, 214 an
 // amber for warnings and the TAINTED mark, 78 a green for ok, 81 a cyan for
@@ -54,6 +62,14 @@ const PALETTE: Record<Role, Style> = {
   // The user's prompt in the transcript: bold, no band -- the "> " mark and
   // weight carry it the way Claude Code's transcript does.
   userLine: { fg: 255, bold: true },
+  code: { fg: 252, bg: 235 },
+  syntaxKeyword: { fg: 213, bold: true },
+  syntaxString: { fg: 114 },
+  syntaxNumber: { fg: 209 },
+  syntaxComment: { fg: 243, italic: true },
+  syntaxFunction: { fg: 117 },
+  syntaxType: { fg: 222 },
+  syntaxOperator: { fg: 250 },
 };
 
 // Map a 256-palette index into the 16 basic colors. The color cube

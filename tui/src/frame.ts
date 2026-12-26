@@ -17,6 +17,7 @@
 
 import { createScreen, type ScreenBuffer } from "./screen.ts";
 import { styleFor } from "./themes.ts";
+import { highlightLine } from "./syntax.ts";
 import { charWidth, stringWidth, wrap } from "./layout.ts";
 import { truncateDockLines } from "./dock.ts";
 import type { Glyphs } from "./glyphs.ts";
@@ -156,6 +157,10 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
 // plain line is just text from column zero.
 function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void {
   if (y < 0 || y >= screen.height) return;
+  if (line.code !== undefined) {
+    drawCodeLine(screen, y, line, caps);
+    return;
+  }
   const style = styleFor(line.role, caps);
   if (!line.band) {
     screen.writeText(0, y, line.text, style);
@@ -163,6 +168,22 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
   }
   for (let x = 0; x < screen.width; x++) screen.writeText(x, y, " ", style);
   screen.writeText(1, y, line.text, style);
+}
+
+function drawCodeLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void {
+  const base = styleFor("code", caps);
+  for (let x = 0; x < screen.width; x++) screen.writeText(x, y, " ", base);
+  const prefix = line.prefix ?? "";
+  let x = 0;
+  if (prefix !== "") {
+    screen.writeText(0, y, prefix, base);
+    x = stringWidth(prefix);
+  }
+  for (const segment of highlightLine(line.text, line.code ?? "text")) {
+    const tokenStyle = { ...styleFor(segment.role, caps), ...(base.bg !== undefined ? { bg: base.bg } : {}) };
+    screen.writeText(x, y, segment.text, tokenStyle);
+    x += stringWidth(segment.text);
+  }
 }
 
 function drawWorking(
@@ -287,6 +308,7 @@ export function wrapped(lines: Line[], width: number): Line[] {
           text: `${index === 0 ? line.prefix : " ".repeat(markWidth)}${piece}`,
           role: line.role,
           ...(line.band ? { band: true } : {}),
+          ...(line.code !== undefined ? { code: line.code } : {}),
         });
       });
       continue;
@@ -294,6 +316,11 @@ export function wrapped(lines: Line[], width: number): Line[] {
     if (line.band) {
       const { rows } = wrap(line.text, Math.max(1, width - 2));
       for (const text of rows) out.push({ text, role: line.role, band: true });
+      continue;
+    }
+    if (line.code !== undefined) {
+      const { rows } = wrap(line.text, width);
+      for (const text of rows) out.push({ text, role: line.role, code: line.code });
       continue;
     }
     const marker = hangingMarker(line.text);

@@ -18,7 +18,7 @@ export type { WireEvent } from "./wire.ts";
 // indented corner for a tool result) and hangs further wraps under it. The
 // transcript uses prefixes now (Claude Code shape); bands remain for tinted
 // rows elsewhere.
-export type Line = { text: string; role: Role; band?: boolean; prefix?: string };
+export type Line = { text: string; role: Role; band?: boolean; prefix?: string; code?: string };
 
 export type Transcript = { lines: Line[]; streaming: string };
 
@@ -43,6 +43,38 @@ export function pushLines(
       return base;
     }),
   ];
+}
+
+function pushAnswer(transcript: Transcript, text: string, prefix: string): Line[] {
+  if (text === "") return transcript.lines;
+  const hang = " ".repeat(prefix.length);
+  const lines: Line[] = [];
+  let inCode = false;
+  let language = "text";
+  text.split("\n").forEach((raw, index) => {
+    const mark = index === 0 ? prefix : hang;
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("```")) {
+      if (!inCode) {
+        inCode = true;
+        language = trimmed.slice(3).trim() || "text";
+      } else {
+        inCode = false;
+      }
+      lines.push({ text: raw, role: "dim", prefix: mark });
+      return;
+    }
+    if (inCode) {
+      lines.push({ text: raw, role: "code", prefix: mark, code: language });
+      return;
+    }
+    if (/^#{1,6}\s/.test(raw)) {
+      lines.push({ text: raw, role: "section", prefix: mark });
+      return;
+    }
+    lines.push({ text: raw, role: "text", prefix: mark });
+  });
+  return [...transcript.lines, ...lines];
 }
 
 // The engine's summary already starts with the tool name ("read: {...}"); a
@@ -110,7 +142,7 @@ export function applyEvent(
       // for engines that never stream.
       const text = transcript.streaming !== "" ? transcript.streaming : event.answer;
       return {
-        lines: pushLines(transcript, text, "text", { prefix: glyphs.blockMark }),
+        lines: pushAnswer(transcript, text, glyphs.blockMark),
         streaming: "",
       };
     }
