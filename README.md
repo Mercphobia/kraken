@@ -300,6 +300,7 @@ kraken worktree create <session>     make a git worktree beside the repo, branch
 kraken worktree list                  list worktrees
 kraken worktree remove <session>     remove that worktree
 kraken worktree pr <session>         push its branch and open a pull request with gh
+kraken eval cases.json [--json]      run prompt assertion cases against the active provider
 ```
 
 `verify` exits non-zero on a broken chain, a head that disagrees with its

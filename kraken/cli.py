@@ -545,6 +545,11 @@ def build_parser() -> argparse.ArgumentParser:
     worktree.add_argument("--json", action="store_true")
     worktree.set_defaults(func=run_worktree)
 
+    ev = sub.add_parser("eval", help="run prompt assertion cases against the active provider")
+    ev.add_argument("file", help="JSON list of cases")
+    ev.add_argument("--json", action="store_true")
+    ev.set_defaults(func=run_eval)
+
     auth = sub.add_parser("auth", help="oauth device-code login, status, logout")
     auth.add_argument("action", choices=["login", "status", "logout"])
     auth.add_argument("name", nargs="?", default=None, help="oauth provider (nous, muse, kiro)")
@@ -863,6 +868,39 @@ def run_worktree(args) -> int:
         print(f"worktree: {error}", file=sys.stderr)
         return EXIT_FAILED
     return EXIT_BAD_CALL
+
+
+def run_eval(args) -> int:
+    """`kraken eval cases.json` runs each prompt and checks its assertions."""
+    from kraken import eval as eval_mod
+    from kraken.runner import run_once
+
+    home = _home(args)
+    try:
+        cases = eval_mod.load_cases(Path(args.file))
+    except eval_mod.EvalError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_BAD_CALL
+
+    def run(prompt: str) -> str:
+        return run_once(prompt, home).answer
+
+    results = eval_mod.evaluate(cases, run)
+    if args.json:
+        print(
+            json.dumps(
+                [
+                    {"id": row.id, "ok": row.ok, "answer": row.answer, "detail": row.detail}
+                    for row in results
+                ]
+            )
+        )
+    else:
+        for row in results:
+            mark = "ok" if row.ok else "FAIL"
+            tail = f" -- {row.detail}" if row.detail else ""
+            print(f"{mark} {row.id}{tail}")
+    return EXIT_OK if all(row.ok for row in results) else EXIT_FAILED
 
 
 def run_cron(args) -> int:
