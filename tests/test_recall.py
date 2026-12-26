@@ -90,5 +90,14 @@ def test_search_requires_every_term_in_any_order(tmp_path: Path) -> None:
     assert search(tmp_path, "alpha missing", clock=CLOCK) == []
 
 
+def test_fts_cache_refreshes_when_a_journal_grows(tmp_path: Path) -> None:
+    journal = _journal(tmp_path, "s1")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None, "prompt": "parser one"})
+    assert len(search(tmp_path, "parser", clock=CLOCK)) == 1
+    journal.append("turn.end", {"turn": "t1", "answer": "parser two"})
+    hits = search(tmp_path, "parser", clock=CLOCK)
+    assert [hit.kind for hit in hits] == ["turn.start", "turn.end"]
+
+
 def test_a_home_without_sessions_finds_nothing(tmp_path: Path) -> None:
     assert search(tmp_path / "empty", "anything", clock=CLOCK) == []
