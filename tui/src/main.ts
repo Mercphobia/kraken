@@ -25,6 +25,7 @@ import type { Line } from "./message.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
 import { statusLine } from "./status.ts";
 import { glyphsFor, type Glyphs } from "./glyphs.ts";
+import { setTheme } from "./themes.ts";
 
 type Engine = {
   send: (request: WireRequest) => void;
@@ -363,6 +364,7 @@ const dispatch = (event: UiEvent | WireEvent) => {
 }
 
 async function main(): Promise<number> {
+  setTheme(process.env.KRAKEN_THEME ?? "purple");
   const argv = process.argv.slice(2);
   const sep = argv.indexOf("--");
   // The engine command is always supplied by the launcher: this client is

@@ -50,9 +50,9 @@ UNICODE = {
     "tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│",
     "mark": "▸", "check": "✓", "dot": "·", "arrow": "→", "key_off": "○",
     "key_on": "●",
-    "mascot1": " ▐▛███▜▌ ",
-    "mascot2": "▝▜█████▛▘",
-    "mascot3": "  ▘▘ ▝▝  ",
+    "mascot1": "  ▄▄▄▄▄  ",
+    "mascot2": "▐███████▌",
+    "mascot3": "▝█▘█▘█▘█▘",
 }
 ASCII = {
     "tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|",
@@ -596,10 +596,10 @@ def read_key(stream, timeout: float | None = None) -> str:
 def _style(text: str, style: str) -> str:
     codes = {
         "dim": "\x1b[2;38;5;245m",
-        "title": "\x1b[1;38;5;117m",
+        "title": "\x1b[1;38;5;183m",
         "sel": "\x1b[1;38;5;255;48;5;239m",
-        "accent": "\x1b[38;5;117m",
-        "mascot": "\x1b[1;38;5;209m",
+        "accent": "\x1b[38;5;183m",
+        "mascot": "\x1b[1;38;5;141m",
         "ok": "\x1b[38;5;114m",
         "err": "\x1b[38;5;203m",
     }

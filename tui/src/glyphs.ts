@@ -53,7 +53,7 @@ export const UNICODE_GLYPHS: Glyphs = {
   v: "\u2502",
   spinner: "\u280b",
   sep: "\u00b7",
-  logo: [" \u2590\u259b\u2588\u2588\u2588\u259c\u258c ", "\u259d\u259c\u2588\u2588\u2588\u2588\u2588\u259b\u2598", "  \u2598\u2598 \u259d\u259d  "],
+  logo: ["  \u2584\u2584\u2584\u2584\u2584  ", "\u2590\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u258c", "\u259d\u2588\u2598\u2588\u2598\u2588\u2598\u2588\u2598"],
   welcomeMark: "\u273b ",
   userMark: "> ",
   blockMark: "\u25cf ",

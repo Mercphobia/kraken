@@ -336,6 +336,9 @@ where type stripping needs `--experimental-strip-types` until 22.18; the
 launcher reads `node --version` and adds the flag (or refuses with the exact
 upgrade line) instead of failing on the first `.ts` import.
 
+Themes: `KRAKEN_THEME=purple|ocean|ember|forest` (default soft purple).
+`kraken setup` uses the same mascot and the purple palette.
+
 Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,
 plain line mode otherwise (pipes, CI, `TERM=dumb`). Both render the same
 transcript lines; plain mode never emits an escape sequence.
@@ -347,9 +350,9 @@ the section style; the palette keeps those roles readable at 16 and 0 colors.
 Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
 
 ```
-   ▐▛███▜▌
-  ▝▜█████▛▘
-    ▘▘ ▝▝
+   ▄▄▄▄▄
+  ▐███████▌
+  ▝█▘█▘█▘█▘
   ✻ Kraken . claude-code             mascot + active model
    kraken v0.1.0 . session stdio . approval: ask . isolation: none
    / commands . @ files . ! shell . ctrl+p keys . esc cancels

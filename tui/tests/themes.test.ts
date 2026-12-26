@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { styleFor, type Role } from "../src/themes.ts";
+import { setTheme, styleFor, type Role } from "../src/themes.ts";
 import type { Caps } from "../src/platform.ts";
 
 function caps(colors: number): Caps {
@@ -79,4 +79,20 @@ test("warn and title keep an attribute when color is dropped", () => {
 test("title and prompt share the accent hue; warn has its own", () => {
   assert.equal(styleFor("title", caps(256)).fg, styleFor("accent", caps(256)).fg);
   assert.notEqual(styleFor("warn", caps(256)).fg, styleFor("error", caps(256)).fg);
+});
+
+test("theme presets switch the accent consistently and unknown names stay put", () => {
+  for (const [name, hue] of [
+    ["purple", 183],
+    ["ocean", 117],
+    ["ember", 209],
+    ["forest", 114],
+  ] as const) {
+    assert.equal(setTheme(name), name);
+    assert.equal(styleFor("accent", caps(256)).fg, hue);
+    assert.equal(styleFor("title", caps(256)).fg, hue);
+    assert.equal(styleFor("prompt", caps(256)).fg, hue);
+  }
+  assert.equal(setTheme("not-a-theme"), "forest");
+  assert.equal(setTheme("purple"), "purple");
 });
