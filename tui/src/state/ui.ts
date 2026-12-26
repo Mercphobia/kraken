@@ -266,30 +266,54 @@ export function reduce(
         return { state: { ...state, commands: { ...state.commands, index } }, send: [] };
       }
       if (raw === "\x7f") {
+        const edited = applyKey(state.editor, "\x7f").state;
         if (state.commands.query === "") {
-          const edited = applyKey(state.editor, "\x7f").state;
           return {
             state: { ...withEditor(state, edited), overlay: null, commands: null },
             send: [],
           };
         }
-        const query = Array.from(state.commands.query).slice(0, -1).join("");
-        return { state: { ...state, commands: { query, index: 0 } }, send: [] };
+        const text = edited.text.startsWith("/") ? edited.text.slice(1) : edited.text;
+        return {
+          state: { ...withEditor(state, edited), commands: { query: text, index: 0 } },
+          send: [],
+        };
       }
       if (raw === "\r" || raw === "\n") {
         const chosen = filtered[Math.min(state.commands.index, Math.max(0, filtered.length - 1))];
         if (chosen === undefined) return { state, send: [] };
-        // The draft holds the leading "/"; the palette inserts the name and a
-        // trailing space so arguments can follow or Enter can run it as is.
-        const edited = applyKey(state.editor, `${chosen.name} `);
+        const typed = state.editor.text.trim();
+        if (state.commands.query !== "" && typed === `/${chosen.name}`) {
+          const cleared = applyKey(state.editor, "\r").state;
+          const request: WireRequest = { t: "slash", command: chosen.name, args: "" };
+          return {
+            state: { ...withEditor(state, cleared), overlay: null, commands: null },
+            send: [request],
+          };
+        }
+        // Replace the typed "/prefix" with the picked "/name " so arguments
+        // can follow and Enter can run it as is.
+        const text = `/${chosen.name} `;
+        const editor = { ...state.editor, text, cursor: Array.from(text).length };
         return {
-          state: { ...withEditor(state, edited.state), overlay: null, commands: null },
+          state: { ...withEditor(state, editor), overlay: null, commands: null },
           send: [],
         };
       }
-      if (!raw.startsWith("\x1b") && !/[\x00-\x1f]/.test(raw)) {
+      if (raw === " ") {
+        // A space ends the command name; hide suggestions and let the editor
+        // take the arguments normally.
+        const edited = applyKey(state.editor, raw).state;
         return {
-          state: { ...state, commands: { query: state.commands.query + raw, index: 0 } },
+          state: { ...withEditor(state, edited), overlay: null, commands: null },
+          send: [],
+        };
+      }
+      if (!raw.startsWith("\x1b") && !/[^\x20-\x7e]/.test(raw)) {
+        const edited = applyKey(state.editor, raw).state;
+        const text = edited.text.startsWith("/") ? edited.text.slice(1) : state.commands.query + raw;
+        return {
+          state: { ...withEditor(state, edited), commands: { query: text, index: 0 } },
           send: [],
         };
       }

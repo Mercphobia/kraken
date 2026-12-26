@@ -235,11 +235,40 @@ test("/ opens the command palette; picking a command fills the draft after the /
   let state = { ...outcome.state, editor: applyKey(outcome.state.editor, "/").state };
   state = reduce(state, { t: "ui.commands-key", raw: "v" }).state;
   state = reduce(state, { t: "ui.commands-key", raw: "e" }).state;
+  assert.equal(state.editor.text, "/ve");
   assert.equal(state.commands?.query, "ve");
   state = reduce(state, { t: "ui.commands-key", raw: "\r" }).state;
   assert.equal(state.overlay, null);
   assert.equal(state.commands, null);
   assert.equal(state.editor.text, "/verify ");
+});
+
+test("typing a slash command fills the editor and space hands over to args", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
+  state = { ...state, editor: applyKey(state.editor, "/").state };
+  for (const ch of "find") {
+    state = reduce(state, { t: "ui.commands-key", raw: ch }).state;
+  }
+  assert.equal(state.editor.text, "/find");
+  assert.equal(state.commands?.query, "find");
+  state = reduce(state, { t: "ui.commands-key", raw: " " }).state;
+  assert.equal(state.overlay, null);
+  assert.equal(state.commands, null);
+  assert.equal(state.editor.text, "/find ");
+  const typed = applyKey(state.editor, "x").state;
+  assert.equal(typed.text, "/find x");
+});
+
+test("Enter on an exact typed command sends it immediately", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
+  state = { ...state, editor: applyKey(state.editor, "/").state };
+  for (const ch of "find") {
+    state = reduce(state, { t: "ui.commands-key", raw: ch }).state;
+  }
+  const outcome = reduce(state, { t: "ui.commands-key", raw: "\r" });
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "find", args: "" }]);
+  assert.equal(outcome.state.overlay, null);
+  assert.equal(outcome.state.editor.text, "");
 });
 
 test("backspace on an empty palette filter closes it and removes the slash", () => {
@@ -258,9 +287,10 @@ test("the palette survives a backspace and Escape closes it without touching the
   state = reduce(state, { t: "ui.commands-key", raw: "s" }).state;
   state = reduce(state, { t: "ui.commands-key", raw: "\x7f" }).state;
   assert.equal(state.commands?.query, "u");
+  assert.equal(state.editor.text, "/u");
   state = reduce(state, { t: "ui.close-panel" }).state;
   assert.equal(state.commands, null);
-  assert.equal(state.editor.text, "/");
+  assert.equal(state.editor.text, "/u");
 });
 
 test("an approval with a diff fills the dock with the engine's lines", () => {
