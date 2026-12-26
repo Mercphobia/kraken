@@ -1305,6 +1305,19 @@ class StdioServer:
             stdout = "\n".join(hit.line() for hit in hits) if hits else "no matches in past sessions"
             self.emit(wire.slash_result(True, 0, stdout=stdout))
             return
+        if command == "find":
+            from kraken.recall import search
+
+            positionals, _ = _flags(args)
+            query = " ".join(positionals)
+            if query == "":
+                self.emit(wire.slash_result(False, 2, stderr="find: give a query"))
+                return
+            home = self.home if self.home is not None else Path(".")
+            hits = search(home, query, clock=SystemClock(), session=self.session)
+            stdout = "\n".join(hit.line() for hit in hits) if hits else "no matches in this session"
+            self.emit(wire.slash_result(True, 0, stdout=stdout))
+            return
         if command == "delete":
             positionals, _ = _flags(args)
             target = positionals[0] if positionals else ""

@@ -58,6 +58,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "identity", description: "show the pinned identity" },
   { name: "replay", description: "summary of this session's journal" },
   { name: "recall", description: "search past sessions' journals: recall <query>" },
+  { name: "find", description: "search this session's journal: find <query>" },
   { name: "compact", description: "window, threshold, compaction count" },
   { name: "verify", description: "check the journal chain and anchor" },
   { name: "usage", description: "tokens and tool calls (--json)" },
