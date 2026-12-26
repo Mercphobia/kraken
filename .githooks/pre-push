@@ -9,6 +9,7 @@
 # Git passes the remote name and URL as argv[1] and argv[2], and the refs to
 # be pushed on stdin as "<local-ref> <local-sha> <remote-ref> <remote-sha>".
 set -uo pipefail
+shopt -s nocasematch
 
 cd "$(dirname "$0")/.."
 
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/.."
 # content would still travel over the wire and land in the remote's history.
 FORBIDDEN_PATHS=(
   '^docs/'
-  '(^|/)plan[^/]*\.md$'
+  '(^|/)plan(-[^/]*)?\.md$'
   '(^|/)[^/]*-plan\.md$'
 )
 

@@ -40,6 +40,9 @@ esac
 
 banner "bootstrap" "python >= $PY_NEED  node >= $NODE_NEED"
 
+step "hooks"
+bash scripts/setup-hooks.sh
+
 step "requirements"
 py="$(python_version || true)"
 if [ -z "$py" ]; then

@@ -24,6 +24,9 @@ SCRIPTS = (
     "scripts/install-linux.sh",
     "scripts/install-termux.sh",
     "scripts/build-tools.sh",
+    "scripts/setup-hooks.sh",
+    "scripts/backup-plan.sh",
+    "scripts/setup-isolation.sh",
 )
 
 
@@ -111,3 +114,11 @@ def test_bootstrap_stops_on_an_old_python_and_names_the_floor(tmp_path: Path) ->
     result = bash(["bootstrap.sh"], env=env)
     assert result.returncode == 1
     assert "older than 3.11" in result.stderr
+
+
+def test_setup_isolation_print_shows_commands_and_runs_nothing() -> None:
+    result = bash(["scripts/setup-isolation.sh", "--print"])
+    assert result.returncode == 0, result.stderr
+    assert "sudo useradd" in result.stdout
+    assert "sudoers.d/kraken-" in result.stdout
+    assert "chmod 0700" in result.stdout
