@@ -532,6 +532,18 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--json", action="store_true")
     setup.set_defaults(func=run_setup)
 
+    worktree = sub.add_parser("worktree", help="git worktrees tied to a session")
+    worktree.add_argument("action", choices=["create", "list", "remove", "pr"])
+    worktree.add_argument("session", nargs="?", default=None)
+    worktree.add_argument("--base", default="HEAD", help="base ref for create")
+    worktree.add_argument("--branch", default=None, help="branch name for create")
+    worktree.add_argument("--path", default=None, help="worktree path for create")
+    worktree.add_argument("--force", action="store_true", help="force worktree remove")
+    worktree.add_argument("--title", default=None, help="PR title")
+    worktree.add_argument("--body", default=None, help="PR body")
+    worktree.add_argument("--json", action="store_true")
+    worktree.set_defaults(func=run_worktree)
+
     auth = sub.add_parser("auth", help="oauth device-code login, status, logout")
     auth.add_argument("action", choices=["login", "status", "logout"])
     auth.add_argument("name", nargs="?", default=None, help="oauth provider (nous, muse, kiro)")
@@ -773,6 +785,69 @@ def run_auth(args) -> int:
         print(str(error), file=sys.stderr)
         return EXIT_FAILED
     return EXIT_OK
+
+
+def run_worktree(args) -> int:
+    """`kraken worktree create|list|remove|pr` manages per-session git trees."""
+    from kraken import worktree
+
+    try:
+        root = worktree.repo_root(Path.cwd())
+        session = str(getattr(args, "session", "") or "")
+        if args.action == "list":
+            rows = worktree.list_worktrees(root)
+            if args.json:
+                print(
+                    json.dumps(
+                        [
+                            {
+                                "session": row.session,
+                                "path": str(row.path),
+                                "branch": row.branch,
+                                "head": row.head,
+                            }
+                            for row in rows
+                        ]
+                    )
+                )
+            else:
+                for row in rows:
+                    print(f"{row.session}\t{row.branch}\t{row.path}")
+            return EXIT_OK
+        if not session:
+            print("worktree: a session id is required", file=sys.stderr)
+            return EXIT_BAD_CALL
+        if args.action == "create":
+            path = Path(args.path) if args.path else None
+            info = worktree.create(
+                root, session, base=args.base, branch=args.branch, path=path
+            )
+            if args.json:
+                print(
+                    json.dumps(
+                        {
+                            "session": info.session,
+                            "path": str(info.path),
+                            "branch": info.branch,
+                            "head": info.head,
+                        }
+                    )
+                )
+            else:
+                print(f"worktree {info.session} at {info.path} on {info.branch}")
+            return EXIT_OK
+        if args.action == "remove":
+            row = worktree.remove(root, session, force=bool(args.force))
+            print(f"removed worktree {row.session} at {row.path}")
+            return EXIT_OK
+        if args.action == "pr":
+            url = worktree.open_pr(root, session, title=args.title, body=args.body)
+            print(url or "pull request created")
+            return EXIT_OK
+    except worktree.WorktreeError as error:
+        print(f"worktree: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_BAD_CALL
 
 
 def run_cron(args) -> int:

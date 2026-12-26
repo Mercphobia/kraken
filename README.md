@@ -296,6 +296,10 @@ kraken config [--json]              the resolved config (no secret values)
 kraken doctor [--json]              platform/termux, clipboard, opener, terminal, config, journal, provider, harness
 kraken cron list                    print the stored schedules
 kraken cron tick [--now ISO] [--json]  fire the due jobs once (what a crontab line calls)
+kraken worktree create <session>     make a git worktree beside the repo, branch kraken/<session>
+kraken worktree list                  list worktrees
+kraken worktree remove <session>     remove that worktree
+kraken worktree pr <session>         push its branch and open a pull request with gh
 ```
 
 `verify` exits non-zero on a broken chain, a head that disagrees with its
