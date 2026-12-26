@@ -117,7 +117,7 @@ test("the command palette lists the commands the engine answers", () => {
 
 test("fuzzyCommands filters on the name, not the description", () => {
   assert.deepEqual(fuzzyCommands("").length, COMMANDS.length);
-  assert.deepEqual(fuzzyCommands("vr").map((c) => c.name), ["verify"]);
+  assert.deepEqual(fuzzyCommands("vr").map((c) => c.name), ["verify", "providers", "provider"]);
   assert.deepEqual(fuzzyCommands("doc").map((c) => c.name), ["doctor"]);
   // "list" appears in a description; it must not pull sessions in by itself
   assert.deepEqual(fuzzyCommands("list").map((c) => c.name), []);
