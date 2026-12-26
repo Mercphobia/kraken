@@ -806,6 +806,41 @@ class StdioServer:
             )
             self.emit(wire.slash_result(result.ok, 0 if result.ok else 1, stdout=result.text))
             return
+        if command == "worktree":
+            from kraken import worktree
+
+            words = args.strip().split()
+            action = words[0] if words else "list"
+            try:
+                root = worktree.repo_root(Path.cwd())
+                if action == "list":
+                    trees = worktree.list_worktrees(root)
+                    text = "\n".join(
+                        f"{tree.session}\t{tree.branch}\t{tree.path}" for tree in trees
+                    )
+                    self.emit(wire.slash_result(True, 0, stdout=text or "no worktrees"))
+                    return
+                if action not in ("create", "remove") or len(words) < 2:
+                    self.emit(
+                        wire.slash_result(
+                            False, 2, stderr="worktree: usage: worktree list|create <session>|remove <session>"
+                        )
+                    )
+                    return
+                if action == "create":
+                    info = worktree.create(root, words[1])
+                    self.emit(
+                        wire.slash_result(
+                            True, 0, stdout=f"worktree {info.session} at {info.path} on {info.branch}"
+                        )
+                    )
+                    return
+                removed = worktree.remove(root, words[1])
+                self.emit(wire.slash_result(True, 0, stdout=f"removed worktree {removed.session} at {removed.path}"))
+                return
+            except worktree.WorktreeError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"worktree: {error}"))
+                return
         if command == "providers":
             if self.config is None:
                 self.emit(wire.slash_result(False, 2, stderr="providers: config not loaded"))
