@@ -280,6 +280,7 @@ once the reply arrives and `doctor` reports `stream: emulated`.
 ```
 kraken setup [--model M] [--base-url U] [--api-key-env V] [--approval ask|auto|wild] [--force] [--yes]
 kraken skills list | kraken skills install [--force] [--from DIR|ZIP] [--json]
+kraken plugins list | kraken plugins install DIR | kraken plugins remove NAME
 kraken providers list | kraken providers presets | kraken providers add <preset> --model M [--fallback] | kraken providers remove <name>
 kraken auth login nous|muse|kiro [--login-provider BuilderId]
                                    kraken auth status | kraken auth logout <name>

@@ -550,6 +550,13 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--json", action="store_true")
     ev.set_defaults(func=run_eval)
 
+    plugins = sub.add_parser("plugins", help="list installed plugins, install one, or remove one")
+    plugins.add_argument("action", choices=["list", "install", "remove"], nargs="?", default="list")
+    plugins.add_argument("source", nargs="?", default=None, help="plugin folder or name")
+    plugins.add_argument("--force", action="store_true")
+    plugins.add_argument("--json", action="store_true")
+    plugins.set_defaults(func=run_plugins)
+
     auth = sub.add_parser("auth", help="oauth device-code login, status, logout")
     auth.add_argument("action", choices=["login", "status", "logout"])
     auth.add_argument("name", nargs="?", default=None, help="oauth provider (nous, muse, kiro)")
@@ -868,6 +875,51 @@ def run_worktree(args) -> int:
         print(f"worktree: {error}", file=sys.stderr)
         return EXIT_FAILED
     return EXIT_BAD_CALL
+
+
+def run_plugins(args) -> int:
+    """`kraken plugins list|install|remove` manages hook plugins in <home>/plugins."""
+    from kraken.plugins import PluginError, install_plugin, load_plugins, remove_plugin
+
+    home = _home(args)
+    action = args.action or "list"
+    if action == "list":
+        plugins = load_plugins(home)
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "name": plugin.name,
+                            "description": plugin.description,
+                            "after_tool": list(plugin.after_tool),
+                            "after_turn": list(plugin.after_turn),
+                        }
+                        for plugin in plugins
+                    ]
+                )
+            )
+        elif not plugins:
+            print("no plugins installed")
+        else:
+            for plugin in plugins:
+                count = len(plugin.after_tool) + len(plugin.after_turn)
+                print(f"{plugin.name}  {count} hook(s)  {plugin.description}")
+        return EXIT_OK
+    if not args.source:
+        print(f"plugins: {action} needs a plugin folder or name", file=sys.stderr)
+        return EXIT_BAD_CALL
+    try:
+        if action == "install":
+            plugin = install_plugin(home, Path(args.source), force=bool(args.force))
+            print(f"installed plugin {plugin.name}")
+            return EXIT_OK
+        removed = remove_plugin(home, str(args.source))
+        print(f"removed plugin {removed.name}")
+        return EXIT_OK
+    except PluginError as error:
+        print(str(error), file=sys.stderr)
+        return EXIT_FAILED
 
 
 def run_eval(args) -> int:

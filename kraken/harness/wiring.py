@@ -114,13 +114,17 @@ class AuditedTools:
         taint_enabled: bool = True,
         binary: Path | None = None,
         isolation: str = "none",
-        after_tool: str = "",
+        after_tool: str | tuple[str, ...] = "",
         snapshots: bool = False,
     ) -> None:
         self.audit_trail = audit_trail
         # Observational hook (hooks.after_tool): runs after the result is
         # recorded, cannot veto, problems are journaled as hook.run ok=false.
-        self.after_tool = after_tool
+        self.after_tool = (
+            (after_tool,)
+            if isinstance(after_tool, str) and after_tool
+            else tuple(command for command in after_tool if command.strip())
+        )
         # harness.checkpoints: snapshot before write/edit so /undo has bytes.
         self.snapshots = snapshots
         # Injected tool binary; None means "discover it" (toolproc.find_binary).
@@ -223,18 +227,19 @@ class AuditedTools:
             return
         from kraken import hooks
 
-        hooks.run_hook(
-            self.after_tool,
-            {
-                "event": "tool",
-                "session": self.audit_trail.journal.session,
-                "tool": call.name,
-                "call_id": call.id,
-                "ok": outcome.ok,
-                "text": outcome.text,
-            },
-            self.audit_trail.journal,
-        )
+        for command in self.after_tool:
+            hooks.run_hook(
+                command,
+                {
+                    "event": "tool",
+                    "session": self.audit_trail.journal.session,
+                    "tool": call.name,
+                    "call_id": call.id,
+                    "ok": outcome.ok,
+                    "text": outcome.text,
+                },
+                self.audit_trail.journal,
+            )
 
     def batchable(self, call: ToolCall) -> bool:
         """Whether this call may run beside its neighbours: read-only tools.

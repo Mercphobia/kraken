@@ -261,27 +261,37 @@ def build_loop(
     from kraken.harness import isolation as isolation_mod
 
     found_isolation = isolation_mod.detect(env=dict(source_env)).mode
-    after_turn_command = str(config.get("hooks.after_turn") or "")
+    from kraken.plugins import hook_commands
+
+    after_turn_commands = tuple(
+        command
+        for command in (
+            str(config.get("hooks.after_turn") or ""),
+            *hook_commands(home, "after_turn"),
+        )
+        if command.strip()
+    )
 
     def after_turn_hook(result: TurnResult) -> None:
         """hooks.after_turn: one JSON event on stdin after the turn is closed."""
-        if not after_turn_command:
+        if not after_turn_commands:
             return
         from kraken import hooks
 
-        hooks.run_hook(
-            after_turn_command,
-            {
-                "event": "turn",
-                "session": journal.session,
-                "turn": result.turn,
-                "answer": result.answer,
-                "reason": result.reason,
-                "tool_calls": result.tool_calls,
-                "tokens": result.tokens,
-            },
-            journal,
-        )
+        for command in after_turn_commands:
+            hooks.run_hook(
+                command,
+                {
+                    "event": "turn",
+                    "session": journal.session,
+                    "turn": result.turn,
+                    "answer": result.answer,
+                    "reason": result.reason,
+                    "tool_calls": result.tool_calls,
+                    "tokens": result.tokens,
+                },
+                journal,
+            )
 
     mcp_specs = _mcp_specs(config)
     tools = wiring.AuditedTools(
@@ -301,7 +311,10 @@ def build_loop(
         taint_state=taint_state,
         taint_enabled=taint_enabled,
         isolation=found_isolation,
-        after_tool=str(config.get("hooks.after_tool") or ""),
+        after_tool=(
+            str(config.get("hooks.after_tool") or ""),
+            *hook_commands(home, "after_tool"),
+        ),
         snapshots=bool(config.get("harness.checkpoints")),
     )
     environment = {
