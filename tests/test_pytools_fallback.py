@@ -196,3 +196,15 @@ def test_the_harness_records_the_fallback_as_a_result(
     ]
     # The journal carries the absence of a binary nowhere; the result is real.
     assert json.loads(json.dumps(journal.read_all()[-1].payload))["ok"] is True
+
+
+def test_truncation_matches_the_shared_golden_vectors() -> None:
+    vectors = json.loads(
+        (Path(__file__).resolve().parent / "vectors" / "truncate.json").read_text(
+            encoding="utf-8"
+        )
+    )["cases"]
+    for case in vectors:
+        out, truncated = pytools_fallback.truncate_middle(case["text"], case["limit"])
+        assert out == case["output"], case["name"]
+        assert truncated is case["truncated"], case["name"]

@@ -72,7 +72,7 @@ pub fn truncate_middle(text: &str, limit: usize) -> (String, bool) {
 
     let head = &text[..head_end];
     let tail = &text[tail_start..];
-    let marker = format!("\n… [truncated {} bytes] …\n", dropped);
+    let marker = format!("\n... [truncated {} bytes] ...\n", dropped);
     (format!("{head}{marker}{tail}"), true)
 }
 
@@ -136,6 +136,24 @@ mod tests {
         let text = "😀".repeat(10_000);
         let (out, _cut) = truncate_middle(&text, 1000);
         assert!(!out.contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn golden_truncation_vectors_match_python() {
+        let raw = include_str!("../../../../tests/vectors/truncate.json");
+        let document: serde_json::Value = serde_json::from_str(raw).expect("valid vectors");
+        let cases = document["cases"].as_array().expect("cases array");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = case["name"].as_str().unwrap_or("?");
+            let text = case["text"].as_str().expect("text");
+            let limit = case["limit"].as_u64().expect("limit") as usize;
+            let expected = case["output"].as_str().expect("output");
+            let truncated = case["truncated"].as_bool().expect("truncated");
+            let (out, cut) = truncate_middle(text, limit);
+            assert_eq!(out, expected, "case {name}");
+            assert_eq!(cut, truncated, "case {name}");
+        }
     }
 
     #[test]

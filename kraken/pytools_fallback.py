@@ -71,7 +71,7 @@ def truncate_middle(text: str, limit: int = DEFAULT_LIMIT) -> tuple[str, bool]:
     dropped = max(0, tail_start - head_end)
     head = raw[:head_end].decode("utf-8")
     tail = raw[tail_start:].decode("utf-8")
-    marker = f"\n\u2026 [truncated {dropped} bytes] \u2026\n"
+    marker = f"\n... [truncated {dropped} bytes] ...\n"
     return f"{head}{marker}{tail}", True
 
 

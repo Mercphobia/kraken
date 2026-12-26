@@ -166,7 +166,7 @@ fn walk(root: &Path, args: &SearchArgs) -> String {
 
     while let Some(path) = stack.pop() {
         if visited >= MAX_FILES {
-            lines.push(format!("… stopped after {MAX_FILES} files …"));
+            lines.push(format!("... stopped after {MAX_FILES} files ..."));
             break;
         }
         if excluded(&path, args.exclude.as_deref()) {
@@ -305,7 +305,7 @@ mod regex_lite {
             // A bare `*` is not `.*`. Accepting `a*` as the literal two bytes
             // would answer "no match" for a pattern that means something else.
             for (index, character) in source.char_indices() {
-                if character == '*' && source[..index].chars().next_back() != Some('.') {
+                if character == '*' && !source[..index].ends_with('.') {
                     return Err(
                         "the fallback matcher supports '*' only in '.*'; \
                          install ripgrep for full regular expressions"

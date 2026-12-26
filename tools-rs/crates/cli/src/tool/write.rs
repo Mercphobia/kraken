@@ -58,7 +58,7 @@ pub fn run(raw: &Value) -> (Out, i32) {
         }
     };
 
-    let written = args.content.as_bytes().len();
+    let written = args.content.len();
     if let Err(error) = temporary.write_all(args.content.as_bytes()) {
         drop(temporary);
         let _ = fs::remove_file(&temporary_path);
