@@ -10,13 +10,13 @@ requires-python = ">=3.11"
 license = "MIT"
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "mypy>=1.10"]
 
 [project.scripts]
 kraken = "kraken.cli:main"
 
 [tool.setuptools]
-packages = ["kraken"]
+packages = { find = { include = ["kraken*"] } }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

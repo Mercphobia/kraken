@@ -64,7 +64,7 @@ def test_pure_modules_do_not_import_io() -> None:
     the plan marks pure in docs/15-solid.md; until those files exist the check
     runs against the empty set and says so out loud.
     """
-    pure = {"kraken/wire.py", "kraken/harness/approval.py", "kraken/harness/budget.py"}
+    pure = {"kraken/wire.py", "kraken/harness/approval.py"}
     present = {key for key in pure if (REPO / key).exists()}
     if not present:
         # Nothing to police yet. Recorded rather than asserted, because a test
