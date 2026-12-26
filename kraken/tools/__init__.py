@@ -325,12 +325,23 @@ PROCESS_SCHEMA: dict[str, object] = {
     "properties": {
         "action": {
             "type": "string",
-            "enum": ["start", "list", "poll", "kill"],
+            "enum": ["start", "list", "poll", "kill", "input", "log"],
             "description": "What to do with background processes",
         },
         "cmd": {"type": "string", "description": "Command line for start"},
         "cwd": {"type": "string", "description": "Working directory for start"},
-        "id": {"type": "string", "description": "Process entry id for poll and kill"},
+        "id": {"type": "string", "description": "Process entry id for poll, input, log, and kill"},
+        "interactive": {
+            "type": "boolean",
+            "description": "Give the process a writable stdin pipe for input",
+        },
+        "data": {"type": "string", "description": "Line to send for input"},
+        "newline": {"type": "boolean", "description": "Append a newline to input (default true)"},
+        "max_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Tail size for log",
+        },
     },
     "required": ["action"],
     "additionalProperties": False,

@@ -76,7 +76,7 @@ class ProcessRegistry:
                 return entry
         raise KeyError(f"process: unknown entry {entry_id!r}")
 
-    def start(self, cmd: str, cwd: str | None = None) -> ProcessEntry:
+    def start(self, cmd: str, cwd: str | None = None, *, interactive: bool = False) -> ProcessEntry:
         self._counter += 1
         entry_id = f"{new_id()}-{self._counter}"
         log_dir = self._home / "process-logs"
@@ -88,6 +88,7 @@ class ProcessRegistry:
                 cmd,
                 shell=True,
                 cwd=cwd,
+                stdin=subprocess.PIPE if interactive else None,
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
@@ -112,6 +113,29 @@ class ProcessRegistry:
         except PermissionError:
             return ProcessStatus("running", None)
         return ProcessStatus("running", None)
+
+    def send(self, entry_id: str, data: str, *, newline: bool = True) -> None:
+        """Write one line to a process started with interactive=True."""
+        self.get(entry_id)
+        handle = self._handles.get(entry_id)
+        if handle is None or handle.stdin is None:
+            raise ValueError(
+                f"process {entry_id!r} has no writable stdin; start it with interactive=true"
+            )
+        payload = data + ("\n" if newline else "")
+        handle.stdin.write(payload.encode("utf-8"))
+        handle.stdin.flush()
+
+    def log_tail(self, entry_id: str, max_bytes: int = 32_768) -> str:
+        entry = self.get(entry_id)
+        path = Path(entry.log)
+        if not path.exists():
+            return ""
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - max(1, max_bytes)))
+            return handle.read().decode("utf-8", errors="replace")
 
     def kill(self, entry_id: str) -> ProcessEntry:
         entry = self.get(entry_id)

@@ -194,7 +194,11 @@ def _process(home: Path, args: dict[str, object]) -> ToolResult:
     registry = ProcessRegistry(home)
     action = str(args.get("action", ""))
     if action == "start":
-        entry = registry.start(str(args.get("cmd", "")), cwd=str(args["cwd"]) if "cwd" in args else None)
+        entry = registry.start(
+            str(args.get("cmd", "")),
+            cwd=str(args["cwd"]) if "cwd" in args else None,
+            interactive=args.get("interactive") is True,
+        )
         return ok(f"started {entry.id} (pid {entry.pid}); log: {entry.log}", {"id": entry.id, "pid": entry.pid})
     if action == "list":
         entries = registry.entries()
@@ -210,6 +214,18 @@ def _process(home: Path, args: dict[str, object]) -> ToolResult:
         status = registry.status(str(args.get("id", "")))
         suffix = f" (exit {status.exit_code})" if status.exit_code is not None else ""
         return ok(f"{status.state}{suffix}")
+    if action == "input":
+        registry.send(
+            str(args.get("id", "")),
+            str(args.get("data", "")),
+            newline=args.get("newline") is not False,
+        )
+        return ok(f"sent {len(str(args.get('data', '')))} bytes")
+    if action == "log":
+        raw_bytes = args.get("max_bytes")
+        max_bytes = int(str(raw_bytes)) if isinstance(raw_bytes, (int, str)) and str(raw_bytes).isdigit() else 32_768
+        text = registry.log_tail(str(args.get("id", "")), max_bytes=max_bytes)
+        return ok(text or "(no output)")
     if action == "kill":
         entry = registry.kill(str(args.get("id", "")))
         return ok(f"killed {entry.id} (pid {entry.pid})")
