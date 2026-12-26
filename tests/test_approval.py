@@ -21,7 +21,7 @@ from kraken.harness.approval import (
     approve,
     needs_approval,
 )
-from kraken.tools import ToolSpec
+from kraken.tools import ToolSpec, by_name
 
 SCHEMA: dict[str, object] = {"type": "object", "properties": {}}
 
@@ -73,6 +73,36 @@ def test_net_does_not_ask_but_internal_hosts_do() -> None:
     assert needs_approval(request_for(spec("net", True)), Mode.ASK, inside_workspace=True) is False
     internal = request_for(spec("net", True), {"host": "127.0.0.1"})
     assert needs_approval(internal, Mode.ASK, inside_workspace=True) is True
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("fetch", {"url": "http://127.0.0.1:8080/admin"}),
+        ("fetch", {"url": "http://localhost:9222/json"}),
+        ("fetch", {"url": "http://[::1]:8080/"}),
+        ("fetch", {"url": "http://10.0.0.5/internal"}),
+        ("fetch", {"url": "http://169.254.169.254/latest/meta-data/"}),
+        ("web_extract", {"url": "http://192.168.1.1/"}),
+        ("web_search", {"query": "x", "endpoint": "http://127.0.0.1:8080/search"}),
+    ],
+)
+def test_real_net_tools_ask_for_internal_hosts(name: str, arguments: dict[str, object]) -> None:
+    request = Request("c1", by_name(name), arguments)
+    assert approval_reason(request, Mode.ASK, inside_workspace=True) == "internal_host"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"url": "https://example.com/page"},
+        {"url": "http://93.184.216.34/"},
+        {"url": "https://api.github.com/v1"},
+    ],
+)
+def test_real_net_tools_do_not_ask_for_public_hosts(arguments: dict[str, object]) -> None:
+    request = Request("c1", by_name("fetch"), arguments)
+    assert approval_reason(request, Mode.ASK, inside_workspace=True) is None
 
 
 def test_a_command_full_of_forbidden_words_still_does_not_ask() -> None:

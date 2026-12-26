@@ -19,6 +19,7 @@ The mode is the operator's; a command's spelling is never the thing that decides
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from dataclasses import dataclass
 from enum import Enum
@@ -214,15 +215,69 @@ def needs_approval(
     )
 
 
-INTERNAL_HOSTS = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
+INTERNAL_HOSTS = (
+    "localhost",
+    "localhost.localdomain",
+    "metadata.google.internal",
+    "host.docker.internal",
+)
+HOST_ARGUMENTS = ("host", "url", "endpoint", "cdp_url")
+
+
+def _host_of(value: str, *, bare: bool) -> str | None:
+    """Extract a hostname from a URL, endpoint, or a bare `host` value.
+
+    Kept string-only so approval stays a pure module (no urllib import); only
+    the authority section is needed, not a full URL parse.
+    """
+    text = value.strip()
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    for separator in ("/", "?", "#"):
+        index = text.find(separator)
+        if index != -1:
+            text = text[:index]
+    if "@" in text:
+        text = text.rsplit("@", 1)[1]
+    if not text:
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        return text[1:end] if end != -1 else None
+    if bare and text.count(":") > 1:
+        return text
+    return text.split(":", 1)[0] or None
+
+
+def _is_internal_host(host: str) -> bool:
+    lowered = host.strip().lower().rstrip(".")
+    if not lowered:
+        return False
+    if lowered in INTERNAL_HOSTS or lowered.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(lowered)
+    except ValueError:
+        return False
+    # Loopback, RFC1918, link-local/metadata, unspecified, and reserved ranges
+    # are all non-global. `is_global` keeps the list in the stdlib.
+    return not address.is_global
 
 
 def _targets_internal_host(arguments: dict[str, object]) -> bool:
-    host = arguments.get("host")
-    if not isinstance(host, str):
-        return False
-    lowered = host.strip().lower()
-    return lowered in INTERNAL_HOSTS or lowered.startswith("127.")
+    """True when any host-bearing argument names this machine or a private net.
+
+    The real net tools carry `url` / `endpoint` / `cdp_url`, not a bare `host`;
+    reading only `host` made the approval rule dead for every production tool.
+    """
+    for key in HOST_ARGUMENTS:
+        value = arguments.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        host = _host_of(value.strip(), bare=key == "host")
+        if host and _is_internal_host(host):
+            return True
+    return False
 
 
 def approve(request: Request, answer: str | None, mode: Mode = Mode.ASK) -> Decision:
