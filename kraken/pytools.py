@@ -178,7 +178,14 @@ def _cron(home: Path, args: dict[str, object]) -> ToolResult:
     store = CronStore(home / "cron.json")
     action = str(args.get("action", ""))
     if action == "add":
-        job = store.add(str(args.get("schedule", "")), str(args.get("command", "")))
+        kind = str(args.get("kind") or "command")
+        prompt = str(args.get("prompt") or "")
+        job = store.add(
+            str(args.get("schedule", "")),
+            str(args.get("command", "")),
+            kind=kind,
+            prompt=prompt,
+        )
         return ok(f"scheduled {job.id}: {store.crontab_line(job)}", {"id": job.id})
     if action == "list":
         jobs = store.jobs()

@@ -294,6 +294,12 @@ CRON_SCHEMA: dict[str, object] = {
         },
         "schedule": {"type": "string", "description": "Five-field cron expression"},
         "command": {"type": "string", "description": "Command the schedule runs"},
+        "kind": {
+            "type": "string",
+            "enum": ["command", "agent"],
+            "description": "command runs fixed shell; agent runs one prompt turn",
+        },
+        "prompt": {"type": "string", "description": "Prompt for kind=agent"},
         "id": {"type": "string", "description": "Job id for cancel"},
     },
     "required": ["action"],

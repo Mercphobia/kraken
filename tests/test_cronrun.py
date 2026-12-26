@@ -109,6 +109,43 @@ def test_a_cancelled_job_never_fires(tmp_path: Path) -> None:
     assert tick(home, FIXED, FixedClock(1_700_000_000_000), _auto_config(home)) == []
 
 
+def test_agent_job_runs_a_prompt_turn_and_records_it(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = CronStore(home / "cron.json")
+    job = store.add("30 10 * * *", "", kind="agent", prompt="summarize today")
+
+    runs = tick(
+        home,
+        FIXED,
+        FixedClock(1_700_000_000_000),
+        _auto_config(home),
+        agent_runner=lambda prompt: f"answered {prompt}",
+    )
+
+    assert len(runs) == 1 and runs[0].ran is True
+    assert runs[0].text == "answered summarize today"
+    journal = journal_for(home, FIXED, FixedClock(1_700_000_000_000))
+    fired = [record for record in journal.read_all() if record.kind == "cron.run"]
+    assert fired and fired[0].payload["kind"] == "agent"
+    assert fired[0].payload["command"] == "summarize today"
+
+
+def test_agent_job_records_runner_failure_without_raising(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    CronStore(home / "cron.json").add(
+        "30 10 * * *", "", kind="agent", prompt="hello"
+    )
+
+    def broken(prompt: str) -> str:
+        raise RuntimeError("provider down")
+
+    runs = tick(
+        home, FIXED, FixedClock(1_700_000_000_000), _auto_config(home), agent_runner=broken
+    )
+    assert runs[0].ran is False
+    assert "provider down" in runs[0].text
+
+
 def test_the_journal_names_the_job_and_what_it_ran(tmp_path: Path) -> None:
     home = config_home(tmp_path / "kh")
     store = CronStore(home / "cron.json")

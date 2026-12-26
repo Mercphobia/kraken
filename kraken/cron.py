@@ -27,14 +27,28 @@ class CronJob:
     id: str
     schedule: str
     command: str
+    kind: str = "command"
+    prompt: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return {"id": self.id, "schedule": self.schedule, "command": self.command}
+        data: dict[str, object] = {
+            "id": self.id,
+            "schedule": self.schedule,
+            "command": self.command,
+            "kind": self.kind,
+        }
+        if self.prompt:
+            data["prompt"] = self.prompt
+        return data
 
     @staticmethod
     def from_dict(data: Mapping[str, object]) -> "CronJob":
         return CronJob(
-            id=str(data["id"]), schedule=str(data["schedule"]), command=str(data["command"])
+            id=str(data["id"]),
+            schedule=str(data["schedule"]),
+            command=str(data.get("command") or ""),
+            kind=str(data.get("kind") or "command"),
+            prompt=str(data.get("prompt") or ""),
         )
 
 
@@ -62,10 +76,22 @@ class CronStore:
     def _save(self, jobs: list[CronJob]) -> None:
         self._store.set("jobs", cast(Value, [job.to_dict() for job in jobs]))
 
-    def add(self, schedule: str, command: str) -> CronJob:
+    def add(
+        self, schedule: str, command: str, *, kind: str = "command", prompt: str = ""
+    ) -> CronJob:
         validate_schedule(schedule)
+        if kind not in ("command", "agent"):
+            raise ValueError(f"cron: unknown kind {kind!r}")
+        if kind == "agent" and not prompt.strip():
+            raise ValueError("cron: agent jobs need a prompt")
         self._counter += 1
-        job = CronJob(id=f"{new_id()}-{self._counter}", schedule=schedule, command=command)
+        job = CronJob(
+            id=f"{new_id()}-{self._counter}",
+            schedule=schedule,
+            command=command,
+            kind=kind,
+            prompt=prompt,
+        )
         self._save([*self._jobs(), job])
         return job
 
@@ -82,4 +108,6 @@ class CronStore:
         raise KeyError(f"cron: unknown job {job_id!r}")
 
     def crontab_line(self, job: CronJob) -> str:
+        if job.kind == "agent":
+            return f"{job.schedule} [agent] {job.prompt}"
         return f"{job.schedule} {job.command}"

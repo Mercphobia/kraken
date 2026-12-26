@@ -1,12 +1,11 @@
-"""Cron runs: fixed commands on schedule, through the same harness, no model.
+"""Cron runs: fixed commands or one agent turn on schedule, through the harness.
 
-docs/18 section 10: a job is a fixed command, registered through approval
-that showed the command, the schedule and the limit (from a tainted session
-that approval says reason: tainted). At run time the command goes through the
-same harness the loop uses -- journal, isolation, max_wall_s -- and if the
-harness asks for approval there is nobody to ask, so the call fails with
-tool.error approval_unavailable and does not run. A cron that runs agent
-turns unsupervised is "later" in the plan; this module never touches a model.
+docs/18 section 10: a command job runs its fixed shell line through the same
+harness the loop uses -- journal, isolation, max_wall_s -- and if the harness
+asks for approval there is nobody to ask, so the call fails with
+tool.error approval_unavailable and does not run. An agent job runs one
+prompt turn through the same runner as `kraken run`, with an approver that
+refuses, so unattended means unattended; the cron journal records the result.
 """
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from kraken.clock import Clock
 from kraken.config import Config
@@ -94,6 +94,7 @@ def tick(
     config: Config,
     *,
     workspace: Path | None = None,
+    agent_runner: Callable[[str], str] | None = None,
 ) -> list[CronRun]:
     """Run every due job through the harness. No model is involved.
 
@@ -136,6 +137,26 @@ def tick(
 
     runs: list[CronRun] = []
     for job in due_jobs:
+        if job.kind == "agent":
+            ran = False
+            text = ""
+            try:
+                if agent_runner is not None:
+                    answer = agent_runner(job.prompt)
+                else:
+                    from kraken.runner import run_once
+
+                    answer = run_once(job.prompt, home, approver=no_person).answer
+                ran = True
+                text = answer
+            except Exception as error:  # noqa: BLE001 - a scheduled job records why it failed
+                text = f"[not run: {error}]"
+            journal.append(
+                "cron.run",
+                {"job": job.id, "command": job.prompt, "ran": ran, "kind": "agent"},
+            )
+            runs.append(CronRun(job=job, ran=ran, text=text))
+            continue
         call = ToolCall(id=new_id(clock.now_ms()), name="shell", arguments={"cmd": job.command})
         ran = False
         text = ""
