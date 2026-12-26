@@ -811,6 +811,46 @@ class StdioServer:
             )
             self.emit(wire.slash_result(result.ok, 0 if result.ok else 1, stdout=result.text))
             return
+        if command == "todo":
+            from kraken.todo import TodoStore
+
+            home = self.home if self.home is not None else config_home()
+            todo_store = TodoStore(home / "todo.json")
+            words = args.strip().split(None, 1)
+            action = words[0] if words else "list"
+            rest = words[1] if len(words) > 1 else ""
+            try:
+                if action == "list":
+                    items = todo_store.items()
+                    text = (
+                        "\n".join(
+                            f"[{'x' if item.done else ' '}] {item.id} {item.text}"
+                            for item in items
+                        )
+                        if items
+                        else "no tasks"
+                    )
+                elif action == "add" and rest.strip():
+                    item = todo_store.add(rest.strip())
+                    text = f"added {item.id}: {item.text}"
+                elif action == "done" and rest.strip():
+                    item = todo_store.complete(rest.strip())
+                    text = f"done: {item.text}"
+                elif action == "clear":
+                    todo_store.clear_completed()
+                    text = "cleared completed tasks"
+                else:
+                    self.emit(
+                        wire.slash_result(
+                            False, 2, stderr="todo: usage: todo [list|add <text>|done <id>|clear]"
+                        )
+                    )
+                    return
+            except KeyError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"todo: {error}"))
+                return
+            self.emit(wire.slash_result(True, 0, stdout=text))
+            return
         if command == "worktree":
             from kraken import worktree
 

@@ -59,6 +59,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "replay", description: "summary of this session's journal" },
   { name: "recall", description: "search past sessions' journals: recall <query>" },
   { name: "find", description: "search this session's journal: find <query>" },
+  { name: "todo", description: "task list: todo [list|add <text>|done <id>|clear]" },
   { name: "compact", description: "window, threshold, compaction count" },
   { name: "verify", description: "check the journal chain and anchor" },
   { name: "usage", description: "tokens and tool calls (--json)" },
