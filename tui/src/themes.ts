@@ -33,7 +33,8 @@ export type Role =
   | "syntaxComment"
   | "syntaxFunction"
   | "syntaxType"
-  | "syntaxOperator";
+  | "syntaxOperator"
+  | "statusBar";
 
 // Palette indexes are the xterm 256 set: 203 a soft red for errors, 214 an
 // amber for warnings and the TAINTED mark, 78 a green for ok, 81 a cyan for
@@ -70,6 +71,7 @@ const PALETTE: Record<Role, Style> = {
   syntaxFunction: { fg: 117 },
   syntaxType: { fg: 222 },
   syntaxOperator: { fg: 250 },
+  statusBar: { fg: 252, bg: 236 },
 };
 
 // Map a 256-palette index into the 16 basic colors. The color cube

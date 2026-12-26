@@ -16,7 +16,7 @@
 //   footer       status line: session, approval, isolation, tokens left, TAINTED, model
 
 import { createScreen, type ScreenBuffer } from "./screen.ts";
-import { styleFor } from "./themes.ts";
+import { styleFor, type Role } from "./themes.ts";
 import { highlightLine } from "./syntax.ts";
 import { charWidth, stringWidth, wrap } from "./layout.ts";
 import { truncateDockLines } from "./dock.ts";
@@ -155,6 +155,16 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
 // One transcript-style line: a band fills its whole row with the role's
 // background and pads the text one column in, the way a pi block looks; a
 // plain line is just text from column zero.
+const PREFIX_ROLE: Partial<Record<Role, Role>> = {
+  userLine: "prompt",
+  text: "accent",
+  section: "accent",
+  tool: "section",
+  dim: "border",
+  toolError: "error",
+  code: "accent",
+};
+
 function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void {
   if (y < 0 || y >= screen.height) return;
   if (line.code !== undefined) {
@@ -163,7 +173,14 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
   }
   const style = styleFor(line.role, caps);
   if (!line.band) {
-    screen.writeText(0, y, line.text, style);
+    const prefix = line.prefix ?? "";
+    if (prefix !== "") {
+      const markRole = PREFIX_ROLE[line.role];
+      screen.writeText(0, y, prefix, markRole === undefined ? style : styleFor(markRole, caps));
+      screen.writeText(stringWidth(prefix), y, line.text, style);
+    } else {
+      screen.writeText(0, y, line.text, style);
+    }
     return;
   }
   for (let x = 0; x < screen.width; x++) screen.writeText(x, y, " ", style);
@@ -176,7 +193,11 @@ function drawCodeLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): 
   const prefix = line.prefix ?? "";
   let x = 0;
   if (prefix !== "") {
-    screen.writeText(0, y, prefix, base);
+    const mark = styleFor("accent", caps);
+    screen.writeText(0, y, prefix, {
+      ...mark,
+      ...(base.bg !== undefined ? { bg: base.bg } : {}),
+    });
     x = stringWidth(prefix);
   }
   for (const segment of highlightLine(line.text, line.code ?? "text")) {
@@ -248,23 +269,29 @@ function drawEditor(
 // The footer is the status line. TAINTED is the one fact that must not blend
 // into the dim text, so it is drawn in the warn style inside the same row.
 function drawFooter(screen: ScreenBuffer, y: number, status: string, caps: Caps): void {
+  const bar = styleFor("statusBar", caps);
+  for (let x = 0; x < screen.width; x++) screen.writeText(x, y, " ", bar);
+  const withBar = (style: ReturnType<typeof styleFor>) => ({
+    ...style,
+    ...(bar.bg !== undefined ? { bg: bar.bg } : {}),
+  });
   const marker = "TAINTED";
   const index = status.indexOf(marker);
   if (index < 0) {
-    screen.writeText(0, y, status, styleFor("dim", caps));
+    screen.writeText(0, y, status, bar);
   } else {
     const before = status.slice(0, index);
-    screen.writeText(0, y, before, styleFor("dim", caps));
+    screen.writeText(0, y, before, bar);
     const x = stringWidth(before);
-    screen.writeText(x, y, marker, styleFor("warn", caps));
-    screen.writeText(x + marker.length, y, status.slice(index + marker.length), styleFor("dim", caps));
+    screen.writeText(x, y, marker, withBar(styleFor("warn", caps)));
+    screen.writeText(x + marker.length, y, status.slice(index + marker.length), bar);
   }
   // The Claude Code footer hint, right-aligned, only when the status text left
   // room for it: a narrow phone footer keeps its facts and loses the hint.
   const hint = "? for shortcuts";
   const hintX = caps.width - hint.length - 1;
   if (caps.width >= 60 && hintX >= stringWidth(status) + 2) {
-    screen.writeText(hintX, y, hint, styleFor("dim", caps));
+    screen.writeText(hintX, y, hint, withBar(styleFor("dim", caps)));
   }
 }
 
