@@ -15,7 +15,7 @@ import time
 from typing import Callable, Sequence, TypeVar, cast
 
 from kraken.clock import Clock
-from kraken.journal import Journal, Payload
+from kraken.journal import JSONValue, Journal, Payload
 
 SECRET_MARKERS = ("key", "token", "secret", "password", "credential")
 REDACTED = "[REDACTED]"
@@ -92,7 +92,7 @@ class Audit:
             {
                 "call_id": call_id,
                 "name": name,
-                "arguments": redact(arguments, self.secrets),
+                "arguments": cast(Payload, redact(arguments, self.secrets)),
                 "risk": risk,
             },
         )
@@ -148,16 +148,18 @@ class Audit:
             {
                 "call_id": call_id,
                 "name": name,
-                "arguments": redact(arguments, self.secrets),
+                "arguments": cast(Payload, redact(arguments, self.secrets)),
                 "risk": risk,
             },
         )
 
-    def tool_result_note(self, call_id: str, name: str, ok: bool, text: str) -> None:
+    def tool_result_note(
+        self, call_id: str, name: str, ok: bool, text: str, ms: int = 0
+    ) -> None:
         """`tool.result` with the text the model saw, so resume and replay read it back.
 
         `text` is capped at the tool contract's 32 KB; the summary stays as the
-        one-line form clients render.
+        one-line form clients render. `ms` is the measured duration of the call.
         """
         clean = scrub(text, self.secrets)
         self.journal.append(
@@ -170,6 +172,7 @@ class Audit:
                 "summary": clean[:SUMMARY_LIMIT],
                 "truncated_summary": len(clean) > SUMMARY_LIMIT,
                 "text": clean[:TEXT_LIMIT],
+                "ms": ms,
             },
         )
 

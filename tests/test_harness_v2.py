@@ -140,3 +140,15 @@ def test_the_result_text_is_stored_for_replay(tmp_path: Path) -> None:
 
     result = [r for r in journal.read_all() if r.kind == "tool.result"][-1]
     assert "stored-text" in result.payload["text"]
+
+
+def test_the_result_records_its_duration(tmp_path: Path) -> None:
+    tools, journal = build(tmp_path, mode=approval.Mode.AUTO)
+
+    outcome = tools(ToolCall(id="c1", name="shell", arguments={"cmd": "sleep 0.05"}))
+
+    result = [r for r in journal.read_all() if r.kind == "tool.result"][-1]
+    assert outcome.ok is True
+    assert isinstance(result.payload["ms"], int)
+    assert result.payload["ms"] >= 20
+    assert outcome.ms >= 20

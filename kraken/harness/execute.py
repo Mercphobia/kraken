@@ -17,6 +17,7 @@ with a fake call in a test.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -163,6 +164,7 @@ def finish_tool(
                 # A snapshot that cannot be written never blocks the tool; the
                 # journal still has the call, which is the primary record.
                 pass
+    started = time.monotonic()
     try:
         result = run.run_tool(
             spec,
@@ -177,6 +179,7 @@ def finish_tool(
         )
     except run.ToolNotRun as error:
         return _skip(call, audit_trail, str(error))
+    ms = int((time.monotonic() - started) * 1000)
 
     text = run.text_for_model(result)
     if audit_trail.secrets:
@@ -189,8 +192,8 @@ def finish_tool(
         taint_state.mark()
         audit_trail.journal.append("taint.set", {"tool": spec.name, "call_id": call.id})
         text = taint.wrap(text, tool=spec.name, call_id=call.id, nonce=taint.new_nonce())
-    audit_trail.tool_result_note(call.id, spec.name, result.ok, text)
-    return Executed(text=text, ms=0, ran=True)
+    audit_trail.tool_result_note(call.id, spec.name, result.ok, text, ms=ms)
+    return Executed(text=text, ms=ms, ran=True)
 
 
 def execute_tool(
