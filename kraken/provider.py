@@ -154,7 +154,7 @@ def _pick_provider_value(
     default: object = None,
 ) -> object:
     """One resolved field: table key, then preset, then [provider], then default."""
-    value = config.get(f"providers.{entry}.{key}")
+    value: object = config.get(f"providers.{entry}.{key}")
     if value is None and key in ("base_url", "api_key_env", "kind", "auth"):
         value = preset.get(key)
     if value is None and key == "headers":
@@ -168,7 +168,10 @@ def _pick_provider_value(
 
 def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpec]:
     """The provider chain: the active backend followed by its fallbacks."""
-    fallback_names = [str(name) for name in (config.get("provider.fallbacks") or [])]
+    fallbacks_raw = config.get("provider.fallbacks")
+    fallback_names = (
+        [str(name) for name in fallbacks_raw] if isinstance(fallbacks_raw, list) else []
+    )
     name = active or str(config.get("provider.name") or "default")
     if name != "default" and not any(
         dotted.startswith(f"providers.{name}.") for dotted in config.values
@@ -182,6 +185,7 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
             PRESETS.get(str(preset_name), {}) if isinstance(preset_name, str) else {}
         )
         headers = _pick_provider_value(config, entry, preset, index, "headers", [])
+        header_items = headers if isinstance(headers, list) else []
         specs.append(
             ProviderSpec(
                 name=entry,
@@ -201,7 +205,7 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
                     str(_pick_provider_value(config, entry, preset, index, "retries", 0))
                 ),
                 auth=str(_pick_provider_value(config, entry, preset, index, "auth", "api_key")),
-                headers=tuple(str(item) for item in (headers or [])),
+                headers=tuple(str(item) for item in header_items),
                 prompt_cache=bool(
                     _pick_provider_value(config, entry, preset, index, "prompt_cache", True)
                 ),
@@ -212,6 +216,11 @@ def resolve_specs(config: Config, active: str | None = None) -> list[ProviderSpe
 
 class Provider(Protocol):
     """Implemented by OpenAIProvider, AnthropicProvider, EchoProvider, CassetteProvider."""
+
+    kind: str
+    base_url: str
+    model: str
+    streaming: bool
 
     def stream(self, req: CompletionRequest) -> Iterator[ProviderEvent]: ...
 
@@ -301,6 +310,10 @@ class EchoProvider:
     """
 
     def __init__(self, script: list[Reply] | None = None) -> None:
+        self.kind = "echo"
+        self.base_url = ""
+        self.model = "echo"
+        self.streaming = False
         self.script: list[Reply] = list(script or [])
         self.seen: list[list[dict[str, object]]] = []
 
@@ -512,6 +525,10 @@ class CassetteProvider:
     """
 
     def __init__(self, exchanges: list[dict[str, object]]) -> None:
+        self.kind = "cassette"
+        self.base_url = ""
+        self.model = "cassette"
+        self.streaming = False
         self._exchanges = list(exchanges)
         self._next = 0
         self.seen: list[dict[str, object]] = []
@@ -814,7 +831,8 @@ def _anthropic_messages(
             text = str(message.get("content") or "")
             if text:
                 blocks.append({"type": "text", "text": text})
-            for call in message.get("tool_calls") or []:
+            raw_calls = message.get("tool_calls")
+            for call in raw_calls if isinstance(raw_calls, list) else []:
                 if not isinstance(call, dict):
                     continue
                 function = call.get("function") or {}
@@ -1003,10 +1021,11 @@ def _anthropic_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
             yield Stop(_ANTHROPIC_STOP.get(stop_reason, "stop"))
             return
         elif kind == "error":
-            error = payload.get("error") or {}
-            if isinstance(error, dict):
+            stream_error = payload.get("error") or {}
+            if isinstance(stream_error, dict):
                 raise ProviderError(
-                    f"stream error: {error.get('type', 'error')}: {error.get('message', '')}"
+                    f"stream error: {stream_error.get('type', 'error')}: "
+                    f"{stream_error.get('message', '')}"
                 )
             raise ProviderError(f"stream error: {payload}")
     raise ProviderError("stream ended before the completion finished: ")
@@ -1314,11 +1333,13 @@ def _responses_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
             yield Stop("tool_calls" if saw_call else ("length" if incomplete else "stop"))
             return
         elif kind in ("response.failed", "error"):
-            error = payload.get("error") or {}
-            if isinstance(error, dict):
-                detail = str(error.get("message") or error.get("code") or error)
+            response_error = payload.get("error") or {}
+            if isinstance(response_error, dict):
+                detail = str(
+                    response_error.get("message") or response_error.get("code") or response_error
+                )
             else:
-                detail = str(error or payload)
+                detail = str(response_error or payload)
             raise ProviderError(f"stream error: {detail}")
     raise ProviderError("stream ended before the completion finished: ")
 

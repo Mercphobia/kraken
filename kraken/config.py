@@ -326,12 +326,13 @@ def _validate(values: dict[str, ConfigValue]) -> None:
         raise ConfigError(
             f"config: provider.name names {active!r}, which has no [providers.{active}] table"
         )
-    kind = values.get("provider.kind")
-    if kind is not None and kind not in PROVIDER_KINDS:
+    provider_kind = values.get("provider.kind")
+    if provider_kind is not None and provider_kind not in PROVIDER_KINDS:
         raise ConfigError(
-            f"config: provider.kind must be one of {', '.join(PROVIDER_KINDS)}, got {kind!r}"
+            f"config: provider.kind must be one of {', '.join(PROVIDER_KINDS)}, got {provider_kind!r}"
         )
-    fallbacks = values.get("provider.fallbacks") or []
+    fallbacks_raw = values.get("provider.fallbacks")
+    fallbacks = [str(item) for item in fallbacks_raw] if isinstance(fallbacks_raw, list) else []
     seen: set[str] = set()
     for name in fallbacks:
         if name in seen:

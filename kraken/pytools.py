@@ -57,12 +57,12 @@ def _knowledge(home: Path, args: dict[str, object]) -> ToolResult:
             return ok("no live claims")
         return ok("\n".join(f"{claim.id} {claim.text}" for claim in claims))
     if action == "get":
-        claim = store.get(str(args.get("id", "")))
-        if claim is None:
+        found = store.get(str(args.get("id", "")))
+        if found is None:
             raise ValueError(f"unknown claim {args.get('id')!r}")
-        detail = f"{claim.id} [{claim.state}] {claim.text}"
-        if claim.reason:
-            detail += f" (reason: {claim.reason})"
+        detail = f"{found.id} [{found.state}] {found.text}"
+        if found.reason:
+            detail += f" (reason: {found.reason})"
         return ok(detail)
     if action == "retract":
         claim = store.retract(str(args.get("id", "")), str(args.get("reason", "")))
@@ -231,10 +231,12 @@ def _browser(home: Path, args: dict[str, object]) -> ToolResult:
     if action == "eval":
         tabs = client.tabs()
         tab_id = str(args.get("id", ""))
-        tab = next((held for held in tabs if str(held.get("id")) == tab_id), tabs[0] if tabs else None)
-        if tab is None:
+        eval_tab: dict[str, object] | None = None
+        if tabs:
+            eval_tab = next((held for held in tabs if str(held.get("id")) == tab_id), tabs[0])
+        if eval_tab is None:
             raise BrowserError("browser: no tab to evaluate in")
-        value = client.evaluate(tab, str(args.get("expression", "")))
+        value = client.evaluate(eval_tab, str(args.get("expression", "")))
         return ok(str(value))
     raise ValueError(f"unknown action {action!r}")
 

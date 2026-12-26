@@ -13,8 +13,8 @@ from __future__ import annotations
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.client import HTTPMessage
-from typing import IO
+from http.client import HTTPMessage, HTTPResponse
+from typing import IO, cast
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -50,15 +50,15 @@ class SameOriginRedirects(urllib.request.HTTPRedirectHandler):
                 f"refused a redirect from {old[0]}://{old[1]} to {new[0]}://{new[1]}: "
                 "request headers (Authorization) do not leave the origin they were sent to"
             )
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return super().redirect_request(req, cast(IO[bytes], fp), code, msg, headers, newurl)
 
 
 _OPENER = urllib.request.build_opener(SameOriginRedirects())
 
 
-def open_url(request: urllib.request.Request, timeout: float) -> IO[bytes]:
+def open_url(request: urllib.request.Request, timeout: float) -> HTTPResponse:
     """Open a request whose credential must not follow a redirect off-origin."""
-    response: IO[bytes] = _OPENER.open(request, timeout=timeout)
+    response = cast(HTTPResponse, _OPENER.open(request, timeout=timeout))
     return response
 
 

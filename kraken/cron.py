@@ -10,11 +10,13 @@ same text.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from kraken.journal import new_id
-from kraken.store import Store
+from kraken.store import Store, Value
 
 # One cron field: numbers, ranges, lists, and steps over * or a range.
 _FIELD = re.compile(r"^(\*|\d+(-\d+)?)(/\d+)?(,\d+(-\d+)?(/\d+)?)*$")
@@ -30,7 +32,7 @@ class CronJob:
         return {"id": self.id, "schedule": self.schedule, "command": self.command}
 
     @staticmethod
-    def from_dict(data: dict[str, object]) -> "CronJob":
+    def from_dict(data: Mapping[str, object]) -> "CronJob":
         return CronJob(
             id=str(data["id"]), schedule=str(data["schedule"]), command=str(data["command"])
         )
@@ -58,7 +60,7 @@ class CronStore:
         return [CronJob.from_dict(job) for job in raw if isinstance(job, dict)] if isinstance(raw, list) else []
 
     def _save(self, jobs: list[CronJob]) -> None:
-        self._store.set("jobs", [job.to_dict() for job in jobs])
+        self._store.set("jobs", cast(Value, [job.to_dict() for job in jobs]))
 
     def add(self, schedule: str, command: str) -> CronJob:
         validate_schedule(schedule)

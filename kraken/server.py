@@ -31,7 +31,7 @@ from kraken import preview
 from kraken.config import Config, ConfigError, config_home, load_config
 from kraken.harness import approval
 from kraken.identity import load_identity
-from kraken.journal import JournalError, new_id
+from kraken.journal import Journal, JournalError, Record, new_id
 from kraken.knowledge import KnowledgeStore
 from kraken.loop import Loop
 from kraken.prompt import identity_for
@@ -163,7 +163,7 @@ class StdioServer:
         self.config = config
         self.stopped = False
         self._loop: Loop | None = None
-        self._journal = None
+        self._journal: Journal | None = None
         self._session: Session | None = None
         # Requests arrive on a reader thread so a cancel can be acted on while
         # a turn (or an approval wait) is holding the request loop. The queue
@@ -589,7 +589,7 @@ class StdioServer:
             lines = [
                 f"window={window_tokens} threshold={int(window_tokens * COMPACT_AT)} automatic=on"
             ]
-            compactions = (
+            compactions: list[Record] = (
                 [r for r in self._journal.read_all() if r.kind == "context.compact"]
                 if self._journal is not None
                 else []
@@ -725,26 +725,28 @@ class StdioServer:
             # the one you are talking through. The first token picks the form
             # only when it really is a session id: a name with spaces must not
             # be mistaken for a session that happens not to exist.
-            tokens = args.split()
-            target, name = self.session, " ".join(tokens)
-            if len(tokens) >= 2:
+            rename_tokens = args.split()
+            rename_target, rename_name = self.session, " ".join(rename_tokens)
+            if len(rename_tokens) >= 2:
                 try:
-                    self.store.get(tokens[0])
-                    target, name = tokens[0], " ".join(tokens[1:])
+                    self.store.get(rename_tokens[0])
+                    rename_target, rename_name = rename_tokens[0], " ".join(rename_tokens[1:])
                 except (KeyError, ValueError):
                     pass
-            if name == "":
+            if rename_name == "":
                 self.emit(wire.slash_result(False, 2, stderr="rename: name a session"))
                 return
             try:
-                updated = self.store.rename(target, name)
+                updated = self.store.rename(rename_target, rename_name)
             except (KeyError, ValueError, JournalError) as error:
                 self.emit(wire.slash_result(False, 1, stderr=f"rename: {error}"))
                 return
-            if target == self.session:
+            if rename_target == self.session:
                 self._session = updated
             self.emit(
-                wire.slash_result(True, 0, stdout=f"renamed {target}: {name or '(no name)'}")
+                wire.slash_result(
+                    True, 0, stdout=f"renamed {rename_target}: {rename_name or '(no name)'}"
+                )
             )
             return
 
@@ -861,21 +863,23 @@ class StdioServer:
             # knows about, and the tools discovery registered for the loop.
             servers: dict[str, dict[str, object]] = {}
             if self.config is not None:
-                for dotted, value in self.config.values.items():
+                for dotted, mcp_value in self.config.values.items():
                     if not dotted.startswith("mcp."):
                         continue
-                    parts = dotted.split(".", 2)
-                    if len(parts) == 3:
-                        servers.setdefault(parts[1], {})[parts[2]] = value
+                    mcp_parts = dotted.split(".", 2)
+                    if len(mcp_parts) == 3:
+                        servers.setdefault(mcp_parts[1], {})[mcp_parts[2]] = mcp_value
             from kraken import mcp as mcp_mod
 
             live = set(mcp_mod.open_servers())
-            specs = self._tool_specs
-            rows: list[dict[str, object]] = []
+            mcp_specs = self._tool_specs
+            mcp_rows: list[dict[str, object]] = []
             for name in sorted(servers):
                 entry = servers[name]
+                raw_env = entry.get("env")
+                env_items = raw_env if isinstance(raw_env, list) else []
                 tool_rows: list[dict[str, str]] = []
-                for spec in specs.values():
+                for spec in mcp_specs.values():
                     if getattr(spec, "impl", "") == "mcp" and spec.mcp_server == name:
                         tool_rows.append(
                             {
@@ -885,34 +889,37 @@ class StdioServer:
                                 "description": spec.description,
                             }
                         )
-                rows.append(
+                mcp_rows.append(
                     {
                         "name": name,
                         "command": str(entry.get("command") or ""),
                         "url": str(entry.get("url") or ""),
-                        "env": [str(item) for item in (entry.get("env") or [])],
+                        "env": [str(item) for item in env_items],
                         "session": "open" if name in live else "idle",
                         "tools": tool_rows,
                     }
                 )
             if args.strip() == "--json":
-                self.emit(wire.slash_result(True, 0, stdout=json.dumps(rows, ensure_ascii=False)))
-            elif not rows:
+                self.emit(
+                    wire.slash_result(True, 0, stdout=json.dumps(mcp_rows, ensure_ascii=False))
+                )
+            elif not mcp_rows:
                 self.emit(wire.slash_result(True, 0, stdout="no mcp servers configured"))
             else:
-                lines: list[str] = []
-                for row in rows:
-                    tool_rows = row["tools"] if isinstance(row["tools"], list) else []
+                mcp_lines: list[str] = []
+                for row in mcp_rows:
+                    row_tools = row.get("tools")
+                    tool_rows = row_tools if isinstance(row_tools, list) else []
                     where = row.get("url") or row.get("command") or ""
-                    lines.append(
+                    mcp_lines.append(
                         f"{row['name']:<12} {row['session']:<5} {len(tool_rows)} tool(s)  {where}"
                     )
                     for tool in tool_rows:
                         if isinstance(tool, dict):
-                            lines.append(
+                            mcp_lines.append(
                                 f"  {tool.get('name', '')}  {tool.get('risk', '')}  {tool.get('description', '')}"
                             )
-                self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
+                self.emit(wire.slash_result(True, 0, stdout="\n".join(mcp_lines)))
             return
         if command == "allow":
             # Persist one exact shell command in harness.allow so this and
@@ -930,7 +937,9 @@ class StdioServer:
             from kraken.config import ConfigError as _ConfigError
             from kraken.config import set_allow
 
-            current = [str(item) for item in (self.config.get("harness.allow") or [])]
+            allow_raw = self.config.get("harness.allow")
+            allow_items = allow_raw if isinstance(allow_raw, list) else []
+            current = [str(item) for item in allow_items]
             if exact in current:
                 self.emit(wire.slash_result(True, 0, stdout="allow: already allowed"))
                 return
@@ -1004,23 +1013,26 @@ class StdioServer:
             from kraken import checkpoints
 
             home = self.home if self.home is not None else config_home()
-            record = checkpoints.restore_last(home, self._journal.session)
-            if record is None:
+            checkpoint_record = checkpoints.restore_last(home, self._journal.session)
+            if checkpoint_record is None:
                 self.emit(wire.slash_result(False, 1, stderr="undo: no checkpoint to restore"))
                 return
             self._journal.append(
                 "checkpoint.restore",
                 {
-                    "path": str(record.get("path") or ""),
-                    "call_id": str(record.get("call_id") or ""),
-                    "existed": bool(record.get("existed")),
+                    "path": str(checkpoint_record.get("path") or ""),
+                    "call_id": str(checkpoint_record.get("call_id") or ""),
+                    "existed": bool(checkpoint_record.get("existed")),
                 },
             )
             self.emit(
                 wire.slash_result(
                     True,
                     0,
-                    stdout=f"undo: restored {record.get('path')} (call {record.get('call_id')})",
+                    stdout=(
+                        f"undo: restored {checkpoint_record.get('path')} "
+                        f"(call {checkpoint_record.get('call_id')})"
+                    ),
                 )
             )
             return
@@ -1030,19 +1042,21 @@ class StdioServer:
             name = "AGENTS.md"
             if self.config is not None:
                 name = str(self.config.get("context.agents_file") or "AGENTS.md")
-            target = Path.cwd() / name
-            if target.exists():
+            init_target = Path.cwd() / name
+            if init_target.exists():
                 self.emit(
-                    wire.slash_result(False, 2, stderr=f"init: {name} already exists in {Path.cwd()}")
+                    wire.slash_result(
+                        False, 2, stderr=f"init: {name} already exists in {Path.cwd()}"
+                    )
                 )
                 return
-            text = _init_agents_text(Path.cwd())
+            init_text = _init_agents_text(Path.cwd())
             try:
-                target.write_text(text, encoding="utf-8")
+                init_target.write_text(init_text, encoding="utf-8")
             except OSError as error:
                 self.emit(wire.slash_result(False, 1, stderr=f"init: {error}"))
                 return
-            self.emit(wire.slash_result(True, 0, stdout=f"init: wrote {name}\n{text}"))
+            self.emit(wire.slash_result(True, 0, stdout=f"init: wrote {name}\n{init_text}"))
             return
         if command == "model":
             # Switch the model on the active provider for the rest of this
@@ -1099,18 +1113,18 @@ class StdioServer:
             # the broken record per row and the list still opens.
             positionals, flags = _flags(args, ("scope", "sort"))
             try:
-                rows = self.store.rows(include_deleted="all" in flags)
+                session_rows = self.store.rows(include_deleted="all" in flags)
             except OSError as error:
                 self.emit(wire.slash_result(False, 1, stderr=f"sessions: {error}"))
                 return
             scope = flags.get("scope", "")
             here = str(Path.cwd())
             if scope == "current":
-                rows = [row for row in rows if row.get("cwd") == here]
+                session_rows = [row for row in session_rows if row.get("cwd") == here]
             elif scope == "repo":
-                rows = [
+                session_rows = [
                     row
-                    for row in rows
+                    for row in session_rows
                     if str(row.get("cwd", "")) == here
                     or str(row.get("cwd", "")).startswith(here + os.sep)
                 ]
@@ -1121,15 +1135,21 @@ class StdioServer:
                 return
             sort = flags.get("sort", "recent")
             if sort == "recent":
-                rows.sort(key=lambda row: (int(row.get("created") or 0), str(row.get("id"))), reverse=True)
+
+                def session_key(row: dict[str, object]) -> tuple[int, str]:
+                    created = row.get("created")
+                    stamp = int(created) if isinstance(created, (int, float, str)) else 0
+                    return (stamp, str(row.get("id")))
+
+                session_rows.sort(key=session_key, reverse=True)
             elif sort == "name":
-                rows.sort(key=lambda row: str(row.get("label") or row.get("id")))
+                session_rows.sort(key=lambda row: str(row.get("label") or row.get("id")))
             elif sort not in ("", "recent"):
                 self.emit(
                     wire.slash_result(False, 2, stderr=f"sessions: unknown sort {sort!r}")
                 )
                 return
-            ids = [str(row["id"]) for row in rows]
+            ids = [str(row["id"]) for row in session_rows]
             if "json" in flags:
                 stdout = json.dumps(ids)
             else:
@@ -1169,10 +1189,10 @@ class StdioServer:
             identity = self._identity()
             if "json" in flags:
                 if not identity.present:
-                    payload: object = {"present": False, "path": str(identity.path)}
+                    identity_payload: object = {"present": False, "path": str(identity.path)}
                 else:
-                    payload = identity.text.splitlines()
-                stdout = json.dumps(payload)
+                    identity_payload = identity.text.splitlines()
+                stdout = json.dumps(identity_payload)
             elif not identity.present:
                 stdout = f"identity: none ({identity.path})"
             else:

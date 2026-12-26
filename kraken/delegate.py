@@ -44,7 +44,7 @@ class Delegator:
         max_depth: int = MAX_DEPTH,
         window_tokens: int = 0,
         retries: int = 0,
-        fallbacks: list[object] | None = None,
+        fallbacks: list[Provider] | None = None,
         tainted=None,
     ) -> None:
         self._journal = journal

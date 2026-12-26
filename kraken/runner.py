@@ -38,7 +38,7 @@ from kraken.loop import Budget, Loop, TurnResult
 from kraken.memory import MemoryStore
 from kraken.prompt import build_from_config, identity_for
 from kraken import secrets
-from kraken.provider import ProviderError, build_chain
+from kraken.provider import Provider, ProviderError, build_chain
 from kraken.session import SessionStore
 from kraken.skills import SkillStore
 from kraken.tools import CATALOG, ToolSpec
@@ -184,7 +184,9 @@ def _mcp_specs(config: Config) -> dict[str, ToolSpec]:
         entry = servers[name]
         command = shlex.split(str(entry.get("command") or ""))
         url = str(entry.get("url") or "").strip()
-        env_lines = tuple(str(item) for item in (entry.get("env") or []))
+        raw_env_lines = entry.get("env")
+        env_items = raw_env_lines if isinstance(raw_env_lines, list) else []
+        env_lines = tuple(str(item) for item in env_items)
         try:
             tools = mcp.list_tools(name, command, env_lines, url=url)
         except mcp.McpError as error:
@@ -410,7 +412,7 @@ def run_once(
     """
     environment = dict(os.environ) if env is None else env
     config = load_config(Path(home) / "config.toml")
-    fallbacks: list[object] = []
+    fallbacks: list[Provider] = []
     if provider is None:
         chain_env = dict(environment)
         if provider_name:

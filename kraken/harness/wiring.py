@@ -11,12 +11,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 from kraken.harness import approval, audit, sandbox, taint
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from kraken.harness.execute import (
     Approver,
+    Call,
     Executed,
     Prepared,
     execute_tool,
@@ -30,6 +32,30 @@ from kraken.tools import CATALOG, ToolSpec
 # The one argument each tool resolves before acting. Only paths are listed:
 # the guard must never learn to read a command string, because that is the
 # scanner docs/14-tanpa-filter.md excludes.
+class _CallArguments(TypedDict):
+    inside_workspace: bool
+    guard: Callable[[Call], str | None] | None
+    env: dict[str, str]
+    allow: tuple[str, ...]
+    tainted: bool
+    control_file: bool
+    taint_state: taint.TaintState | None
+    taint_enabled: bool
+
+
+class _FinishArguments(TypedDict):
+    audit_trail: audit.Audit
+    binary: Path | None
+    prefix: list[str]
+    cwd: Path | None
+    snapshots: bool
+    timeout_s: int
+    home: Path | None
+    delegate_fn: Callable[[str], str] | None
+    taint_state: taint.TaintState | None
+    taint_enabled: bool
+
+
 PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "read": ("path",),
     "write": ("path",),
@@ -129,7 +155,7 @@ class AuditedTools:
         # Set after construction by whoever builds the loop: the delegator
         # executes through this same callable, so neither can be built
         # fully before the other exists.
-        self.delegator = None
+        self.delegator: Callable[[str], str] | None = None
         self.executed: list[Executed] = []
         if isolation != "none":
             from kraken.harness import isolation as isolation_mod
@@ -140,14 +166,14 @@ class AuditedTools:
                 home=self.home,
             )
 
-    def _call_arguments(self, call: ToolCall) -> dict[str, object]:
+    def _call_arguments(self, call: ToolCall) -> _CallArguments:
         """The context one call runs with: guard, cleaned env, taint, control."""
         outside = (
             outside_workspace(self.workspace, call.name, call.arguments)
             if self.workspace is not None
             else None
         )
-        guard = None
+        guard: Callable[[Call], str | None] | None = None
         # The environment is always cleaned: KRAKEN_* never reaches a tool
         # process, sandbox or not, and `harness.tool_env` names the only extra
         # variables that pass through.
@@ -157,7 +183,7 @@ class AuditedTools:
         if self.confine and self.workspace is not None:
             workspace = self.workspace
 
-            def guard(candidate) -> str | None:
+            def guard(candidate: Call) -> str | None:
                 blocked = outside_workspace(workspace, candidate.name, candidate.arguments)
                 if blocked is None:
                     return None
@@ -234,7 +260,6 @@ class AuditedTools:
         The results that come back keep the call order regardless of which
         worker finished first, so history and the wire do not depend on timing.
         """
-        prepare_keys = ("inside_workspace", "guard", "allow", "tainted", "control_file")
         prepared = []
         for call in calls:
             args = self._call_arguments(call)
@@ -245,7 +270,11 @@ class AuditedTools:
                     mode=self.mode,
                     audit_trail=self.audit_trail,
                     approver=self.approver,
-                    **{key: args[key] for key in prepare_keys},
+                    inside_workspace=args["inside_workspace"],
+                    guard=args["guard"],
+                    allow=args["allow"],
+                    tainted=args["tainted"],
+                    control_file=args["control_file"],
                 )
             )
         outcomes: dict[int, Executed] = {}
@@ -255,7 +284,7 @@ class AuditedTools:
                 outcomes[index] = item.skipped
             else:
                 pending.append((index, item))
-        finish = {
+        finish: _FinishArguments = {
             "audit_trail": self.audit_trail,
             "binary": self.binary,
             "prefix": self.prefix,

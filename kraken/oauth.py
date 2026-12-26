@@ -514,6 +514,8 @@ def login(
     if output is not None:
         output(f"open {device['verification_uri']}")
         output(f"enter code: {device['user_code']}")
+    raw_flow = device.get("flow_fields")
+    flow_fields: dict[str, str] | None = raw_flow if isinstance(raw_flow, dict) else None
     payload = poll_token(
         name,
         str(device["device_code"]),
@@ -522,7 +524,7 @@ def login(
         post=post,
         sleep=sleep,
         monotonic=monotonic,
-        flow=device.get("flow_fields") if isinstance(device.get("flow_fields"), dict) else None,
+        flow=flow_fields,
     )
     if entry["style"] == "meta":
         identity = str(payload.get("access_token") or "")

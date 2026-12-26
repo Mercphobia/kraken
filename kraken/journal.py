@@ -267,17 +267,27 @@ class Journal:
                 if self._needs_separator():
                     self._write_exact(descriptor, "\n")
 
-                body = {
+                payload_value: Payload = payload if payload is not None else {}
+                body: dict[str, JSONValue] = {
                     "id": new_id(self.clock.now_ms()),
                     "kind": kind,
                     "session": self.session,
                     "time": self.clock.now(),
                     "seq": sequence,
-                    "payload": payload if payload is not None else {},
+                    "payload": payload_value,
                     "prev": previous,
                 }
                 digest = hashlib.sha256(self.canonical(body).encode("utf-8")).hexdigest()
-                record = Record(hash=digest, **body)
+                record = Record(
+                    id=str(body["id"]),
+                    kind=kind,
+                    session=self.session,
+                    time=str(body["time"]),
+                    seq=sequence,
+                    payload=payload_value,
+                    prev=previous,
+                    hash=digest,
+                )
                 self._write_exact(descriptor, self.canonical({**body, "hash": digest}) + "\n")
                 os.fsync(descriptor)
                 return record

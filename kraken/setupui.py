@@ -23,9 +23,25 @@ import tty
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Protocol, TypedDict
 
 from kraken import oauth, secrets
 from kraken.provider_presets import PRESETS, preset_rows
+
+
+class RowData(TypedDict, total=False):
+    name: str
+    kind: str
+    base_url: str
+    api_key_env: str
+    auth: str
+    state: str
+    model: str
+    models: list[str]
+
+
+class RowCall(Protocol):
+    def __call__(self, text: str, kind: str = "") -> None: ...
 
 STEPS = ("provider", "endpoint", "model", "api key", "approval", "confirm")
 STEP_PROVIDER, STEP_URL, STEP_MODEL, STEP_KEY, STEP_APPROVAL, STEP_CONFIRM = range(6)
@@ -51,25 +67,31 @@ def glyphs() -> dict[str, str]:
     return UNICODE
 
 
-def provider_rows(home: Path, env: dict[str, str]) -> list[dict[str, str]]:
+def provider_rows(home: Path, env: dict[str, str]) -> list[RowData]:
     """The roster with each entry's credential state, trailing custom row."""
     stored = secrets.load(home)
-    rows: list[dict[str, str]] = []
+    rows: list[RowData] = []
     for row in preset_rows():
-        auth = PRESETS[row["name"]].get("auth", "api_key")
+        preset_entry = PRESETS[row["name"]]
+        auth = str(preset_entry.get("auth", "api_key"))
         if auth == "oauth":
             state = "oauth ok" if oauth.read_tokens(home, row["name"]) else "oauth login"
         elif env.get(row["api_key_env"]) or stored.get(row["api_key_env"]):
             state = "key set"
         else:
             state = "key missing"
+        raw_models = preset_entry.get("models")
+        models = [str(item) for item in raw_models] if isinstance(raw_models, list) else []
         rows.append(
             {
-                **row,
+                "name": row["name"],
+                "kind": row["kind"],
+                "base_url": row["base_url"],
+                "api_key_env": row["api_key_env"],
                 "auth": auth,
                 "state": state,
-                "model": str(PRESETS[row["name"]].get("model", "")),
-                "models": list(PRESETS[row["name"]].get("models") or []),
+                "model": str(preset_entry.get("model", "")),
+                "models": models,
             }
         )
     rows.append(
@@ -92,7 +114,7 @@ class Wizard:
 
     def __init__(
         self,
-        rows: list[dict[str, str]],
+        rows: list[RowData],
         *,
         preset: str | None = None,
         model: str | None = None,
@@ -115,7 +137,7 @@ class Wizard:
         self.base_url = ""
         self.approval = approval if approval in ("ask", "auto", "wild", "plan") else "ask"
         self.error = ""
-        self.selected: dict[str, str] | None = None
+        self.selected: RowData | None = None
         # Default cursor: the named preset, else the familiar `openai` row.
         wanted = preset or "openai"
         for position, row in enumerate(rows):
@@ -125,7 +147,7 @@ class Wizard:
 
     # -- navigation -----------------------------------------------------
 
-    def filtered(self) -> list[dict[str, str]]:
+    def filtered(self) -> list[RowData]:
         query = self.query.strip().lower()
         if not query:
             return self.rows
@@ -137,7 +159,7 @@ class Wizard:
             or query in row["kind"].lower()
         ]
 
-    def current(self) -> dict[str, str] | None:
+    def current(self) -> RowData | None:
         visible = self.filtered()
         if not visible:
             return None
@@ -374,7 +396,7 @@ class Wizard:
             return f"enter write config {g['dot']} esc back"
         return f"{g['arrow']} enter: write config {g['dot']} esc: back"
 
-    def _render_provider(self, row: Callable[[str, str], None], inner: int, height: int, g: dict[str, str]) -> None:
+    def _render_provider(self, row: RowCall, inner: int, height: int, g: dict[str, str]) -> None:
         visible = self.filtered()
         # The cursor is modulo the filtered list: index 43 with one match is
         # row 0, not row 43. The viewport follows that cursor, never past the
@@ -410,7 +432,7 @@ class Wizard:
             count_line = f"{len(visible)} providers {g['dot']} {cursor + 1}/{len(visible) or 1}"
         row(count_line, "dim")
 
-    def _render_url(self, row: Callable[[str, str], None]) -> None:
+    def _render_url(self, row: RowCall) -> None:
         row("endpoint")
         row("")
         row("base_url of your OpenAI-compatible or Anthropic server")
@@ -418,7 +440,7 @@ class Wizard:
         row("")
         row("e.g. http://127.0.0.1:11434/v1 or https://api.example.com/v1", "dim")
 
-    def _render_model(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+    def _render_model(self, row: RowCall, g: dict[str, str]) -> None:
         entry = self.selected or {}
         row(f"provider  {entry.get('name', 'custom')}", "dim")
         row(f"base_url  {entry.get('base_url', '')}", "dim")
@@ -443,7 +465,7 @@ class Wizard:
         else:
             row("the catalog carries no default model: type the model id", "dim")
 
-    def _render_key(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+    def _render_key(self, row: RowCall, g: dict[str, str]) -> None:
         entry = self.selected or {}
         row(f"env var   {self.api_key_env_flag or entry.get('api_key_env', '')}", "dim")
         row("")
@@ -453,7 +475,7 @@ class Wizard:
         row("")
         row("blank = skip (then `export <name>=...` yourself) " + g["dot"] + " paste with right click", "dim")
 
-    def _render_approval(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+    def _render_approval(self, row: RowCall, g: dict[str, str]) -> None:
         row("approval mode")
         row("")
         for option in ("ask", "auto", "wild", "plan"):
@@ -467,7 +489,7 @@ class Wizard:
             }[option]
             row(f"{mark} {option:<5} {label}", "sel" if chosen else "dim")
 
-    def _render_confirm(self, row: Callable[[str, str], None], g: dict[str, str]) -> None:
+    def _render_confirm(self, row: RowCall, g: dict[str, str]) -> None:
         entry = self.selected or {}
         name = entry.get("name", "custom")
         row("summary")
@@ -672,7 +694,8 @@ def run(
         return 2
     _print_report(report, sink)
     preset_name = report.get("preset")
-    api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
+    raw_api = report.get("api_key")
+    api: dict[str, object] = raw_api if isinstance(raw_api, dict) else {}
     if api.get("status") == "oauth" and isinstance(preset_name, str) and preset_name:
         offer_login(home, preset_name, source, sink)
     return 0
@@ -737,9 +760,11 @@ def _print_report(report: dict[str, object], sink) -> None:
     Shared by the wizard screen and the flag-driven `kraken setup`, so both
     end the same way the installer ends (rule, mark, lines, rule).
     """
-    values = report.get("values") if isinstance(report.get("values"), dict) else {}
+    raw_values = report.get("values")
+    values: dict[str, object] = raw_values if isinstance(raw_values, dict) else {}
     lines: list[str] = [f"config:   {report['config']} {report['config_path']}"]
-    api = report.get("api_key") if isinstance(report.get("api_key"), dict) else {}
+    raw_api = report.get("api_key")
+    api: dict[str, object] = raw_api if isinstance(raw_api, dict) else {}
     if api.get("status") == "stored":
         lines.append(f"api key:  stored in {api['file']} ({api['env']}, {api['masked']})")
     elif api.get("status") == "oauth":
@@ -752,8 +777,9 @@ def _print_report(report: dict[str, object], sink) -> None:
             f"key {values.get('api_key_env', '')})"
         )
     lines.append(f"identity: {report['identity']} {report['identity_path']}")
-    skills_report = report.get("skills")
-    if isinstance(skills_report, dict):
+    raw_skills = report.get("skills")
+    skills_report: dict[str, object] = raw_skills if isinstance(raw_skills, dict) else {}
+    if skills_report:
         lines.append(
             f"skills:   {skills_report['written']} written, {skills_report['kept']} kept"
         )

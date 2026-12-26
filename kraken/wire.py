@@ -120,7 +120,7 @@ def approval_request(
     to; nothing else does, and then the fields are absent rather than empty,
     so a client can tell "no preview" from "an empty preview".
     """
-    fields: dict[str, object] = {"call_id": call_id, "summary": summary, "reason": reason}
+    fields: dict[str, JSONValue] = {"call_id": call_id, "summary": summary, "reason": reason}
     if path:
         fields["path"] = path
     if diff:

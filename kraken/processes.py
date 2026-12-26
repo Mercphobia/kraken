@@ -14,11 +14,13 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from kraken.journal import new_id
-from kraken.store import Store
+from kraken.store import Store, Value
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,7 @@ class ProcessEntry:
         return {"id": self.id, "pid": self.pid, "cmd": self.cmd, "log": self.log}
 
     @staticmethod
-    def from_dict(data: dict[str, object]) -> "ProcessEntry":
+    def from_dict(data: Mapping[str, object]) -> "ProcessEntry":
         return ProcessEntry(
             id=str(data["id"]),
             pid=int(str(data["pid"])),
@@ -63,7 +65,7 @@ class ProcessRegistry:
         )
 
     def _save(self, entries: list[ProcessEntry]) -> None:
-        self._store.set("processes", [entry.to_dict() for entry in entries])
+        self._store.set("processes", cast(Value, [entry.to_dict() for entry in entries]))
 
     def entries(self) -> list[ProcessEntry]:
         return self._entries()

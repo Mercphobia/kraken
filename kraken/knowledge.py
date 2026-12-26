@@ -11,12 +11,14 @@ whole story.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import cast
 
 from kraken.clock import Clock
 from kraken.journal import new_id
-from kraken.store import Store
+from kraken.store import Store, Value
 
 CLAIM_STATES = ("live", "superseded", "archived")
 
@@ -47,7 +49,7 @@ class Claim:
         }
 
     @staticmethod
-    def from_dict(data: dict[str, object]) -> "Claim":
+    def from_dict(data: Mapping[str, object]) -> "Claim":
         return Claim(
             id=str(data["id"]),
             text=str(data["text"]),
@@ -77,7 +79,7 @@ class KnowledgeStore:
         return [Claim.from_dict(item) for item in raw if isinstance(item, dict)]
 
     def _save(self, claims: list[Claim]) -> None:
-        self._store.set("claims", [claim.to_dict() for claim in claims])
+        self._store.set("claims", cast(Value, [claim.to_dict() for claim in claims]))
 
     def add(
         self, text: str, *, source: str, session: str, confidence: float = 1.0

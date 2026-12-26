@@ -116,6 +116,8 @@ def call(
     )
     deadline = time.monotonic() + timeout_s
     was_cancelled = False
+    stdout = ""
+    stderr = ""
     while True:
         if cancelled is not None and cancelled():
             was_cancelled = True

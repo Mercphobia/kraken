@@ -11,8 +11,9 @@ the refusal carries the material a consolidation needs, instead of a bare
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
-from kraken.store import Store
+from kraken.store import Store, Value
 
 # why: 2200 characters is the default quota the plan fixes -- large enough
 # for the facts that matter every session, small enough that the whole
@@ -55,12 +56,12 @@ class MemoryStore:
                 f"memory is full ({self.total_chars()}/{self._quota} chars); "
                 f"consolidate before adding. Current contents:\n{contents}"
             )
-        self._store.set(target, [*self.facts(target), fact])
+        self._store.set(target, cast(Value, [*self.facts(target), fact]))
 
     def remove(self, target: str, index: int) -> str:
         """Drop one fact by position -- the consolidation the quota asks for."""
         self._check_target(target)
         facts = self.facts(target)
         removed = facts.pop(index)
-        self._store.set(target, facts)
+        self._store.set(target, cast(Value, facts))
         return removed
