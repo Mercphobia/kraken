@@ -105,9 +105,25 @@ def run_verify(args: argparse.Namespace) -> int:
     home = _home(args)
     root = sessions_root(home)
     target = args.session
+    anchor_home = home
     if target is None:
         journals = sorted(root.glob("*.ndjson")) if root.exists() else []
+    elif (
+        Path(target).expanduser().exists()
+        and (Path(target).expanduser().is_dir() or Path(target).suffix == ".ndjson")
+    ):
+        candidate = Path(target).expanduser()
+        if candidate.is_dir():
+            journals = sorted(candidate.glob("*.ndjson"))
+            anchor_home = candidate if (candidate / "anchors").is_dir() else candidate.parent
+        else:
+            journals = [candidate]
+            parent = candidate.parent
+            anchor_home = parent if (parent / "anchors").is_dir() else parent.parent
     else:
+        if not SESSION_ID.match(target):
+            print(f"verify: invalid session id {target!r}", file=sys.stderr)
+            return EXIT_BAD_CALL
         journals = [root / f"{target}.ndjson"]
     signers = Path(args.signers).expanduser()
     principal = args.principal
@@ -130,7 +146,9 @@ def run_verify(args: argparse.Namespace) -> int:
             except JournalError as error:
                 row["error"] = str(error)
         if intact:
-            state, detail = _anchor_state(home, path.stem, journal.read_all(), signers, principal)
+            state, detail = _anchor_state(
+                anchor_home, path.stem, journal.read_all(), signers, principal
+            )
             row["anchor"] = state
             row["anchor_detail"] = detail
         results.append(row)
@@ -569,7 +587,7 @@ def run_anchor(args) -> int:
         return 2
     journal = Journal(path, SystemClock(), session=args.session)
     records = journal.read_all()
-    unsigned = Anchor(session=args.session, count=len(records), head=journal.head(), signature="")
+    unsigned = Anchor(session=args.session, count=len(records), head=journal.head, signature="")
     signed = Anchor(
         session=unsigned.session,
         count=unsigned.count,
@@ -847,7 +865,7 @@ def run_providers(args) -> int:
         return EXIT_BAD_CALL
 
     stored = secrets.load(home)
-    rows = []
+    spec_rows: list[dict[str, object]] = []
     for index, spec in enumerate(specs):
         if spec.auth == "oauth":
             logged_in = oauth.read_tokens(home, spec.name) is not None if spec.name in oauth.OAUTH_PROVIDERS else False
@@ -859,7 +877,7 @@ def run_providers(args) -> int:
             credential, key_present = "secret stored", True
         else:
             credential, key_present = f"key missing ({spec.api_key_env})", False
-        rows.append(
+        spec_rows.append(
             {
                 "name": spec.name,
                 "role": "active" if index == 0 else "fallback",
@@ -876,12 +894,12 @@ def run_providers(args) -> int:
             }
         )
     if getattr(args, "json", False):
-        print(json.dumps(rows, ensure_ascii=False))
+        print(json.dumps(spec_rows, ensure_ascii=False))
         return EXIT_OK
-    for row in rows:
+    for spec_row in spec_rows:
         print(
-            f"{row['name']:<16} {row['role']:<8} {row['kind']:<9} {row['model']} "
-            f"at {row['base_url']} [{row['credential']}]"
+            f"{spec_row['name']:<16} {spec_row['role']:<8} {spec_row['kind']:<9} "
+            f"{spec_row['model']} at {spec_row['base_url']} [{spec_row['credential']}]"
         )
     return EXIT_OK
 
@@ -986,7 +1004,12 @@ def _providers_add(args) -> int:
     updated = text.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n"
     if args.fallback:
         try:
-            current = list(load_config(path).get("provider.fallbacks") or [])
+            raw_fallbacks = load_config(path).get("provider.fallbacks")
+            current = (
+                [str(item) for item in raw_fallbacks]
+                if isinstance(raw_fallbacks, list)
+                else []
+            )
         except ConfigError:
             current = []
         updated = _set_fallbacks(updated, [n for n in current if n != name] + [name])
@@ -1057,7 +1080,9 @@ def _providers_remove(args) -> int:
         )
         return EXIT_BAD_CALL
     updated = _drop_table(text, header)
-    fallbacks = [str(item) for item in (current.get("provider.fallbacks") or [])]
+    raw_fallbacks = current.get("provider.fallbacks")
+    fallback_list = raw_fallbacks if isinstance(raw_fallbacks, list) else []
+    fallbacks = [str(item) for item in fallback_list]
     dropped_fallback = name in fallbacks
     if dropped_fallback:
         updated = _set_fallbacks(updated, [item for item in fallbacks if item != name])

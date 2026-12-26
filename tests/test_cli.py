@@ -625,3 +625,53 @@ def test_cron_tick_says_when_a_job_could_not_ask(
     out = capsys.readouterr().out
     assert "not run" in out
     assert "approval_unavailable" in out
+
+
+def test_verify_accepts_a_journal_directory_and_its_anchor(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = tmp_path / "journals"
+    journal = make_journal(fixture)
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None})
+    key, signers = make_signing_key(tmp_path)
+    anchor_journal(fixture, "s1", key)
+    code = cli.main(
+        [
+            "verify",
+            str(fixture / "sessions"),
+            "--signers",
+            str(signers),
+            "--principal",
+            "op",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "anchor=ok" in out
+
+
+def test_verify_refuses_a_path_like_session_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["--home", str(tmp_path), "verify", "../../etc/passwd"])
+    assert code == 2
+    assert "invalid session id" in capsys.readouterr().err
+
+
+def test_repo_journal_fixture_verifies_with_its_anchor(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fixture = REPO / "tests" / "fixtures" / "journals"
+    code = cli.main(
+        [
+            "verify",
+            "--signers",
+            str(fixture / "allowed_signers"),
+            "--principal",
+            "op",
+            str(fixture),
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "anchor=ok" in out
