@@ -242,6 +242,15 @@ test("/ opens the command palette; picking a command fills the draft after the /
   assert.equal(state.editor.text, "/verify ");
 });
 
+test("backspace on an empty palette filter closes it and removes the slash", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
+  state = { ...state, editor: applyKey(state.editor, "/").state };
+  state = reduce(state, { t: "ui.commands-key", raw: "\x7f" }).state;
+  assert.equal(state.overlay, null);
+  assert.equal(state.commands, null);
+  assert.equal(state.editor.text, "");
+});
+
 test("the palette survives a backspace and Escape closes it without touching the draft", () => {
   let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
   state = { ...state, editor: applyKey(state.editor, "/").state };

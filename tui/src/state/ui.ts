@@ -266,6 +266,13 @@ export function reduce(
         return { state: { ...state, commands: { ...state.commands, index } }, send: [] };
       }
       if (raw === "\x7f") {
+        if (state.commands.query === "") {
+          const edited = applyKey(state.editor, "\x7f").state;
+          return {
+            state: { ...withEditor(state, edited), overlay: null, commands: null },
+            send: [],
+          };
+        }
         const query = Array.from(state.commands.query).slice(0, -1).join("");
         return { state: { ...state, commands: { query, index: 0 } }, send: [] };
       }

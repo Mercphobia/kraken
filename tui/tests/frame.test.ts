@@ -127,7 +127,7 @@ test("the editor prompt mark is a parameter and the cursor counts its width", ()
   );
 });
 
-test("a long panel row wraps and the footer stays on the last row", () => {
+test("a long panel row wraps and its footer hugs the row above the editor", () => {
   const overlay: Line[] = [
     { text: "── Sessions ───────────────", role: "title" },
     {
@@ -136,11 +136,12 @@ test("a long panel row wraps and the footer stays on the last row", () => {
     },
     { text: "Esc close", role: "dim" },
   ];
-  const frame = buildFrame({ lines: [], input: "", cursor: 0, overlayLines: overlay }, caps);
-  const rows = [0, 1, 2, 3].map((y) => frame.line(y).trimEnd());
-  assert.ok(rows[0].includes("Sessions"), rows.join(" | "));
-  assert.ok(rows[3] === "Esc close", `footer pinned to the last content row: ${rows.join(" | ")}`);
-  assert.ok(rows[1].length <= 20, "body row wrapped to the width");
+  const tall: Caps = { ...caps, height: 11 };
+  const frame = buildFrame({ lines: [], input: "", cursor: 0, overlayLines: overlay }, tall);
+  const rows = [0, 1, 2, 3, 4, 5, 6, 7].map((y) => frame.line(y).trimEnd());
+  assert.ok(rows[1].includes("Sessions"), `popup anchored low: ${rows.join(" | ")}`);
+  assert.ok(rows[7] === "Esc close", `footer pinned to the last content row: ${rows.join(" | ")}`);
+  assert.ok(rows[2].length <= 20, "body row wrapped to the width");
 });
 
 test("a long dock diff line wraps and the hint survives the cut", () => {

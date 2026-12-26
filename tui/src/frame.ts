@@ -106,8 +106,10 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   const { top, contentRows, inputRow, boxTop, boxed, workingRow, footerRow } = layout;
 
   if (frame.overlayLines !== undefined) {
-    fitFramed(frame.overlayLines, caps.width, contentRows).forEach((line, i) => {
-      drawLine(screen, top + i, line, caps);
+    const fitted = fitFramed(frame.overlayLines, caps.width, contentRows);
+    const start = Math.max(top, contentRows - fitted.length);
+    fitted.forEach((line, i) => {
+      drawLine(screen, start + i, line, caps);
     });
   } else {
     // Dock and panel share one rule: the header (first line) and the hint
