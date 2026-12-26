@@ -1,5 +1,7 @@
 # Kraken
 
+<!-- allow-non-ascii: the frame mockup uses the TUI mascot and box glyphs -->
+
 An agentic framework built on one assumption: the model does not refuse, and
 the framework does not add refusals of its own.
 
@@ -345,8 +347,11 @@ the section style; the palette keeps those roles readable at 16 and 0 colors.
 Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
 
 ```
- * Welcome to Kraken!                  starred greeting (U+273B)
-   kraken v0.1.0 . session stdio . model . approval: ask . isolation: none
+   ▐▛███▜▌
+  ▝▜█████▛▘
+    ▘▘ ▝▝
+  ✻ Kraken . claude-code             mascot + active model
+   kraken v0.1.0 . session stdio . approval: ask . isolation: none
    / commands . @ files . ! shell . ctrl+p keys . esc cancels
  > write a greeting                    user prompt, bold, "> " mark
  (dot) Done -- I wrote hello.py...     assistant block, wraps hang under the text
@@ -360,9 +365,10 @@ Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
  stdio . approval: ask . isolation: none . tokens left: 880 . gpt-test   ? for shortcuts
 ```
 
-- **Welcome block**: `Welcome to Kraken!` with its star, one dim line of
-  session facts (version, session, model, approval, isolation) and one of keys.
-  Plain mode has no footer, so the facts ride in the welcome for both clients.
+- **Welcome block**: the mascot, `Kraken` with the active model on the title
+  line, one dim line of session facts (version, session, approval, isolation)
+  and one of keys. Plain mode has no footer, so the facts ride in the welcome
+  for both clients. `kraken setup` uses the same mascot and palette.
 - **Panels**: opened from the palette or a shortcut, they sit in a rounded box
   just above the editor with the selected row highlighted on a tinted band;
   `/` palette rows show the command's slash form.

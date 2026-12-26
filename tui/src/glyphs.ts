@@ -29,6 +29,8 @@ export type Glyphs = {
   spinner: string;
   // Separator between footer facts.
   sep: string;
+  // Mascot mascot, three lines of block art (9 cells wide). Empty in ASCII.
+  logo: string[];
   // Transcript marks, Claude Code shape but in glyphs the DejaVu/Termux font
   // actually has: U+25CF dot and U+21B3 corner are one cell there, while the
   // Claude originals U+23FA and U+23BF would be tofu boxes.
@@ -51,6 +53,7 @@ export const UNICODE_GLYPHS: Glyphs = {
   v: "\u2502",
   spinner: "\u280b",
   sep: "\u00b7",
+  logo: [" \u2590\u259b\u2588\u2588\u2588\u259c\u258c ", "\u259d\u259c\u2588\u2588\u2588\u2588\u2588\u259b\u2598", "  \u2598\u2598 \u259d\u259d  "],
   welcomeMark: "\u273b ",
   userMark: "> ",
   blockMark: "\u25cf ",
@@ -70,6 +73,7 @@ export const ASCII_GLYPHS: Glyphs = {
   v: "|",
   spinner: "*",
   sep: "|",
+  logo: [],
   welcomeMark: "* ",
   userMark: "> ",
   blockMark: "* ",

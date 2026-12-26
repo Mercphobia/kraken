@@ -97,7 +97,6 @@ export function applyEvent(
       const sep = ` ${glyphs.sep} `;
       const facts: string[] = [`kraken v${event.version}`];
       if (event.session !== "") facts.push(`session ${event.session}`);
-      if (event.model !== "") facts.push(event.model);
       if (event.approval !== undefined && event.approval !== "") {
         facts.push(`approval: ${event.approval}`);
       }
@@ -105,8 +104,10 @@ export function applyEvent(
         facts.push(`isolation: ${event.isolation}`);
       }
       const keys = ["/ commands", "@ files", "! shell", "ctrl+p keys", "esc cancels"];
+      const model = event.model !== "" ? event.model : "no model";
       const lines: Line[] = [
-        { text: `${glyphs.welcomeMark}Welcome to Kraken!`, role: "title" },
+        ...glyphs.logo.map((text) => ({ text, role: "mascot" as const })),
+        { text: `${glyphs.welcomeMark}Kraken${sep}${model}`, role: "title" },
         { text: `  ${facts.join(sep)}`, role: "dim" },
         { text: `  ${keys.join(sep)}`, role: "dim" },
       ];

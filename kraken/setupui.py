@@ -50,11 +50,17 @@ UNICODE = {
     "tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│",
     "mark": "▸", "check": "✓", "dot": "·", "arrow": "→", "key_off": "○",
     "key_on": "●",
+    "mascot1": " ▐▛███▜▌ ",
+    "mascot2": "▝▜█████▛▘",
+    "mascot3": "  ▘▘ ▝▝  ",
 }
 ASCII = {
     "tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|",
     "mark": ">", "check": "*", "dot": ".", "arrow": "->", "key_off": "o",
     "key_on": "@",
+    "mascot1": " [####]  ",
+    "mascot2": "########.",
+    "mascot3": "  .. ..  ",
 }
 
 
@@ -338,6 +344,10 @@ class Wizard:
             out.append((f"{g['v']} {body} {g['v']}", kind))
 
         bar(g["tl"], g["tr"])
+        show_mascot = inner >= 56 and height >= 24
+        if show_mascot:
+            for line in (g["mascot1"], g["mascot2"], g["mascot3"]):
+                row(line, "mascot")
         row("KRAKEN SETUP", "title")
         bar("├", "┤")
 
@@ -353,7 +363,7 @@ class Wizard:
         row("", "")
 
         if self.step == STEP_PROVIDER:
-            self._render_provider(row, inner, height, g)
+            self._render_provider(row, inner, height - (3 if show_mascot else 0), g)
         elif self.step == STEP_URL:
             self._render_url(row)
         elif self.step == STEP_MODEL:
@@ -585,12 +595,13 @@ def read_key(stream, timeout: float | None = None) -> str:
 
 def _style(text: str, style: str) -> str:
     codes = {
-        "dim": "\x1b[2m",
-        "title": "\x1b[1;36m",
-        "sel": "\x1b[7m",
-        "accent": "\x1b[36m",
-        "ok": "\x1b[32m",
-        "err": "\x1b[31m",
+        "dim": "\x1b[2;38;5;245m",
+        "title": "\x1b[1;38;5;117m",
+        "sel": "\x1b[1;38;5;255;48;5;239m",
+        "accent": "\x1b[38;5;117m",
+        "mascot": "\x1b[1;38;5;209m",
+        "ok": "\x1b[38;5;114m",
+        "err": "\x1b[38;5;203m",
     }
     code = codes.get(style, "")
     return f"{code}{text}\x1b[0m" if code else text

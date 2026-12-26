@@ -14,9 +14,8 @@ test("a full turn renders ready, prompt, then the streamed answer", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" });
   assert.equal(t.lines[0].role, "title");
-  assert.ok(t.lines[0].text.endsWith("Welcome to Kraken!"), t.lines[0].text);
+  assert.equal(t.lines[0].text, "* Kraken | echo");
   assert.ok(t.lines.some((line) => line.text.includes("kraken v0.1.0")), "version is listed");
-  assert.ok(t.lines.some((line) => line.text.includes("echo")), "model is listed");
   const afterReady = t.lines.length;
   t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "hello" });
   t = applyEvent(t, { t: "delta", turn: "t1", text: "Hello " });
@@ -134,8 +133,8 @@ test("the startup block lists the session, model, and harness modes", () => {
   assert.deepEqual(
     t.lines.map((line) => line.text),
     [
-      "* Welcome to Kraken!",
-      "  kraken v0.1.0 | session s1 | echo | approval: auto | isolation: none",
+      "* Kraken | echo",
+      "  kraken v0.1.0 | session s1 | approval: auto | isolation: none",
       "  / commands | @ files | ! shell | ctrl+p keys | esc cancels",
     ],
   );
@@ -154,12 +153,13 @@ test("a summary that already names the tool is not prefixed twice", () => {
   assert.equal(t.lines[0].text, 'shell: {"cmd": "ls"}');
 });
 
-test("the welcome block has no pixel art, just the greeting and facts", () => {
+test("the welcome block opens with the mascot and shows the model", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }, UNICODE_GLYPHS);
-  assert.equal(t.lines[0].role, "title");
-  assert.equal(t.lines[0].text, "\u273b Welcome to Kraken!");
-  assert.ok(t.lines[1].text.includes("kraken v0.1.0"));
+  assert.deepEqual(t.lines.slice(0, 3).map((line) => line.role), ["mascot", "mascot", "mascot"]);
+  assert.equal(t.lines[3].role, "title");
+  assert.equal(t.lines[3].text, "\u273b Kraken \u00b7 echo");
+  assert.ok(t.lines[4].text.includes("kraken v0.1.0"));
 });
 
 test("fenced code blocks carry their language for syntax highlighting", () => {

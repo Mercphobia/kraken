@@ -24,6 +24,7 @@ export type Role =
   | "tool"
   | "toolError"
   | "working"
+  | "mascot"
   | "userLine"
   | "code"
   | "syntaxKeyword"
@@ -59,6 +60,7 @@ const PALETTE: Record<Role, Style> = {
   tool: { fg: 252, bg: 236 },
   toolError: { fg: 203, bg: 236 },
   working: { fg: 245, dim: true, italic: true },
+  mascot: { fg: 209, bold: true },
   // The user's prompt in the transcript: bold, no band -- the "> " mark and
   // weight carry it the way Claude Code's transcript does.
   userLine: { fg: 255, bold: true },
