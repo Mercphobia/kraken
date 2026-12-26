@@ -160,7 +160,7 @@ export function fuzzyPaths(rows: string[], query: string): string[] {
 export function renderFiles(panel: PanelState, files: FilesState | null): Line[] {
   const filtered = panel.rows !== null ? fuzzyPaths(panel.rows, files?.query ?? "") : [];
   const count = panel.rows !== null ? ` (${filtered.length})` : "";
-  const header: Line = { text: `[Files]${count}`, role: "section" };
+  const header: Line = { text: `Files${count}`, role: "section" };
   const footer: Line = { text: "Enter insert | type to filter | Esc close", role: "dim" };
   if (panel.pending) return [header, { text: "  not asked yet", role: "dim" }, footer];
   if (panel.error !== null) return [header, { text: `  ${panel.error}`, role: "error" }, footer];
@@ -170,10 +170,14 @@ export function renderFiles(panel: PanelState, files: FilesState | null): Line[]
   // A window around the selection so a 400-file list still shows the pick.
   const start = Math.max(0, Math.min(index - Math.floor(depth / 2), filtered.length - depth));
   const shown = filtered.slice(start, start + depth);
-  const rows: Line[] = shown.map((path, i) => ({
-    text: `${start + i === index ? "> " : "  "}${path}`,
-    role: start + i === index ? "title" : "text",
-  }));
+  const rows: Line[] = shown.map((path, i) => {
+    const selected = start + i === index;
+    return {
+      text: `${selected ? "> " : "  "}${path}`,
+      role: selected ? "selected" : "text",
+      ...(selected ? { band: true } : {}),
+    };
+  });
   const query: Line[] =
     files !== null && files.query !== ""
       ? [{ text: `  filter: ${files.query}`, role: "dim" }]
@@ -207,7 +211,7 @@ export function renderPanel(panel: PanelState): Line[] {
   // A bracketed section header, the same shape the startup block uses, with
   // the row count when there are rows; a footer names the one key that leaves.
   const count = panel.rows !== null ? ` (${panel.rows.length})` : "";
-  const header: Line = { text: `[${PANEL_TITLES[panel.kind]}]${count}`, role: "section" };
+  const header: Line = { text: `${PANEL_TITLES[panel.kind]}${count}`, role: "section" };
   const footer: Line = { text: "Esc close", role: "dim" };
   if (panel.pending) return [header, { text: "  not asked yet", role: "dim" }, footer];
   if (panel.error !== null) return [header, { text: `  ${panel.error}`, role: "error" }, footer];
@@ -235,7 +239,7 @@ export function fuzzyCommands(query: string): CommandSpec[] {
 
 export function renderCommands(commands: CommandsState | null): Line[] {
   const filtered = fuzzyCommands(commands?.query ?? "");
-  const header: Line = { text: `[Commands] (${filtered.length})`, role: "section" };
+  const header: Line = { text: `Commands (${filtered.length})`, role: "section" };
   const footer: Line = { text: "Enter insert | type to filter | Esc close", role: "dim" };
   if (filtered.length === 0) return [header, { text: "  (no matches)", role: "dim" }, footer];
   const index = Math.min(Math.max(commands?.index ?? 0, 0), filtered.length - 1);
@@ -243,10 +247,11 @@ export function renderCommands(commands: CommandsState | null): Line[] {
   const start = Math.max(0, Math.min(index - Math.floor(depth / 2), filtered.length - depth));
   const rows: Line[] = filtered.slice(start, start + depth).map((command, i) => {
     const selected = start + i === index;
-    const padded = command.name.padEnd(10);
+    const padded = `/${command.name}`.padEnd(13);
     return {
       text: `${selected ? "> " : "  "}${padded} ${command.description}`,
-      role: selected ? "title" : "text",
+      role: selected ? "selected" : "text",
+      ...(selected ? { band: true } : {}),
     };
   });
   const query: Line[] =

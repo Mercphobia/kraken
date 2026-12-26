@@ -24,7 +24,6 @@ export type Role =
   | "tool"
   | "toolError"
   | "working"
-  | "logo"
   | "userLine"
   | "code"
   | "syntaxKeyword"
@@ -34,7 +33,8 @@ export type Role =
   | "syntaxFunction"
   | "syntaxType"
   | "syntaxOperator"
-  | "statusBar";
+  | "statusBar"
+  | "selected";
 
 // Palette indexes are the xterm 256 set: 203 a soft red for errors, 214 an
 // amber for warnings and the TAINTED mark, 78 a green for ok, 81 a cyan for
@@ -44,22 +44,21 @@ export type Role =
 const PALETTE: Record<Role, Style> = {
   text: {},
   dim: { fg: 245, dim: true },
-  accent: { fg: 81 },
+  accent: { fg: 117 },
   error: { fg: 203 },
-  ok: { fg: 78 },
+  ok: { fg: 114 },
   warn: { fg: 214, bold: true },
-  title: { fg: 81, bold: true },
-  border: { fg: 240, dim: true },
-  prompt: { fg: 81, bold: true },
+  title: { fg: 117, bold: true },
+  border: { fg: 240 },
+  prompt: { fg: 117, bold: true },
   // Pi-style blocks: a user prompt and a tool call/result sit on a full-width
   // tinted band instead of a prefix marker. 237 is a slate, 236 a dark
   // neutral-green; they read as blocks without shouting.
-  section: { fg: 111, bold: true },
+  section: { fg: 183, bold: true },
   user: { fg: 255, bg: 237 },
   tool: { fg: 252, bg: 236 },
   toolError: { fg: 203, bg: 236 },
   working: { fg: 245, dim: true, italic: true },
-  logo: { fg: 81, bold: true },
   // The user's prompt in the transcript: bold, no band -- the "> " mark and
   // weight carry it the way Claude Code's transcript does.
   userLine: { fg: 255, bold: true },
@@ -72,6 +71,7 @@ const PALETTE: Record<Role, Style> = {
   syntaxType: { fg: 222 },
   syntaxOperator: { fg: 250 },
   statusBar: { fg: 252, bg: 236 },
+  selected: { fg: 255, bg: 239, bold: true },
 };
 
 // Map a 256-palette index into the 16 basic colors. The color cube

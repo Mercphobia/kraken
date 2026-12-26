@@ -44,10 +44,9 @@ test("every ascii fallback is ascii", () => {
   }
 });
 
-test("the logo is two half-block lines in unicode and absent in ascii", () => {
-  assert.equal(UNICODE_GLYPHS.logo.length, 2);
-  assert.equal(ASCII_GLYPHS.logo.length, 0);
-  const widths = UNICODE_GLYPHS.logo.map((line) => Array.from(line).length);
-  assert.equal(widths[0], widths[1], "both lines are the same cell width");
-  assert.ok(UNICODE_GLYPHS.logo.every((line) => line.includes("\u2588")));
+test("unicode carries its box and mark glyphs; ascii falls back cleanly", () => {
+  assert.equal(UNICODE_GLYPHS.welcomeMark, "\u273b ");
+  assert.equal(ASCII_GLYPHS.welcomeMark, "* ");
+  assert.equal(UNICODE_GLYPHS.tl, "\u256d");
+  assert.equal(ASCII_GLYPHS.tl, "+");
 });

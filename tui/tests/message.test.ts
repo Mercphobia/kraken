@@ -154,13 +154,12 @@ test("a summary that already names the tool is not prefixed twice", () => {
   assert.equal(t.lines[0].text, 'shell: {"cmd": "ls"}');
 });
 
-test("the startup block opens with the logo the glyph table carries", () => {
+test("the welcome block has no pixel art, just the greeting and facts", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }, UNICODE_GLYPHS);
-  assert.equal(t.lines[0].role, "logo");
-  assert.equal(t.lines[1].role, "logo");
-  assert.equal(t.lines[2].text, "\u273b Welcome to Kraken!");
-  assert.ok(t.lines[3].text.includes("kraken v0.1.0"));
+  assert.equal(t.lines[0].role, "title");
+  assert.equal(t.lines[0].text, "\u273b Welcome to Kraken!");
+  assert.ok(t.lines[1].text.includes("kraken v0.1.0"));
 });
 
 test("fenced code blocks carry their language for syntax highlighting", () => {

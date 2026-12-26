@@ -106,7 +106,6 @@ export function applyEvent(
       }
       const keys = ["/ commands", "@ files", "! shell", "ctrl+p keys", "esc cancels"];
       const lines: Line[] = [
-        ...glyphs.logo.map((text) => ({ text, role: "logo" as const })),
         { text: `${glyphs.welcomeMark}Welcome to Kraken!`, role: "title" },
         { text: `  ${facts.join(sep)}`, role: "dim" },
         { text: `  ${keys.join(sep)}`, role: "dim" },

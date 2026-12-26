@@ -94,7 +94,7 @@ test("renderFiles marks the selection, shows the filter, and keeps its hint", ()
   const panel = fillPanel(openPanel("files"), JSON.stringify(["a.ts", "b.ts", "c.ts"]));
   const lines = renderFiles(panel, { query: "b", index: 0 });
   const texts = lines.map((line) => line.text);
-  assert.ok(texts[0].startsWith("[Files] (1)"), texts.join(" | "));
+  assert.ok(texts[0].startsWith("Files (1)"), texts.join(" | "));
   assert.ok(texts.some((text) => text.startsWith("> b.ts")), texts.join(" | "));
   assert.ok(texts.some((text) => text.includes("filter: b")), texts.join(" | "));
   assert.ok(texts[texts.length - 1].includes("Enter insert"), "hint is last");
@@ -126,8 +126,8 @@ test("fuzzyCommands filters on the name, not the description", () => {
 test("renderCommands marks the selection and keeps its hint last", () => {
   const lines = renderCommands({ query: "re", index: 0 });
   const texts = lines.map((line) => line.text);
-  assert.ok(texts[0].startsWith("[Commands]"), texts.join(" | "));
-  assert.ok(texts.some((text) => text.startsWith("> rename") || text.startsWith("> replay")), texts.join(" | "));
+  assert.ok(texts[0].startsWith("Commands"), texts.join(" | "));
+  assert.ok(texts.some((text) => text.startsWith("> /rename") || text.startsWith("> /replay")), texts.join(" | "));
   assert.ok(texts[texts.length - 1].includes("Enter insert"), texts.join(" | "));
   const empty = renderCommands({ query: "zzz", index: 0 }).map((line) => line.text);
   assert.ok(empty.some((text) => text.includes("(no matches)")));

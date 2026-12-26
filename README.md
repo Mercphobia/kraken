@@ -345,7 +345,6 @@ the section style; the palette keeps those roles readable at 16 and 0 colors.
 Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
 
 ```
-   [kraken logo: two lines of half-block pixel art, UTF-8 only]
  * Welcome to Kraken!                  starred greeting (U+273B)
    kraken v0.1.0 . session stdio . model . approval: ask . isolation: none
    / commands . @ files . ! shell . ctrl+p keys . esc cancels
@@ -361,9 +360,12 @@ Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
  stdio . approval: ask . isolation: none . tokens left: 880 . gpt-test   ? for shortcuts
 ```
 
-- **Welcome block**: logo, `Welcome to Kraken!` with its star, one dim line of
+- **Welcome block**: `Welcome to Kraken!` with its star, one dim line of
   session facts (version, session, model, approval, isolation) and one of keys.
   Plain mode has no footer, so the facts ride in the welcome for both clients.
+- **Panels**: opened from the palette or a shortcut, they sit in a rounded box
+  just above the editor with the selected row highlighted on a tinted band;
+  `/` palette rows show the command's slash form.
 - **Transcript markers**, chosen from glyphs the DejaVu/Termux font actually
   has -- U+25CF dot and U+21B3 corner; Claude Code's U+23FA and U+23BF are
   tofu there: `> ` for the user, a dot for an assistant block or a tool call,

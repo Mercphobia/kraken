@@ -106,11 +106,17 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   const { top, contentRows, inputRow, boxTop, boxed, workingRow, footerRow } = layout;
 
   if (frame.overlayLines !== undefined) {
-    const fitted = fitFramed(frame.overlayLines, caps.width, contentRows);
-    const start = Math.max(top, contentRows - fitted.length);
-    fitted.forEach((line, i) => {
-      drawLine(screen, start + i, line, caps);
-    });
+    if (contentRows >= 4 && caps.width >= 12) {
+      const fitted = fitFramed(frame.overlayLines, caps.width - 4, contentRows - 2);
+      const start = Math.max(top, contentRows - (fitted.length + 2));
+      drawOverlayBox(screen, start, fitted, caps, glyphs);
+    } else {
+      const fitted = fitFramed(frame.overlayLines, caps.width, contentRows);
+      const start = Math.max(top, contentRows - fitted.length);
+      fitted.forEach((line, i) => {
+        drawLine(screen, start + i, line, caps);
+      });
+    }
   } else {
     // Dock and panel share one rule: the header (first line) and the hint
     // (last line) are pinned; the body between them wraps to the width and
@@ -176,12 +182,14 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
   const style = styleFor(line.role, caps);
   if (!line.band) {
     const prefix = line.prefix ?? "";
+    const shown =
+      line.role === "section" ? line.text.replace(/^(\s*)#{1,6}\s+/, "$1") : line.text;
     if (prefix !== "") {
       const markRole = PREFIX_ROLE[line.role];
       screen.writeText(0, y, prefix, markRole === undefined ? style : styleFor(markRole, caps));
-      screen.writeText(stringWidth(prefix), y, line.text, style);
+      screen.writeText(stringWidth(prefix), y, shown, style);
     } else {
-      screen.writeText(0, y, line.text, style);
+      screen.writeText(0, y, shown, style);
     }
     return;
   }
@@ -207,6 +215,33 @@ function drawCodeLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): 
     screen.writeText(x, y, segment.text, tokenStyle);
     x += stringWidth(segment.text);
   }
+}
+
+function drawOverlayBox(
+  screen: ScreenBuffer, top: number, lines: Line[], caps: Caps, glyphs: Glyphs
+): void {
+  const bottom = top + lines.length + 1;
+  if (top < 0 || bottom >= screen.height) return;
+  const border = styleFor("border", caps);
+  screen.writeText(0, top, glyphs.tl, border);
+  for (let x = 1; x < caps.width - 1; x++) screen.writeText(x, top, glyphs.rule, border);
+  screen.writeText(caps.width - 1, top, glyphs.tr, border);
+  lines.forEach((line, index) => {
+    const y = top + index + 1;
+    const style = styleFor(line.role, caps);
+    screen.writeText(0, y, glyphs.v, border);
+    if (line.band) {
+      for (let x = 1; x < caps.width - 1; x++) screen.writeText(x, y, " ", style);
+    }
+    const shown =
+      line.role === "section" ? line.text.replace(/^(\s*)#{1,6}\s+/, "$1") : line.text;
+    screen.writeText(2, y, shown, style);
+    screen.writeText(caps.width - 2, y, " ", line.band ? style : {});
+    screen.writeText(caps.width - 1, y, glyphs.v, border);
+  });
+  screen.writeText(0, bottom, glyphs.bl, border);
+  for (let x = 1; x < caps.width - 1; x++) screen.writeText(x, bottom, glyphs.rule, border);
+  screen.writeText(caps.width - 1, bottom, glyphs.br, border);
 }
 
 function drawWorking(
