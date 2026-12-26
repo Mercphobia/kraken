@@ -353,6 +353,69 @@ BROWSER_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+APPLY_PATCH_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "edits": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Edits applied in order; the whole patch is atomic",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path inside the workspace"},
+                    "old": {"type": "string", "description": "Text to replace (update)"},
+                    "new": {"type": "string", "description": "Replacement text (update)"},
+                    "replace_all": {"type": "boolean", "description": "Replace every match"},
+                    "create": {"type": "boolean", "description": "Create a new file"},
+                    "content": {"type": "string", "description": "New file contents"},
+                    "delete": {"type": "boolean", "description": "Delete an existing file"},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["edits"],
+    "additionalProperties": False,
+}
+
+REPO_MAP_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "limit": {"type": "integer", "minimum": 1, "description": "Maximum files to list"},
+    },
+    "required": [],
+    "additionalProperties": False,
+}
+
+GIT_STATUS_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": False,
+}
+
+GIT_DIFF_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "staged": {"type": "boolean", "description": "Show staged changes"},
+        "path": {"type": "string", "description": "Limit the diff to one file"},
+    },
+    "required": [],
+    "additionalProperties": False,
+}
+
+GIT_COMMIT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "message": {"type": "string", "description": "Commit message"},
+        "stage_all": {"type": "boolean", "description": "Stage every change first"},
+    },
+    "required": ["message"],
+    "additionalProperties": False,
+}
+
 CATALOG: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="shell",
@@ -417,6 +480,56 @@ CATALOG: tuple[ToolSpec, ...] = (
         reversible=True,
         schema=SEARCH_SCHEMA,
         impl="rust",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="apply_patch",
+        description="Apply a list of file edits atomically; all edits validate before any write.",
+        effects=frozenset({"read", "write"}),
+        risk="write",
+        reversible=True,
+        schema=APPLY_PATCH_SCHEMA,
+        impl="python",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="repo_map",
+        description="List workspace files with line counts and top-level Python symbols.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=REPO_MAP_SCHEMA,
+        impl="python",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="git_status",
+        description="Show git branch and working-tree status.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=GIT_STATUS_SCHEMA,
+        impl="python",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="git_diff",
+        description="Show the unstaged or staged git diff.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=GIT_DIFF_SCHEMA,
+        impl="python",
+        tags=("tier1",),
+    ),
+    ToolSpec(
+        name="git_commit",
+        description="Commit staged changes, or stage everything first when asked.",
+        effects=frozenset({"write", "proc"}),
+        risk="exec",
+        reversible=False,
+        schema=GIT_COMMIT_SCHEMA,
+        impl="python",
         tags=("tier1",),
     ),
     ToolSpec(

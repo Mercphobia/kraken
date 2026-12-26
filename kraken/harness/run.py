@@ -54,7 +54,7 @@ def run_tool(
             )
         try:
             return pytools.run_python_tool(
-                spec.name, arguments, Path(home), delegate_fn=delegate_fn
+                spec.name, arguments, Path(home), delegate_fn=delegate_fn, cwd=cwd
             )
         except pytools.ToolNotWired as error:
             # Nothing ran: the harness records this as a skip with a reason,

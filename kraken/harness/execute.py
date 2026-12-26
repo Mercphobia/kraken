@@ -144,14 +144,15 @@ def finish_tool(
     call = prepared.call
     if spec is None:
         return _skip(call, audit_trail, f"unknown tool {call.name!r}")
-    if snapshots and home is not None and spec.name in ("write", "edit"):
-        raw_path = call.arguments.get("path")
-        if isinstance(raw_path, str) and raw_path.strip():
-            from kraken import checkpoints
+    if snapshots and home is not None and spec.name in ("write", "edit", "apply_patch"):
+        from kraken import checkpoints
+        from kraken.harness import sandbox
 
+        base = cwd if cwd is not None else Path.cwd()
+        for raw_path in sandbox.tool_paths(spec.name, call.arguments):
             target = Path(raw_path).expanduser()
             if not target.is_absolute():
-                target = Path.cwd() / target
+                target = base / target
             try:
                 checkpoints.snapshot(
                     Path(home),

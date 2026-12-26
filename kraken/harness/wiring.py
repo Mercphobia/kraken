@@ -75,10 +75,7 @@ def outside_workspace(
     Resolution is the same `resolve_inside` the sandbox tests cover: `..` and
     symlinks are judged by where they land.
     """
-    for key in PATH_ARGUMENTS.get(name, ()):
-        value = arguments.get(key)
-        if not isinstance(value, str) or not value:
-            continue
+    for value in sandbox.tool_paths(name, arguments):
         try:
             sandbox.resolve_inside(workspace, value)
         except (RuntimeError, OSError):
@@ -330,19 +327,18 @@ def _is_control_file(call: ToolCall, root: Path | None) -> bool:
     of names: a file inside the config home is the engine's whether it is called
     config.toml or anything else.
     """
-    if root is None or call.name not in ("write", "edit"):
+    if root is None or call.name not in ("write", "edit", "apply_patch"):
         return False
-    value = call.arguments.get("path")
-    if not isinstance(value, str) or not value:
-        return False
-    try:
-        target = Path(value).expanduser()
-        if not target.is_absolute():
-            target = Path.cwd() / target
-        target.resolve().relative_to(root.expanduser().resolve())
-        return True
-    except (ValueError, OSError):
-        return False
+    for value in sandbox.tool_paths(call.name, call.arguments):
+        try:
+            target = Path(value).expanduser()
+            if not target.is_absolute():
+                target = Path.cwd() / target
+            target.resolve().relative_to(root.expanduser().resolve())
+            return True
+        except (ValueError, OSError):
+            continue
+    return False
 
 
 __all__ = ["Approver", "AuditedTools", "Executed", "catalog_specs", "execute_tool"]

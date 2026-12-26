@@ -22,6 +22,34 @@ from pathlib import Path
 ALLOWED_ENVIRONMENT = ("PATH", "HOME", "LANG", "TERM", "TMPDIR", "SHELL", "USER")
 
 
+PATH_KEYS: dict[str, tuple[str, ...]] = {
+    "read": ("path",),
+    "write": ("path",),
+    "edit": ("path",),
+    "list": ("path",),
+    "search": ("path",),
+    "shell": ("cwd",),
+}
+
+
+def tool_paths(name: str, arguments: dict[str, object]) -> list[str]:
+    """Every path argument a call names, including nested apply_patch edits."""
+    values: list[str] = []
+    for key in PATH_KEYS.get(name, ()):
+        value = arguments.get(key)
+        if isinstance(value, str) and value:
+            values.append(value)
+    if name == "apply_patch":
+        edits = arguments.get("edits")
+        if isinstance(edits, list):
+            for item in edits:
+                if isinstance(item, dict):
+                    path = item.get("path")
+                    if isinstance(path, str) and path:
+                        values.append(path)
+    return values
+
+
 class SandboxError(RuntimeError):
     """A path or working directory escaped the workspace."""
 

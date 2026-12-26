@@ -10,6 +10,7 @@ runtime.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,9 @@ def test_binary_rejects_unknown_arguments_the_schema_forbids(tmp_path: Path) -> 
 
 
 def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.email", "catalog@example.com"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "config", "user.name", "Catalog Test"], cwd=tmp_path, check=True)
     target = tmp_path / "a.txt"
     target.write_text("content", encoding="utf-8")
     calls: dict[str, dict[str, object]] = {
@@ -133,6 +137,13 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
         # correct result and a useless assertion.
         "shell": {"cmd": "printf shell-ok"},
         "search": {"pattern": "changed", "path": str(tmp_path), "literal": True},
+        "apply_patch": {
+            "edits": [{"path": "patched.txt", "create": True, "content": "patched\n"}]
+        },
+        "repo_map": {"limit": 10},
+        "git_status": {},
+        "git_diff": {},
+        "git_commit": {"message": "catalog commit", "stage_all": True},
     }
     # One local server stands in for the web and for a DevTools endpoint:
     # the catalog test must not depend on the real network or a real
@@ -205,7 +216,7 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
                 run.run_tool(tool, calls[tool.name], home=tmp_path)
             continue
         if tool.impl == "python":
-            result = run.run_tool(tool, calls[tool.name], home=tmp_path)
+            result = run.run_tool(tool, calls[tool.name], home=tmp_path, cwd=tmp_path)
         else:
             result = toolproc.call(tool.name, calls[tool.name], binary=BINARY)
         assert result.ok is True, (tool.name, result.error)

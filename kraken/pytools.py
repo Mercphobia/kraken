@@ -14,6 +14,9 @@ binary was never built, so it is kept apart from the engine-state tools.
 
 from __future__ import annotations
 
+import ast
+import os
+import subprocess
 from pathlib import Path
 from typing import Callable
 
@@ -241,6 +244,199 @@ def _browser(home: Path, args: dict[str, object]) -> ToolResult:
     raise ValueError(f"unknown action {action!r}")
 
 
+def _resolve_path(workspace: Path, raw: object) -> Path:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("path is required")
+    root = workspace.expanduser().resolve()
+    target = Path(raw).expanduser()
+    if not target.is_absolute():
+        target = root / target
+    resolved = target.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as error:
+        raise ValueError(f"path escapes workspace: {raw}") from error
+    return resolved
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"not a UTF-8 text file: {path.name}") from error
+
+
+def _apply_patch(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
+    """Apply several file edits atomically; validate everything before writing."""
+    raw_edits = args.get("edits")
+    if not isinstance(raw_edits, list) or not raw_edits:
+        raise ValueError("apply_patch: edits must be a non-empty list")
+    state: dict[Path, str | None] = {}
+    original: dict[Path, str | None] = {}
+    for index, item in enumerate(raw_edits):
+        if not isinstance(item, dict):
+            raise ValueError(f"apply_patch: edits[{index}] must be an object")
+        path = _resolve_path(cwd, item.get("path"))
+        if path not in state:
+            original[path] = _read_text(path) if path.is_file() else None
+            state[path] = original[path]
+        current = state[path]
+        create = item.get("create") is True
+        delete = item.get("delete") is True
+        if create and delete:
+            raise ValueError(f"apply_patch: edits[{index}] cannot both create and delete")
+        if create:
+            if current is not None:
+                raise ValueError(f"apply_patch: {item.get('path')!r} already exists")
+            content = item.get("content")
+            if not isinstance(content, str):
+                raise ValueError(f"apply_patch: edits[{index}] create needs content")
+            state[path] = content
+            continue
+        if delete:
+            if current is None:
+                raise ValueError(f"apply_patch: {item.get('path')!r} does not exist")
+            state[path] = None
+            continue
+        old = item.get("old")
+        new = item.get("new")
+        if not isinstance(old, str) or not isinstance(new, str):
+            raise ValueError(f"apply_patch: edits[{index}] needs old and new strings")
+        if current is None:
+            raise ValueError(f"apply_patch: {item.get('path')!r} does not exist")
+        count = current.count(old)
+        if count == 0:
+            raise ValueError(f"apply_patch: old text not found in {item.get('path')!r}")
+        replace_all = item.get("replace_all") is True
+        if count > 1 and not replace_all:
+            raise ValueError(
+                f"apply_patch: old text occurs {count} times in {item.get('path')!r}; "
+                "pass replace_all or make it unique"
+            )
+        state[path] = current.replace(old, new, -1 if replace_all else 1)
+
+    changed = [path for path in state if state[path] != original[path]]
+    if not changed:
+        return ok("apply_patch: no changes")
+    temporary: dict[Path, Path] = {}
+    try:
+        for path in changed:
+            new_text = state[path]
+            if new_text is None:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{path.name}.kraken.tmp.{os.getpid()}")
+            tmp.write_text(new_text, encoding="utf-8")
+            temporary[path] = tmp
+        for path, tmp in temporary.items():
+            os.replace(tmp, path)
+        for path in changed:
+            if state[path] is None:
+                path.unlink(missing_ok=True)
+    except OSError:
+        for tmp in temporary.values():
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    names = ", ".join(str(path.relative_to(cwd.expanduser().resolve())) for path in changed)
+    return ok(f"apply_patch: changed {len(changed)} file(s): {names}")
+
+
+def _git(cwd: Path, argv: list[str]) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(cwd), *argv],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout).strip() or f"git exited {done.returncode}"
+        raise ValueError(detail)
+    return done.stdout.strip()
+
+
+def _git_status(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
+    text = _git(cwd, ["status", "--short", "--branch"])
+    return ok(text or "clean")
+
+
+def _git_diff(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
+    argv = ["diff"]
+    if args.get("staged") is True:
+        argv.append("--cached")
+    raw_path = args.get("path")
+    if isinstance(raw_path, str) and raw_path.strip():
+        path = _resolve_path(cwd, raw_path)
+        try:
+            argv.append(str(path.relative_to(cwd.expanduser().resolve())))
+        except ValueError:
+            argv.append(raw_path)
+    text = _git(cwd, argv)
+    return ok(text or "(no diff)")
+
+
+def _git_commit(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
+    message = args.get("message")
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("git_commit: message is required")
+    if args.get("stage_all") is True:
+        _git(cwd, ["add", "-A"])
+    text = _git(cwd, ["commit", "-m", message.strip()])
+    return ok(text)
+
+
+def _repo_map(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
+    limit = args.get("limit")
+    limit_n = int(limit) if isinstance(limit, (int, str)) and str(limit).isdigit() else 200
+    skip_dirs = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", "target", "dist", "build"}
+    files: list[Path] = []
+    root = cwd.expanduser().resolve()
+    for current, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in skip_dirs and not d.startswith("."))
+        for name in sorted(names):
+            if name.startswith("."):
+                continue
+            files.append(Path(current) / name)
+            if len(files) >= limit_n:
+                break
+        if len(files) >= limit_n:
+            break
+    lines: list[str] = []
+    for path in files:
+        rel = path.relative_to(root)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines.append(f"{rel} ({len(text.splitlines())} lines)")
+        symbols: list[str] = []
+        if path.suffix == ".py":
+            try:
+                tree = ast.parse(text)
+                symbols = [
+                    node.name
+                    for node in tree.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                ]
+            except SyntaxError:
+                symbols = []
+        if symbols:
+            lines.append("  " + ", ".join(symbols[:12]))
+    return ok("\n".join(lines) if lines else "no files")
+
+
+_WORKSPACE_HANDLERS: dict[str, Callable[[Path, dict[str, object], Path], ToolResult]] = {
+    "apply_patch": _apply_patch,
+    "git_status": _git_status,
+    "git_diff": _git_diff,
+    "git_commit": _git_commit,
+    "repo_map": _repo_map,
+}
+
+
 _HANDLERS = {
     "knowledge": _knowledge,
     "memory": _memory,
@@ -262,6 +458,7 @@ def run_python_tool(
     arguments: dict[str, object],
     home: Path,
     delegate_fn: Callable[[str], str] | None = None,
+    cwd: Path | None = None,
 ) -> ToolResult:
     if name == "delegate":
         if delegate_fn is None:
@@ -273,9 +470,18 @@ def run_python_tool(
         return ok(answer if answer else "(the delegated turn produced no answer)")
     handler = _HANDLERS.get(name)
     if handler is None:
-        return ToolResult(
-            ok=False, text="", meta={}, error=f"{name}: no python implementation is registered"
-        )
+        workspace_handler = _WORKSPACE_HANDLERS.get(name)
+        if workspace_handler is None:
+            return ToolResult(
+                ok=False,
+                text="",
+                meta={},
+                error=f"{name}: no python implementation is registered",
+            )
+        try:
+            return workspace_handler(Path(home), arguments, cwd or Path.cwd())
+        except (KeyError, ValueError, IndexError, SkillError, MemoryFullError, WebError, BrowserError) as error:
+            return fail(name, error)
     try:
         return handler(Path(home), arguments)
     except (KeyError, ValueError, IndexError, SkillError, MemoryFullError, WebError, BrowserError) as error:
