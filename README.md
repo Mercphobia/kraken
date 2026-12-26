@@ -601,7 +601,7 @@ is removed, not merely pass when it is there.
 | Fresh copy + `./bootstrap.sh --tests` green, no global installs | **verified** (tests/e2e) |
 | No-TTY machine: `doctor` exits 0, reports `plain`, TUI runs line mode | **verified** (tests/e2e) |
 | TTY machine: `doctor` reports `tty`, frame mode draws and takes raw input | **verified under a pseudo-terminal** (tests/e2e); a physical VPS run still not done |
-| Termux: `doctor` reports `tty`, frame mode works | **not yet verified** -- needs a run on device |
+| Termux: `doctor` reports `tty`, frame mode works | **verified** -- run on a Termux device by the owner |
 | Live provider quirks verified against a real vendor | **not yet verified** -- the committed cassette was recorded from a local scripted endpoint |
 
 The unverified rows stay unverified in this file until someone runs them
