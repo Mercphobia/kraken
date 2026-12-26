@@ -496,6 +496,7 @@ def build_parser() -> argparse.ArgumentParser:
     skills = sub.add_parser("skills", help="list installed skills, or install the bundled pack")
     skills.add_argument("action", choices=["list", "install"])
     skills.add_argument("--force", action="store_true", help="overwrite installed skills")
+    skills.add_argument("--from", dest="source", default=None, help="install skills from a folder or zip")
     skills.add_argument("--json", action="store_true")
     skills.set_defaults(func=run_skills)
 
@@ -623,10 +624,24 @@ def _datetime(text: str):
 
 def run_skills(args) -> int:
     """`kraken skills list` shows what is installed; `install` copies the pack."""
-    from kraken.skills import SkillStore, install_bundled
+    from kraken.skills import SkillError, SkillStore, install_bundled, install_source
 
     home = _home(args)
     if args.action == "install":
+        if getattr(args, "source", None):
+            try:
+                report = install_source(home, Path(args.source), force=args.force)
+            except SkillError as error:
+                print(str(error), file=sys.stderr)
+                return EXIT_FAILED
+            if args.json:
+                print(json.dumps(report))
+            else:
+                print(
+                    f"skills: {len(report['installed'])} installed, "
+                    f"{len(report['updated'])} updated, {len(report['skipped'])} skipped"
+                )
+            return 0
         report = install_bundled(home, force=args.force)
         if args.json:
             print(json.dumps(report))

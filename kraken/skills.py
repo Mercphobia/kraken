@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 import shutil
+import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -145,6 +147,53 @@ def bundled_skills() -> list[Skill]:
     for path in sorted(root.glob("*/SKILL.md")):
         skills.append(parse_skill(path.read_text(encoding="utf-8"), path))
     return skills
+
+
+def _skill_dirs(root: Path) -> list[Path]:
+    if (root / "SKILL.md").is_file():
+        return [root]
+    if not root.is_dir():
+        return []
+    return sorted(
+        child for child in root.iterdir() if child.is_dir() and (child / "SKILL.md").is_file()
+    )
+
+
+def install_source(home: Path, source: Path, *, force: bool = False) -> dict[str, list[str]]:
+    """Install skill directories from a local folder or a zip archive."""
+    source_path = Path(source).expanduser().resolve()
+    if not source_path.exists():
+        raise SkillError(f"skills: source does not exist: {source_path}")
+    root = Path(home) / "skills"
+    report: dict[str, list[str]] = {"installed": [], "updated": [], "skipped": []}
+    with tempfile.TemporaryDirectory(prefix="kraken-skills-") as temporary:
+        if source_path.is_file() and source_path.suffix == ".zip":
+            with zipfile.ZipFile(source_path) as archive:
+                for info in archive.infolist():
+                    name = info.filename
+                    if name.startswith("/") or ".." in Path(name).parts:
+                        raise SkillError(f"skills: zip entry escapes archive: {name!r}")
+                archive.extractall(temporary)
+            base = Path(temporary)
+        else:
+            base = source_path
+        directories = _skill_dirs(base)
+        if not directories:
+            raise SkillError(f"skills: no SKILL.md under {source_path}")
+        store = SkillStore(root)
+        for directory in directories:
+            skill = parse_skill((directory / "SKILL.md").read_text(encoding="utf-8"), directory / "SKILL.md")
+            store._check_name(skill.name)
+            target = root / skill.name
+            existed = target.exists()
+            if existed and not force:
+                report["skipped"].append(skill.name)
+                continue
+            if existed:
+                shutil.rmtree(target)
+            shutil.copytree(directory, target, symlinks=False)
+            report["updated" if existed else "installed"].append(skill.name)
+    return report
 
 
 def install_bundled(home: Path, force: bool = False) -> dict[str, list[str]]:
