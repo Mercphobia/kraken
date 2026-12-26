@@ -83,5 +83,12 @@ def test_max_hits_is_twenty() -> None:
     assert MAX_HITS == 20
 
 
+def test_search_requires_every_term_in_any_order(tmp_path: Path) -> None:
+    journal = _journal(tmp_path, "s1")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None, "prompt": "alpha beta gamma"})
+    assert len(search(tmp_path, "gamma alpha", clock=CLOCK)) == 1
+    assert search(tmp_path, "alpha missing", clock=CLOCK) == []
+
+
 def test_a_home_without_sessions_finds_nothing(tmp_path: Path) -> None:
     assert search(tmp_path / "empty", "anything", clock=CLOCK) == []

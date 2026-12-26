@@ -68,9 +68,10 @@ def search(
     session: str | None = None,
     limit: int = MAX_HITS,
 ) -> list[Hit]:
-    """Every record whose text contains `query`, case-insensitive, newest first."""
+    """Every record whose text contains every query term, case-insensitive, newest first."""
     needle = query.strip().lower()
-    if needle == "":
+    terms = [term for term in needle.split() if term]
+    if not terms:
         return []
     root = Path(home) / "sessions"
     if not root.exists():
@@ -93,7 +94,10 @@ def search(
             continue
         for record in records:
             text = _text_of(record.kind, record.payload)
-            if text is None or needle not in text.lower():
+            if text is None:
+                continue
+            lowered = text.lower()
+            if not all(term in lowered for term in terms):
                 continue
             hits.append(
                 Hit(session=session_id, kind=record.kind, seq=record.seq, time=record.time, text=text)
