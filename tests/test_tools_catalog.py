@@ -144,6 +144,7 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
         "git_status": {},
         "git_diff": {},
         "git_commit": {"message": "catalog commit", "stage_all": True},
+        "delegate_parallel": {"prompts": ["catalog one", "catalog two"]},
     }
     # One local server stands in for the web and for a DevTools endpoint:
     # the catalog test must not depend on the real network or a real
@@ -208,7 +209,7 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
     # would have written it.
     SkillStore(tmp_path / "skills").create("catalog-skill", "Read by the catalog test", "body\n")
     for tool in CATALOG:
-        if tool.name == "delegate":
+        if tool.name in ("delegate", "delegate_parallel"):
             # Delegation runs through the loop's delegator, which a catalog
             # test does not have; what it can prove is that the refusal
             # without one is explicit, not a silent no-op.

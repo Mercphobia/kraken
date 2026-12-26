@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -484,6 +485,26 @@ def run_python_tool(
             )
         answer = delegate_fn(str(arguments.get("prompt", "")))
         return ok(answer if answer else "(the delegated turn produced no answer)")
+    if name == "delegate_parallel":
+        if delegate_fn is None:
+            raise ToolNotWired(
+                "delegate_parallel: no delegator is wired into this engine"
+            )
+        raw_prompts = arguments.get("prompts")
+        if not isinstance(raw_prompts, list) or not all(
+            isinstance(item, str) for item in raw_prompts
+        ):
+            return fail(name, ValueError("delegate_parallel: prompts must be a list of strings"))
+        prompts = [item for item in raw_prompts if item.strip()]
+        if not prompts:
+            return fail(name, ValueError("delegate_parallel: at least one prompt is required"))
+        workers = min(4, len(prompts))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            answers = list(pool.map(delegate_fn, prompts))
+        text = "\n\n".join(
+            f"[{index + 1}] {answer or '(no answer)'}" for index, answer in enumerate(answers)
+        )
+        return ok(text, {"answers": len(answers)})
     handler = _HANDLERS.get(name)
     if handler is None:
         workspace_handler = _WORKSPACE_HANDLERS.get(name)

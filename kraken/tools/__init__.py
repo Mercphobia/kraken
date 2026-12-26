@@ -320,6 +320,20 @@ DELEGATE_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+DELEGATE_PARALLEL_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "prompts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string"},
+            "description": "Independent assignments run as parallel child turns",
+        }
+    },
+    "required": ["prompts"],
+    "additionalProperties": False,
+}
+
 PROCESS_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -659,6 +673,16 @@ CATALOG: tuple[ToolSpec, ...] = (
         risk="exec",
         reversible=False,
         schema=DELEGATE_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="delegate_parallel",
+        description="Run independent subtasks as parallel child turns.",
+        effects=frozenset({"proc"}),
+        risk="exec",
+        reversible=False,
+        schema=DELEGATE_PARALLEL_SCHEMA,
         impl="python",
         tags=("tier3",),
     ),
