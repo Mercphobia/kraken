@@ -102,15 +102,20 @@ export function applyEvent(
       // on the next. Plain mode has no footer, so approval and isolation ride
       // in the facts for both clients.
       const sep = ` ${glyphs.sep} `;
-      const facts: string[] = [`kraken v${event.version}`];
-      if (event.session !== "") facts.push(`session ${event.session}`);
+      const primary: string[] = [`kraken v${event.version}`];
+      if (event.session !== "") primary.push(`session ${event.session}`);
+      const secondary: string[] = [];
       if (event.approval !== undefined && event.approval !== "") {
-        facts.push(`approval: ${event.approval}`);
+        secondary.push(`approval: ${event.approval}`);
       }
       if (event.isolation !== undefined && event.isolation !== "") {
-        facts.push(`isolation: ${event.isolation}`);
+        secondary.push(`isolation: ${event.isolation}`);
       }
-      const keys = ["/ commands", "@ files", "! shell", "ctrl+p keys", "esc cancels"];
+      const factGroups = secondary.length > 0 ? [primary, secondary] : [primary];
+      const keyGroups = [
+        ["/ commands", "@ files", "! shell"],
+        ["ctrl+p keys", "esc cancels"],
+      ];
       const model = event.model !== "" ? event.model : "no model";
       const mascotRoles: Role[] = [
         "mascot1",
@@ -134,8 +139,16 @@ export function applyEvent(
       const lines: Line[] = [
         ...logoLines,
         { text: `${glyphs.welcomeMark}Kraken${sep}${model}`, role: "title", align: "center" },
-        { text: facts.join(sep), role: "dim", align: "center" },
-        { text: keys.join(sep), role: "dim", align: "center" },
+        ...factGroups.map((group): Line => ({
+          text: group.join(sep),
+          role: "dim",
+          align: "center",
+        })),
+        ...keyGroups.map((group): Line => ({
+          text: group.join(sep),
+          role: "dim",
+          align: "center",
+        })),
       ];
       return { ...transcript, lines: [...transcript.lines, ...lines] };
     }
