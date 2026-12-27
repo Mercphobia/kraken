@@ -339,8 +339,8 @@ launcher reads `node --version` and adds the flag (or refuses with the exact
 upgrade line) instead of failing on the first `.ts` import.
 
 Themes: `KRAKEN_THEME=toxic|ungu|laut|api|pink` (default toxic). Aliases
-`purple`, `ocean`, `ember`, `forest` still work. Each theme carries its own
-six-line mascot gradient plus matching accent colors.
+`purple`, `ocean`, `ember`, `forest` still work. Every theme uses the same
+toxic green accent; `KRAKEN_THEME` only picks the six-line mascot gradient.
 `kraken setup` uses the same mascot and honours `KRAKEN_THEME`.
 
 Two tiers, chosen by what the terminal can prove: frame mode on a real TTY,

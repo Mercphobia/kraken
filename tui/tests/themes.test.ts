@@ -87,13 +87,13 @@ test("title and prompt share the accent hue; warn has its own", () => {
   assert.notEqual(styleFor("warn", caps(256)).fg, styleFor("error", caps(256)).fg);
 });
 
-test("theme presets switch the accent and mascot gradient consistently", () => {
+test("theme presets share the toxic accent and switch mascot gradients", () => {
   const themes = [
-    ["ungu", 183, [129, 135, 141, 147, 141, 135]],
-    ["laut", 75, [21, 27, 33, 39, 45, 51]],
-    ["api", 209, [196, 202, 208, 214, 220, 226]],
+    ["ungu", 114, [129, 135, 141, 147, 141, 135]],
+    ["laut", 114, [21, 27, 33, 39, 45, 51]],
+    ["api", 114, [196, 202, 208, 214, 220, 226]],
     ["toxic", 114, [22, 28, 34, 40, 46, 82]],
-    ["pink", 212, [161, 162, 198, 205, 212, 219]],
+    ["pink", 114, [161, 162, 198, 205, 212, 219]],
   ] as const;
   for (const [name, hue, gradient] of themes) {
     assert.equal(setTheme(name), name);

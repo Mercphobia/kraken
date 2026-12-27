@@ -124,46 +124,11 @@ function mascot(colors: number[]): Partial<Record<Role, Style>> {
 }
 
 const THEMES: Record<ThemeName, Partial<Record<Role, Style>>> = {
-  ungu: {
-    accent: { fg: 183 },
-    title: { fg: 183, bold: true },
-    prompt: { fg: 183, bold: true },
-    section: { fg: 141, bold: true },
-    selected: { fg: 255, bg: 239, bold: true },
-    ...mascot([129, 135, 141, 147, 141, 135]),
-  },
-  laut: {
-    accent: { fg: 75 },
-    title: { fg: 75, bold: true },
-    prompt: { fg: 75, bold: true },
-    section: { fg: 183, bold: true },
-    selected: { fg: 255, bg: 24, bold: true },
-    ...mascot([21, 27, 33, 39, 45, 51]),
-  },
-  api: {
-    accent: { fg: 209 },
-    title: { fg: 209, bold: true },
-    prompt: { fg: 209, bold: true },
-    section: { fg: 117, bold: true },
-    selected: { fg: 255, bg: 239, bold: true },
-    ...mascot([196, 202, 208, 214, 220, 226]),
-  },
-  toxic: {
-    accent: { fg: 114 },
-    title: { fg: 114, bold: true },
-    prompt: { fg: 114, bold: true },
-    section: { fg: 183, bold: true },
-    selected: { fg: 255, bg: 239, bold: true },
-    ...mascot([22, 28, 34, 40, 46, 82]),
-  },
-  pink: {
-    accent: { fg: 212 },
-    title: { fg: 212, bold: true },
-    prompt: { fg: 212, bold: true },
-    section: { fg: 183, bold: true },
-    selected: { fg: 255, bg: 239, bold: true },
-    ...mascot([161, 162, 198, 205, 212, 219]),
-  },
+  ungu: { ...mascot([129, 135, 141, 147, 141, 135]) },
+  laut: { ...mascot([21, 27, 33, 39, 45, 51]) },
+  api: { ...mascot([196, 202, 208, 214, 220, 226]) },
+  toxic: { ...mascot([22, 28, 34, 40, 46, 82]) },
+  pink: { ...mascot([161, 162, 198, 205, 212, 219]) },
 };
 
 function paletteFor(theme: ThemeName): Record<Role, Style> {
