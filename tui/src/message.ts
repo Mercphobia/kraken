@@ -18,7 +18,14 @@ export type { WireEvent } from "./wire.ts";
 // indented corner for a tool result) and hangs further wraps under it. The
 // transcript uses prefixes now (Claude Code shape); bands remain for tinted
 // rows elsewhere.
-export type Line = { text: string; role: Role; band?: boolean; prefix?: string; code?: string };
+export type Line = {
+  text: string;
+  role: Role;
+  band?: boolean;
+  prefix?: string;
+  code?: string;
+  align?: "center";
+};
 
 export type Transcript = { lines: Line[]; streaming: string };
 
@@ -113,14 +120,22 @@ export function applyEvent(
         "mascot5",
         "mascot6",
       ];
+      const logoLines: Line[] =
+        glyphs.logo.length > 0
+          ? [
+              { text: "", role: "dim", align: "center" as const },
+              ...glyphs.logo.map((text, index) => ({
+                text,
+                role: mascotRoles[index] ?? "mascot1",
+                align: "center" as const,
+              })),
+            ]
+          : [];
       const lines: Line[] = [
-        ...glyphs.logo.map((text, index) => ({
-          text,
-          role: mascotRoles[index] ?? "mascot1",
-        })),
-        { text: `${glyphs.welcomeMark}Kraken${sep}${model}`, role: "title" },
-        { text: `  ${facts.join(sep)}`, role: "dim" },
-        { text: `  ${keys.join(sep)}`, role: "dim" },
+        ...logoLines,
+        { text: `${glyphs.welcomeMark}Kraken${sep}${model}`, role: "title", align: "center" },
+        { text: facts.join(sep), role: "dim", align: "center" },
+        { text: keys.join(sep), role: "dim", align: "center" },
       ];
       return { ...transcript, lines: [...transcript.lines, ...lines] };
     }

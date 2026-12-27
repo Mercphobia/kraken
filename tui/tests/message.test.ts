@@ -134,11 +134,12 @@ test("the startup block lists the session, model, and harness modes", () => {
     t.lines.map((line) => line.text),
     [
       "* Kraken | echo",
-      "  kraken v0.1.0 | session s1 | approval: auto | isolation: none",
-      "  / commands | @ files | ! shell | ctrl+p keys | esc cancels",
+      "kraken v0.1.0 | session s1 | approval: auto | isolation: none",
+      "/ commands | @ files | ! shell | ctrl+p keys | esc cancels",
     ],
   );
   assert.equal(t.lines[0].role, "title");
+  assert.equal(t.lines[1].align, "center");
 });
 
 test("a summary that already names the tool is not prefixed twice", () => {
@@ -156,7 +157,8 @@ test("a summary that already names the tool is not prefixed twice", () => {
 test("the welcome block opens with the mascot and shows the model", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }, UNICODE_GLYPHS);
-  assert.deepEqual(t.lines.slice(0, 6).map((line) => line.role), [
+  assert.equal(t.lines[0].text, "");
+  assert.deepEqual(t.lines.slice(1, 7).map((line) => line.role), [
     "mascot1",
     "mascot2",
     "mascot3",
@@ -164,9 +166,9 @@ test("the welcome block opens with the mascot and shows the model", () => {
     "mascot5",
     "mascot6",
   ]);
-  assert.equal(t.lines[6].role, "title");
-  assert.equal(t.lines[6].text, "\u273b Kraken \u00b7 echo");
-  assert.ok(t.lines[7].text.includes("kraken v0.1.0"));
+  assert.equal(t.lines[7].role, "title");
+  assert.equal(t.lines[7].text, "\u273b Kraken \u00b7 echo");
+  assert.ok(t.lines[8].text.includes("kraken v0.1.0"));
 });
 
 test("fenced code blocks carry their language for syntax highlighting", () => {

@@ -223,7 +223,8 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
 // the placeholder is not cut mid-word by the editor border.
 function placeholderFor(width: number, glyphs: Glyphs): string {
   if (width < 60) return "Ask anything  (/ @ !)";
-  return glyphs.spinner === "*"
+  if (width < 80) return "Ask anything  (/ commands)";
+  return glyphs.spinner !== "*"
     ? "Ask anything (/ commands, @ files, ! shell)"
     : "Ask anything \u00b7 / commands \u00b7 @ files \u00b7 ! shell";
 }

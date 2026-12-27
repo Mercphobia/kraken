@@ -195,6 +195,9 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
       const markRole = PREFIX_ROLE[line.role];
       screen.writeText(0, y, prefix, markRole === undefined ? style : styleFor(markRole, caps));
       screen.writeText(stringWidth(prefix), y, shown, style);
+    } else if (line.align === "center") {
+      const x = Math.max(0, Math.floor((screen.width - stringWidth(shown)) / 2));
+      screen.writeText(x, y, shown, style);
     } else {
       screen.writeText(0, y, shown, style);
     }
@@ -384,6 +387,7 @@ export function wrapped(lines: Line[], width: number): Line[] {
       });
       continue;
     }
+    const centered = line.align !== undefined ? { align: line.align } : {};
     if (line.band) {
       const { rows } = wrap(line.text, Math.max(1, width - 2));
       for (const text of rows) out.push({ text, role: line.role, band: true });
@@ -394,7 +398,7 @@ export function wrapped(lines: Line[], width: number): Line[] {
       for (const text of rows) out.push({ text, role: line.role, code: line.code });
       continue;
     }
-    const marker = hangingMarker(line.text);
+    const marker = line.align === "center" ? "" : hangingMarker(line.text);
     if (marker !== "") {
       const rest = line.text.slice(1).replace(/^ /, "");
       const indent = " ".repeat(marker === " " ? 1 : stringWidth(marker));
@@ -405,7 +409,7 @@ export function wrapped(lines: Line[], width: number): Line[] {
       continue;
     }
     const { rows } = wrap(line.text, width);
-    for (const text of rows) out.push({ text, role: line.role });
+    for (const text of rows) out.push({ text, role: line.role, ...centered });
   }
   return out;
 }
