@@ -335,7 +335,7 @@ class Wizard:
         for name, value in (style or {}).items():
             if name in g:
                 g[name] = value
-        frame_w = max(44, min(width, 88))
+        frame_w = max(44, min(width, 68))
         inner = frame_w - 4
         out: list[tuple[str, str]] = []
 
@@ -349,27 +349,33 @@ class Wizard:
             body = text[:inner].ljust(inner)
             out.append((f"{g['v']} {body} {g['v']}", kind))
 
+        def centered(text: str, kind: str = "") -> None:
+            pad = max(0, (inner - len(text)) // 2)
+            row(" " * pad + text, kind)
+
         bar(g["tl"], g["tr"])
         show_mascot = inner >= 56 and height >= 24
         if show_mascot:
             for index in range(1, 7):
-                row(g[f"mascot{index}"], f"mascot{index}")
-        row("KRAKEN SETUP", "title")
+                centered(g[f"mascot{index}"], f"mascot{index}")
+            row("")
+        centered("KRAKEN SETUP", "title")
         bar("├", "┤")
 
         if inner < 56:
             # A phone column cannot hold the six-step strip; name the step.
             step_line = f"step {self.step + 1}/{len(STEPS)} {STEPS[self.step]}"
         else:
+            names = STEPS if inner >= 68 else ("provider", "url", "model", "key", "approval", "confirm")
             step_line = " ".join(
                 f"[{index + 1} {name}]" if index == self.step else f" {index + 1} {name} "
-                for index, name in enumerate(STEPS)
+                for index, name in enumerate(names)
             )
-        row(step_line, "dim")
+        centered(step_line, "dim")
         row("", "")
 
         if self.step == STEP_PROVIDER:
-            self._render_provider(row, inner, height - (6 if show_mascot else 0), g)
+            self._render_provider(row, inner, height - (7 if show_mascot else 0), g)
         elif self.step == STEP_URL:
             self._render_url(row)
         elif self.step == STEP_MODEL:
@@ -426,7 +432,7 @@ class Wizard:
         row("")
         if not visible:
             row("  (nothing matches)", "dim")
-        wide = inner >= 68
+        wide = inner >= 72
         base_w = max(12, inner - 20 - 9 - 13 - 8) if wide else 0
         for offset, entry in enumerate(shown):
             position = start + offset
@@ -437,6 +443,8 @@ class Wizard:
                     f"{entry['name']:<20} {entry['kind']:<9} "
                     f"{entry['base_url'][:base_w]:<{base_w}} {entry['state']:<13}"
                 )
+            elif inner >= 56:
+                cols = f"{entry['name']:<20} {entry['kind']:<9} {entry['state']}"
             else:
                 cols = f"{entry['name']:<20} {entry['state']}"
             style = "sel" if selected else ("dim" if entry["name"] == "custom" else "")
@@ -627,13 +635,17 @@ def _style(text: str, style: str) -> str:
     return f"{code}{text}\x1b[0m" if code else text
 
 
-def draw(lines: list[tuple[str, str]], out) -> None:
+def draw(lines: list[tuple[str, str]], out, width: int | None = None) -> None:
     out.write("\x1b[H")
+    # Keep the narrow wizard centered on a wide terminal instead of pinned to
+    # the left edge; `width` is the terminal width when the caller knows it.
+    frame_w = max((len(line) for line, _style in lines), default=0)
+    pad = max(0, (width - frame_w) // 2) if width is not None else 0
     # No newline after the last line: on a frame as tall as the window that
     # newline scrolls the screen by one row and pushes the header off the top.
     last = len(lines) - 1
     for index, (text, style) in enumerate(lines):
-        out.write(_style(text, style) + "\x1b[K")
+        out.write(" " * pad + _style(text, style) + "\x1b[K")
         if index < last:
             # CR LF: a row exactly as wide as the terminal sets the pending
             # wrap flag, and a bare LF would then cost an extra blank row.
@@ -684,7 +696,7 @@ def run(
             finished = False
             while not finished:
                 width, height = size_now()
-                draw(wizard.render(width, height, palette), sink)
+                draw(wizard.render(width, height, palette), sink, width)
                 # Wait for a key while watching the window size: on a phone the
                 # soft keyboard resizes the pty at any moment, and a frame
                 # drawn for the old height would leave its bottom cut off.

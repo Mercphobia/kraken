@@ -214,7 +214,7 @@ def test_the_screen_shows_steps_roster_state_and_marks(tmp_path: Path) -> None:
     assert "key set" in screen  # OPENROUTER_API_KEY came from the fake env
     assert any(style == "sel" for _line, style in lines)
     widths = {len(line) for line, _style in lines}
-    assert widths == {88}, "every line is framed to the same width"
+    assert widths == {68}, "every line is framed to the same width"
 
 
 def test_glyphs_fall_back_to_ascii_on_a_dumb_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
