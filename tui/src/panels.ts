@@ -18,7 +18,8 @@ export type PanelKind =
   | "replay"
   | "keys"
   | "files"
-  | "commands";
+  | "commands"
+  | "todo";
 
 export const PANEL_KINDS: PanelKind[] = [
   "sessions",
@@ -28,6 +29,7 @@ export const PANEL_KINDS: PanelKind[] = [
   "keys",
   "files",
   "commands",
+  "todo",
 ];
 
 export type PanelState = {
@@ -45,6 +47,7 @@ const PANEL_TITLES: Record<PanelKind, string> = {
   keys: "Keys",
   files: "Files",
   commands: "Commands",
+  todo: "Tasks",
 };
 
 // The `/` palette: the slash commands the engine actually answers (server
@@ -100,6 +103,7 @@ const KEY_ROWS: string[] = [
   "Ctrl+R sessions",
   "Ctrl+M memory",
   "Ctrl+I identity",
+  "Ctrl+T tasks",
   "Ctrl+P keys (cycle)",
   "? shortcuts (empty draft)",
   "! command   run a shell command",
@@ -135,6 +139,8 @@ export function panelRequest(kind: PanelKind): WireRequest | null {
       return { t: "slash", command: "replay", args: "--summary" };
     case "files":
       return { t: "slash", command: "files", args: "" };
+    case "todo":
+      return { t: "slash", command: "todo", args: "list" };
     case "keys":
     case "commands":
       return null;

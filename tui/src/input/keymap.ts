@@ -126,6 +126,7 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (key.ctrl && key.name === "r") return { type: "open-panel", panel: "sessions" };
   if (key.ctrl && key.name === "m") return { type: "open-panel", panel: "memory" };
   if (key.ctrl && key.name === "i") return { type: "open-panel", panel: "identity" };
+  if (key.ctrl && key.name === "t") return { type: "open-panel", panel: "todo" };
   if (key.ctrl && key.name === "p") {
     return ctx.overlay === "keys" ? { type: "cycle-picker" } : { type: "open-panel", panel: "keys" };
   }
@@ -176,6 +177,7 @@ export const HINT_BINDINGS: Array<{
   { hint: "Ctrl+R sessions", raw: "\x12", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+M memory", raw: "\x1b[109;5u", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+I identity", raw: "\x1b[105;5u", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
+  { hint: "Ctrl+T tasks", raw: "\x14", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+P keys", raw: "\x10", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "? shortcuts", raw: "?", ctx: { overlay: null, dockOpen: false, draftEmpty: true }, expect: "open-panel" },
   { hint: "Tab full diff", raw: "\t", ctx: { overlay: null, dockOpen: true }, expect: "dock-tab" },

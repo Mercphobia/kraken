@@ -115,6 +115,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
       keys: closedPanel("keys"),
       files: closedPanel("files"),
       commands: closedPanel("commands"),
+      todo: closedPanel("todo"),
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),
