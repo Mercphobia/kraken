@@ -338,7 +338,7 @@ where type stripping needs `--experimental-strip-types` until 22.18; the
 launcher reads `node --version` and adds the flag (or refuses with the exact
 upgrade line) instead of failing on the first `.ts` import.
 
-Themes: `KRAKEN_THEME=ungu|laut|api|toxic|pink` (default ungu). Aliases
+Themes: `KRAKEN_THEME=toxic|ungu|laut|api|pink` (default toxic). Aliases
 `purple`, `ocean`, `ember`, `forest` still work. Each theme carries its own
 six-line mascot gradient plus matching accent colors.
 `kraken setup` uses the same mascot and honours `KRAKEN_THEME`.

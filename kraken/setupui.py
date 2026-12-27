@@ -610,9 +610,9 @@ _SETUP_ALIASES = {"purple": "ungu", "ocean": "laut", "ember": "api", "forest": "
 
 
 def _style(text: str, style: str) -> str:
-    name = os.environ.get("KRAKEN_THEME", "ungu").strip().lower()
+    name = os.environ.get("KRAKEN_THEME", "toxic").strip().lower()
     name = _SETUP_ALIASES.get(name, name)
-    accent, mascot_colors = _SETUP_THEMES.get(name, _SETUP_THEMES["ungu"])
+    accent, mascot_colors = _SETUP_THEMES.get(name, _SETUP_THEMES["toxic"])
     codes = {
         "dim": "\x1b[2;38;5;245m",
         "title": f"\x1b[1;38;5;{accent}m",

@@ -364,7 +364,7 @@ const dispatch = (event: UiEvent | WireEvent) => {
 }
 
 async function main(): Promise<number> {
-  setTheme(process.env.KRAKEN_THEME ?? "ungu");
+  setTheme(process.env.KRAKEN_THEME ?? "toxic");
   const argv = process.argv.slice(2);
   const sep = argv.indexOf("--");
   // The engine command is always supplied by the launcher: this client is
