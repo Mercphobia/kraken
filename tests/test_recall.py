@@ -90,6 +90,18 @@ def test_search_requires_every_term_in_any_order(tmp_path: Path) -> None:
     assert search(tmp_path, "alpha missing", clock=CLOCK) == []
 
 
+def test_rank_prefers_a_repeated_short_hit(tmp_path: Path) -> None:
+    older = _journal(tmp_path, "001A00000000000000000000001")
+    older.append("turn.start", {"turn": "t1", "parent_turn": None, "prompt": "alpha alpha alpha alpha alpha"})
+    newer = _journal(tmp_path, "001A00000000000000000000002")
+    newer.append("turn.start", {"turn": "t2", "parent_turn": None, "prompt": "alpha " + "filler " * 50})
+
+    newest = search(tmp_path, "alpha", clock=CLOCK)
+    assert newest[0].session == "001A00000000000000000000002"
+    ranked = search(tmp_path, "alpha", clock=CLOCK, rank=True)
+    assert ranked[0].session == "001A00000000000000000000001"
+
+
 def test_fts_cache_refreshes_when_a_journal_grows(tmp_path: Path) -> None:
     journal = _journal(tmp_path, "s1")
     journal.append("turn.start", {"turn": "t1", "parent_turn": None, "prompt": "parser one"})

@@ -312,6 +312,7 @@ RECALL_SCHEMA: dict[str, object] = {
         "query": {"type": "string", "description": "Words to look for (case-insensitive substring)"},
         "session": {"type": "string", "description": "Search only this session id"},
         "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many hits"},
+        "rank": {"type": "boolean", "description": "Rank by relevance (BM25) instead of newest first"},
     },
     "required": ["query"],
     "additionalProperties": False,

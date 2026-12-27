@@ -16,6 +16,7 @@ convenience, not a verification.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -91,7 +92,38 @@ def _ordered(hits: list[Hit], limit: int) -> list[Hit]:
     return ordered[: max(1, limit)]
 
 
-def _scan(root: Path, ids: list[str], terms: list[str], clock: Clock, limit: int) -> list[Hit]:
+def _ranked(hits: list[Hit], terms: list[str], query: str, limit: int) -> list[Hit]:
+    """BM25-style relevance: rarer terms, repeated terms, and short hits win."""
+    if not hits:
+        return []
+    total = len(hits)
+    average = sum(max(1, len(hit.text.split())) for hit in hits) / total
+    k1, b = 1.5, 0.75
+    lowered = [hit.text.lower() for hit in hits]
+    scores: list[float] = []
+    for index, text in enumerate(lowered):
+        length = max(1, len(text.split()))
+        score = 0.0
+        for term in terms:
+            tf = text.count(term)
+            if tf == 0:
+                continue
+            df = sum(1 for other in lowered if term in other)
+            idf = math.log(1 + (total - df + 0.5) / (df + 0.5))
+            score += idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * length / average))
+        if query in text:
+            score *= 1.25
+        scores.append(score)
+    order = sorted(range(total), key=lambda i: -scores[i])
+    order = sorted(order, key=lambda i: hits[i].session, reverse=True)
+    # A second stable pass puts score first while keeping newest-first ties.
+    order = sorted(order, key=lambda i: -scores[i])
+    return [hits[i] for i in order[: max(1, limit)]]
+
+
+def _scan(
+    root: Path, ids: list[str], terms: list[str], clock: Clock, limit: int, exhaustive: bool = False
+) -> list[Hit]:
     hits: list[Hit] = []
     for session_id in ids:
         path = root / f"{session_id}.ndjson"
@@ -111,7 +143,7 @@ def _scan(root: Path, ids: list[str], terms: list[str], clock: Clock, limit: int
             hits.append(
                 Hit(session=session_id, kind=record.kind, seq=record.seq, time=record.time, text=text)
             )
-            if len(hits) >= max(1, limit):
+            if not exhaustive and len(hits) >= max(1, limit):
                 return hits
     return hits
 
@@ -165,6 +197,7 @@ def _sync(conn: sqlite3.Connection, root: Path, ids: list[str], clock: Clock) ->
 def _search_fts(
     home: Path, root: Path, ids: list[str], terms: list[str], clock: Clock, limit: int
 ) -> list[Hit]:
+    """All FTS hits, ordered (the caller ranks or limits them)."""
     database = Path(home) / "recall.sqlite"
     with sqlite3.connect(database) as conn:
         _sync(conn, root, ids, clock)
@@ -173,11 +206,10 @@ def _search_fts(
             "SELECT session, kind, seq, time, text FROM recall_fts WHERE recall_fts MATCH ?",
             (expression,),
         ).fetchall()
-    hits = [
+    return [
         Hit(session=str(row[0]), kind=str(row[1]), seq=int(row[2]), time=str(row[3]), text=str(row[4]))
         for row in rows
     ]
-    return _ordered(hits, limit)
 
 
 def search(
@@ -187,8 +219,9 @@ def search(
     clock: Clock,
     session: str | None = None,
     limit: int = MAX_HITS,
+    rank: bool = False,
 ) -> list[Hit]:
-    """Every record whose text contains every query term, case-insensitive, newest first."""
+    """Records containing every query term; newest first unless ``rank`` is on."""
     needle = query.strip().lower()
     terms = [term for term in needle.split() if term]
     if not terms:
@@ -199,10 +232,14 @@ def search(
     ids = _session_ids(root, session)
     if not ids:
         return []
+    exhaustive = rank
     if any(len(term) < 3 for term in terms):
-        return _scan(root, ids, terms, clock, limit)
-    try:
-        return _search_fts(Path(home), root, ids, terms, clock, limit)
-    except sqlite3.Error:
-        # No FTS5 build or a locked cache: the scan gives the same answer.
-        return _scan(root, ids, terms, clock, limit)
+        hits = _scan(root, ids, terms, clock, limit, exhaustive=exhaustive)
+    else:
+        try:
+            hits = _search_fts(Path(home), root, ids, terms, clock, limit)
+        except sqlite3.Error:
+            hits = _scan(root, ids, terms, clock, limit, exhaustive=exhaustive)
+    if rank:
+        return _ranked(hits, terms, needle, limit)
+    return _ordered(hits, limit)

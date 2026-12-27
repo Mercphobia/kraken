@@ -1340,26 +1340,26 @@ class StdioServer:
         if command == "recall":
             from kraken.recall import search
 
-            positionals, _ = _flags(args)
+            positionals, flags = _flags(args)
             query = " ".join(positionals)
             if query == "":
                 self.emit(wire.slash_result(False, 2, stderr="recall: give a query"))
                 return
             home = self.home if self.home is not None else Path(".")
-            hits = search(home, query, clock=SystemClock())
+            hits = search(home, query, clock=SystemClock(), rank="rank" in flags)
             stdout = "\n".join(hit.line() for hit in hits) if hits else "no matches in past sessions"
             self.emit(wire.slash_result(True, 0, stdout=stdout))
             return
         if command == "find":
             from kraken.recall import search
 
-            positionals, _ = _flags(args)
+            positionals, flags = _flags(args)
             query = " ".join(positionals)
             if query == "":
                 self.emit(wire.slash_result(False, 2, stderr="find: give a query"))
                 return
             home = self.home if self.home is not None else Path(".")
-            hits = search(home, query, clock=SystemClock(), session=self.session)
+            hits = search(home, query, clock=SystemClock(), session=self.session, rank="rank" in flags)
             stdout = "\n".join(hit.line() for hit in hits) if hits else "no matches in this session"
             self.emit(wire.slash_result(True, 0, stdout=stdout))
             return

@@ -168,6 +168,7 @@ def _recall(home: Path, args: dict[str, object]) -> ToolResult:
         clock=SystemClock(),
         session=str(session) if isinstance(session, str) and session else None,
         limit=int(limit) if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0 else MAX_HITS,
+        rank=args.get("rank") is True,
     )
     if not hits:
         return ok("no matches in past sessions")
