@@ -557,6 +557,10 @@ def build_parser() -> argparse.ArgumentParser:
     plugins.add_argument("--json", action="store_true")
     plugins.set_defaults(func=run_plugins)
 
+    mcp_serve = sub.add_parser("mcp-serve", help="serve Kraken tools over MCP on stdio")
+    mcp_serve.add_argument("--cwd", default=None, help="workspace directory for tool calls")
+    mcp_serve.set_defaults(func=run_mcp_serve)
+
     auth = sub.add_parser("auth", help="oauth device-code login, status, logout")
     auth.add_argument("action", choices=["login", "status", "logout"])
     auth.add_argument("name", nargs="?", default=None, help="oauth provider (nous, muse, kiro)")
@@ -875,6 +879,18 @@ def run_worktree(args) -> int:
         print(f"worktree: {error}", file=sys.stderr)
         return EXIT_FAILED
     return EXIT_BAD_CALL
+
+
+def run_mcp_serve(args) -> int:
+    """`kraken mcp-serve` exposes the tool catalog over MCP on stdin/stdout."""
+    from kraken.mcpserver import serve
+
+    return serve(
+        sys.stdin,
+        sys.stdout,
+        home=_home(args),
+        cwd=Path(args.cwd) if args.cwd else Path.cwd(),
+    )
 
 
 def run_plugins(args) -> int:
