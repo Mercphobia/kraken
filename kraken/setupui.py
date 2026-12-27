@@ -50,17 +50,23 @@ UNICODE = {
     "tl": "╭", "tr": "╮", "bl": "╰", "br": "╯", "h": "─", "v": "│",
     "mark": "▸", "check": "✓", "dot": "·", "arrow": "→", "key_off": "○",
     "key_on": "●",
-    "mascot1": "  ▄▄▄▄▄  ",
-    "mascot2": "▐███████▌",
-    "mascot3": "▝█▘█▘█▘█▘",
+    "mascot1": "    ▄██████▄",
+    "mascot2": "  ▄██████████▄",
+    "mascot3": "  ███  ██  ███",
+    "mascot4": "  ▀██████████▀",
+    "mascot5": " ▄█▀██▀██▀██▀█▄",
+    "mascot6": " ▀ ▄█ █▀▀█ █▄ ▀",
 }
 ASCII = {
     "tl": "+", "tr": "+", "bl": "+", "br": "+", "h": "-", "v": "|",
     "mark": ">", "check": "*", "dot": ".", "arrow": "->", "key_off": "o",
     "key_on": "@",
-    "mascot1": " [####]  ",
-    "mascot2": "########.",
-    "mascot3": "  .. ..  ",
+    "mascot1": "  [####]  ",
+    "mascot2": "##########",
+    "mascot3": "## ##  ##",
+    "mascot4": "##########",
+    "mascot5": "# # ## # #",
+    "mascot6": " #  # ## #",
 }
 
 
@@ -346,8 +352,8 @@ class Wizard:
         bar(g["tl"], g["tr"])
         show_mascot = inner >= 56 and height >= 24
         if show_mascot:
-            for line in (g["mascot1"], g["mascot2"], g["mascot3"]):
-                row(line, "mascot")
+            for index in range(1, 7):
+                row(g[f"mascot{index}"], f"mascot{index}")
         row("KRAKEN SETUP", "title")
         bar("├", "┤")
 
@@ -363,7 +369,7 @@ class Wizard:
         row("", "")
 
         if self.step == STEP_PROVIDER:
-            self._render_provider(row, inner, height - (3 if show_mascot else 0), g)
+            self._render_provider(row, inner, height - (6 if show_mascot else 0), g)
         elif self.step == STEP_URL:
             self._render_url(row)
         elif self.step == STEP_MODEL:
@@ -593,16 +599,30 @@ def read_key(stream, timeout: float | None = None) -> str:
             buffer += os.read(fd, 1)
 
 
+_SETUP_THEMES: dict[str, tuple[int, list[int]]] = {
+    "ungu": (183, [129, 135, 141, 147, 141, 135]),
+    "laut": (75, [21, 27, 33, 39, 45, 51]),
+    "api": (209, [196, 202, 208, 214, 220, 226]),
+    "toxic": (114, [22, 28, 34, 40, 46, 82]),
+    "pink": (212, [161, 162, 198, 205, 212, 219]),
+}
+_SETUP_ALIASES = {"purple": "ungu", "ocean": "laut", "ember": "api", "forest": "toxic"}
+
+
 def _style(text: str, style: str) -> str:
+    name = os.environ.get("KRAKEN_THEME", "ungu").strip().lower()
+    name = _SETUP_ALIASES.get(name, name)
+    accent, mascot_colors = _SETUP_THEMES.get(name, _SETUP_THEMES["ungu"])
     codes = {
         "dim": "\x1b[2;38;5;245m",
-        "title": "\x1b[1;38;5;183m",
+        "title": f"\x1b[1;38;5;{accent}m",
         "sel": "\x1b[1;38;5;255;48;5;239m",
-        "accent": "\x1b[38;5;183m",
-        "mascot": "\x1b[1;38;5;141m",
+        "accent": f"\x1b[38;5;{accent}m",
         "ok": "\x1b[38;5;114m",
         "err": "\x1b[38;5;203m",
     }
+    for index in range(1, 7):
+        codes[f"mascot{index}"] = f"\x1b[1;38;5;{mascot_colors[index - 1]}m"
     code = codes.get(style, "")
     return f"{code}{text}\x1b[0m" if code else text
 

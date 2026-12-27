@@ -156,10 +156,17 @@ test("a summary that already names the tool is not prefixed twice", () => {
 test("the welcome block opens with the mascot and shows the model", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "ready", version: "0.1.0", model: "echo", session: "s1" }, UNICODE_GLYPHS);
-  assert.deepEqual(t.lines.slice(0, 3).map((line) => line.role), ["mascot", "mascot", "mascot"]);
-  assert.equal(t.lines[3].role, "title");
-  assert.equal(t.lines[3].text, "\u273b Kraken \u00b7 echo");
-  assert.ok(t.lines[4].text.includes("kraken v0.1.0"));
+  assert.deepEqual(t.lines.slice(0, 6).map((line) => line.role), [
+    "mascot1",
+    "mascot2",
+    "mascot3",
+    "mascot4",
+    "mascot5",
+    "mascot6",
+  ]);
+  assert.equal(t.lines[6].role, "title");
+  assert.equal(t.lines[6].text, "\u273b Kraken \u00b7 echo");
+  assert.ok(t.lines[7].text.includes("kraken v0.1.0"));
 });
 
 test("fenced code blocks carry their language for syntax highlighting", () => {

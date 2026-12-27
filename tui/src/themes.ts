@@ -24,7 +24,12 @@ export type Role =
   | "tool"
   | "toolError"
   | "working"
-  | "mascot"
+  | "mascot1"
+  | "mascot2"
+  | "mascot3"
+  | "mascot4"
+  | "mascot5"
+  | "mascot6"
   | "userLine"
   | "code"
   | "syntaxKeyword"
@@ -37,16 +42,24 @@ export type Role =
   | "statusBar"
   | "selected";
 
-export type ThemeName = "purple" | "ocean" | "ember" | "forest";
+export type ThemeName = "ungu" | "laut" | "api" | "toxic" | "pink";
 
-export const THEME_NAMES: ThemeName[] = ["purple", "ocean", "ember", "forest"];
+export const THEME_NAMES: ThemeName[] = ["ungu", "laut", "api", "toxic", "pink"];
 
-let currentTheme: ThemeName = "purple";
+const THEME_ALIASES: Record<string, ThemeName> = {
+  purple: "ungu",
+  ocean: "laut",
+  ember: "api",
+  forest: "toxic",
+};
+
+let currentTheme: ThemeName = "ungu";
 
 export function setTheme(name: string): ThemeName {
   const lowered = name.trim().toLowerCase();
-  if ((THEME_NAMES as string[]).includes(lowered)) {
-    currentTheme = lowered as ThemeName;
+  const resolved = THEME_ALIASES[lowered] ?? lowered;
+  if ((THEME_NAMES as string[]).includes(resolved)) {
+    currentTheme = resolved as ThemeName;
   }
   return currentTheme;
 }
@@ -78,7 +91,12 @@ const BASE: Record<Role, Style> = {
   tool: { fg: 252, bg: 236 },
   toolError: { fg: 203, bg: 236 },
   working: { fg: 245, dim: true, italic: true },
-  mascot: { fg: 141, bold: true },
+  mascot1: { fg: 129, bold: true },
+  mascot2: { fg: 135, bold: true },
+  mascot3: { fg: 141, bold: true },
+  mascot4: { fg: 147, bold: true },
+  mascot5: { fg: 141, bold: true },
+  mascot6: { fg: 135, bold: true },
   // The user's prompt in the transcript: bold, no band -- the "> " mark and
   // weight carry it the way Claude Code's transcript does.
   userLine: { fg: 255, bold: true },
@@ -94,31 +112,52 @@ const BASE: Record<Role, Style> = {
   selected: { fg: 255, bg: 239, bold: true },
 };
 
+function mascot(colors: number[]): Partial<Record<Role, Style>> {
+  return {
+    mascot1: { fg: colors[0], bold: true },
+    mascot2: { fg: colors[1], bold: true },
+    mascot3: { fg: colors[2], bold: true },
+    mascot4: { fg: colors[3], bold: true },
+    mascot5: { fg: colors[4], bold: true },
+    mascot6: { fg: colors[5], bold: true },
+  };
+}
+
 const THEMES: Record<ThemeName, Partial<Record<Role, Style>>> = {
-  purple: {},
-  ocean: {
-    accent: { fg: 117 },
-    title: { fg: 117, bold: true },
-    prompt: { fg: 117, bold: true },
-    section: { fg: 183, bold: true },
-    mascot: { fg: 117, bold: true },
-    selected: { fg: 255, bg: 24, bold: true },
+  ungu: {
+    ...mascot([129, 135, 141, 147, 141, 135]),
   },
-  ember: {
+  laut: {
+    accent: { fg: 75 },
+    title: { fg: 75, bold: true },
+    prompt: { fg: 75, bold: true },
+    section: { fg: 183, bold: true },
+    selected: { fg: 255, bg: 24, bold: true },
+    ...mascot([21, 27, 33, 39, 45, 51]),
+  },
+  api: {
     accent: { fg: 209 },
     title: { fg: 209, bold: true },
     prompt: { fg: 209, bold: true },
     section: { fg: 117, bold: true },
-    mascot: { fg: 209, bold: true },
     selected: { fg: 255, bg: 239, bold: true },
+    ...mascot([196, 202, 208, 214, 220, 226]),
   },
-  forest: {
+  toxic: {
     accent: { fg: 114 },
     title: { fg: 114, bold: true },
     prompt: { fg: 114, bold: true },
     section: { fg: 183, bold: true },
-    mascot: { fg: 114, bold: true },
     selected: { fg: 255, bg: 239, bold: true },
+    ...mascot([22, 28, 34, 40, 46, 82]),
+  },
+  pink: {
+    accent: { fg: 212 },
+    title: { fg: 212, bold: true },
+    prompt: { fg: 212, bold: true },
+    section: { fg: 183, bold: true },
+    selected: { fg: 255, bg: 239, bold: true },
+    ...mascot([161, 162, 198, 205, 212, 219]),
   },
 };
 

@@ -42,6 +42,12 @@ const roles: Role[] = [
   "syntaxOperator",
   "statusBar",
   "selected",
+  "mascot1",
+  "mascot2",
+  "mascot3",
+  "mascot4",
+  "mascot5",
+  "mascot6",
 ];
 
 test("every role resolves at every color depth", () => {
@@ -81,18 +87,26 @@ test("title and prompt share the accent hue; warn has its own", () => {
   assert.notEqual(styleFor("warn", caps(256)).fg, styleFor("error", caps(256)).fg);
 });
 
-test("theme presets switch the accent consistently and unknown names stay put", () => {
-  for (const [name, hue] of [
-    ["purple", 183],
-    ["ocean", 117],
-    ["ember", 209],
-    ["forest", 114],
-  ] as const) {
+test("theme presets switch the accent and mascot gradient consistently", () => {
+  const themes = [
+    ["ungu", 183, [129, 135, 141, 147, 141, 135]],
+    ["laut", 75, [21, 27, 33, 39, 45, 51]],
+    ["api", 209, [196, 202, 208, 214, 220, 226]],
+    ["toxic", 114, [22, 28, 34, 40, 46, 82]],
+    ["pink", 212, [161, 162, 198, 205, 212, 219]],
+  ] as const;
+  for (const [name, hue, gradient] of themes) {
     assert.equal(setTheme(name), name);
     assert.equal(styleFor("accent", caps(256)).fg, hue);
     assert.equal(styleFor("title", caps(256)).fg, hue);
     assert.equal(styleFor("prompt", caps(256)).fg, hue);
+    for (let index = 0; index < gradient.length; index++) {
+      const role = `mascot${index + 1}` as Role;
+      assert.equal(styleFor(role, caps(256)).fg, gradient[index]);
+    }
   }
-  assert.equal(setTheme("not-a-theme"), "forest");
-  assert.equal(setTheme("purple"), "purple");
+  assert.equal(setTheme("purple"), "ungu");
+  assert.equal(setTheme("ocean"), "laut");
+  assert.equal(setTheme("not-a-theme"), "laut");
+  assert.equal(setTheme("ungu"), "ungu");
 });

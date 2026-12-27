@@ -105,8 +105,19 @@ export function applyEvent(
       }
       const keys = ["/ commands", "@ files", "! shell", "ctrl+p keys", "esc cancels"];
       const model = event.model !== "" ? event.model : "no model";
+      const mascotRoles: Role[] = [
+        "mascot1",
+        "mascot2",
+        "mascot3",
+        "mascot4",
+        "mascot5",
+        "mascot6",
+      ];
       const lines: Line[] = [
-        ...glyphs.logo.map((text) => ({ text, role: "mascot" as const })),
+        ...glyphs.logo.map((text, index) => ({
+          text,
+          role: mascotRoles[index] ?? "mascot1",
+        })),
         { text: `${glyphs.welcomeMark}Kraken${sep}${model}`, role: "title" },
         { text: `  ${facts.join(sep)}`, role: "dim" },
         { text: `  ${keys.join(sep)}`, role: "dim" },
