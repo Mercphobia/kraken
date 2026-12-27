@@ -58,10 +58,10 @@ function pushAnswer(transcript: Transcript, text: string, prefix: string): Line[
       if (!inCode) {
         inCode = true;
         language = trimmed.slice(3).trim() || "text";
+        lines.push({ text: `-- ${language}`, role: "dim", prefix: mark });
       } else {
         inCode = false;
       }
-      lines.push({ text: raw, role: "dim", prefix: mark });
       return;
     }
     if (inCode) {

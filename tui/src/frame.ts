@@ -182,8 +182,15 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
   const style = styleFor(line.role, caps);
   if (!line.band) {
     const prefix = line.prefix ?? "";
-    const shown =
-      line.role === "section" ? line.text.replace(/^(\s*)#{1,6}\s+/, "$1") : line.text;
+    let shown = line.text;
+    if (line.role === "section") {
+      shown = shown.replace(/^(\s*)#{1,6}\s+/, "$1");
+    } else if (line.role === "text") {
+      shown = shown
+        .replace(/^(\s*)[-*]\s+/, `$1${caps.unicode ? "\u2022" : "-"} `)
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1");
+    }
     if (prefix !== "") {
       const markRole = PREFIX_ROLE[line.role];
       screen.writeText(0, y, prefix, markRole === undefined ? style : styleFor(markRole, caps));
