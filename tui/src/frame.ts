@@ -257,8 +257,10 @@ function drawOverlayBox(
 function drawWorking(
   screen: ScreenBuffer, y: number, text: string, glyphs: Glyphs, caps: Caps, spinner?: string
 ): void {
-  const label = `${spinner ?? glyphs.spinner} ${text}`;
-  screen.writeText(0, y, label, styleFor("working", caps));
+  const mark = spinner ?? glyphs.spinner;
+  const label = `${mark} ${text}`;
+  screen.writeText(0, y, mark, styleFor("accent", caps));
+  screen.writeText(stringWidth(mark), y, ` ${text}`, styleFor("working", caps));
   const from = stringWidth(label) + 1;
   const rule = styleFor("border", caps);
   for (let x = from; x < screen.width; x++) screen.writeText(x, y, glyphs.rule, rule);
@@ -324,20 +326,22 @@ function drawFooter(screen: ScreenBuffer, y: number, status: string, caps: Caps)
   });
   const marker = "TAINTED";
   const index = status.indexOf(marker);
+  const left = screen.width > 2 ? 1 : 0;
+  const room = Math.max(0, screen.width - left - 1);
   if (index < 0) {
-    screen.writeText(0, y, status, bar);
+    screen.writeText(left, y, status.slice(0, room), bar);
   } else {
     const before = status.slice(0, index);
-    screen.writeText(0, y, before, bar);
-    const x = stringWidth(before);
+    screen.writeText(left, y, before, bar);
+    const x = left + stringWidth(before);
     screen.writeText(x, y, marker, withBar(styleFor("warn", caps)));
     screen.writeText(x + marker.length, y, status.slice(index + marker.length), bar);
   }
   // The Claude Code footer hint, right-aligned, only when the status text left
   // room for it: a narrow phone footer keeps its facts and loses the hint.
   const hint = "? for shortcuts";
-  const hintX = caps.width - hint.length - 1;
-  if (caps.width >= 60 && hintX >= stringWidth(status) + 2) {
+  const hintX = caps.width - hint.length - 2;
+  if (caps.width >= 60 && hintX >= left + stringWidth(status) + 2) {
     screen.writeText(hintX, y, hint, withBar(styleFor("dim", caps)));
   }
 }

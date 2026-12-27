@@ -86,7 +86,7 @@ test("the footer is the last row and the editor sits above it", () => {
   assert.equal(frame.line(3).trimEnd(), ">");
   // caps is 20 columns wide here: the shortcut hint only appears when there
   // is room beside the status text (see the wide-footer test below).
-  assert.equal(frame.line(4).trimEnd(), "TAINTED");
+  assert.equal(frame.line(4).trimEnd(), " TAINTED");
 });
 
 test("a wide footer shows the shortcut hint on the right", () => {
@@ -95,7 +95,7 @@ test("a wide footer shows the shortcut hint on the right", () => {
     { lines: [], input: "", cursor: 0, status: "approval: ask", glyphs: ASCII_GLYPHS },
     wide,
   );
-  const footer = frame.line(4).trimEnd();
+  const footer = frame.line(4).trim();
   assert.ok(footer.startsWith("approval: ask"), footer);
   assert.ok(footer.endsWith("? for shortcuts"), footer);
 });
