@@ -172,11 +172,13 @@ test("the welcome block opens with the mascot and shows the model", () => {
     "mascot5",
     "mascot6",
   ]);
-  assert.equal(t.lines[7].role, "title");
-  assert.equal(t.lines[7].text, "\u273b Kraken \u00b7 echo");
-  assert.ok(t.lines[8].text.includes("kraken v0.1.0"));
-  assert.ok(t.lines[9].text.includes("approval:"));
-  assert.ok(t.lines[10].text.includes("/ commands"));
+  assert.equal(t.lines[7].text, "");
+  assert.equal(t.lines[8].role, "title");
+  assert.equal(t.lines[8].text, "\u273b Kraken \u00b7 echo");
+  assert.ok(t.lines[9].text.includes("kraken v0.1.0"));
+  assert.ok(t.lines[10].text.includes("approval:"));
+  assert.ok(t.lines[11].text.includes("/ commands"));
+  assert.equal(t.lines[13].role, "border");
 });
 
 test("fenced code blocks carry their language for syntax highlighting", () => {

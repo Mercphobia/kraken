@@ -25,6 +25,7 @@ export type Line = {
   prefix?: string;
   code?: string;
   align?: "center";
+  hero?: boolean;
 };
 
 export type Transcript = { lines: Line[]; streaming: string };
@@ -128,27 +129,46 @@ export function applyEvent(
       const logoLines: Line[] =
         glyphs.logo.length > 0
           ? [
-              { text: "", role: "dim", align: "center" as const },
+              { text: "", role: "dim", align: "center" as const, hero: true },
               ...glyphs.logo.map((text, index) => ({
                 text,
                 role: mascotRoles[index] ?? "mascot1",
                 align: "center" as const,
+                hero: true,
               })),
+              { text: "", role: "dim", align: "center" as const, hero: true },
             ]
           : [];
       const lines: Line[] = [
         ...logoLines,
-        { text: `${glyphs.welcomeMark}Kraken${sep}${model}`, role: "title", align: "center" },
+        {
+          text: `${glyphs.welcomeMark}Kraken${sep}${model}`,
+          role: "title",
+          align: "center",
+          hero: true,
+        },
         ...factGroups.map((group): Line => ({
           text: group.join(sep),
           role: "dim",
           align: "center",
+          hero: true,
         })),
         ...keyGroups.map((group): Line => ({
           text: group.join(sep),
           role: "dim",
           align: "center",
+          hero: true,
         })),
+        ...(glyphs.logo.length > 0
+          ? [
+              {
+                text: glyphs.rule.repeat(25),
+                role: "border" as const,
+                align: "center" as const,
+                hero: true,
+              },
+            ]
+          : []),
       ];
       return { ...transcript, lines: [...transcript.lines, ...lines] };
     }

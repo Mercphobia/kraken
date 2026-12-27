@@ -140,8 +140,14 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
       : [];
     const tail = [...wrapped(frame.lines, caps.width), ...streaming];
     const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
+    const heroOnly =
+      frame.lines.length > 0 && frame.lines.every((line) => line.hero === true);
+    const offset =
+      heroOnly && transcriptRows > visible.length
+        ? Math.floor((transcriptRows - visible.length) / 2)
+        : 0;
     visible.forEach((line, i) => {
-      drawLine(screen, top + i, line, caps);
+      drawLine(screen, top + offset + i, line, caps);
     });
     dockLines.forEach((line, i) => {
       drawLine(screen, top + transcriptRows + i, line, caps);
@@ -388,6 +394,7 @@ export function wrapped(lines: Line[], width: number): Line[] {
       continue;
     }
     const centered = line.align !== undefined ? { align: line.align } : {};
+    const hero = line.hero ? { hero: true } : {};
     if (line.band) {
       const { rows } = wrap(line.text, Math.max(1, width - 2));
       for (const text of rows) out.push({ text, role: line.role, band: true });
@@ -409,7 +416,7 @@ export function wrapped(lines: Line[], width: number): Line[] {
       continue;
     }
     const { rows } = wrap(line.text, width);
-    for (const text of rows) out.push({ text, role: line.role, ...centered });
+    for (const text of rows) out.push({ text, role: line.role, ...centered, ...hero });
   }
   return out;
 }
