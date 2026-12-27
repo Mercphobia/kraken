@@ -140,14 +140,8 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
       : [];
     const tail = [...wrapped(frame.lines, caps.width), ...streaming];
     const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
-    const heroOnly =
-      frame.lines.length > 0 && frame.lines.every((line) => line.hero === true);
-    const offset =
-      heroOnly && transcriptRows > visible.length
-        ? Math.floor((transcriptRows - visible.length) / 2)
-        : 0;
     visible.forEach((line, i) => {
-      drawLine(screen, top + offset + i, line, caps);
+      drawLine(screen, top + i, line, caps);
     });
     dockLines.forEach((line, i) => {
       drawLine(screen, top + transcriptRows + i, line, caps);
