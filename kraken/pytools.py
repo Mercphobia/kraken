@@ -94,8 +94,10 @@ def _memory(home: Path, args: dict[str, object]) -> ToolResult:
 
 
 def _skill_view(home: Path, args: dict[str, object]) -> ToolResult:
+    from kraken.skills import SKILL_STANDARD
+
     skill = SkillStore(home / "skills").view(str(args.get("name", "")))
-    return ok(f"{skill.description}\n\n{skill.body}")
+    return ok(f"{skill.description}\n\n{SKILL_STANDARD}\n{skill.body}")
 
 
 def _skill_manage(home: Path, args: dict[str, object]) -> ToolResult:
@@ -135,6 +137,39 @@ def _web_extract(home: Path, args: dict[str, object]) -> ToolResult:
 
 def _fetch(home: Path, args: dict[str, object]) -> ToolResult:
     return ok(fetch_url(str(args.get("url", ""))))
+
+
+def _http(home: Path, args: dict[str, object]) -> ToolResult:
+    from kraken.web import http_request
+
+    raw_headers = args.get("headers")
+    if raw_headers is not None:
+        if not isinstance(raw_headers, dict) or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in raw_headers.items()
+        ):
+            raise ValueError("http: headers must be an object of strings")
+        headers = {str(key): str(value) for key, value in raw_headers.items()}
+    else:
+        headers = {}
+    body = args.get("body")
+    if body is not None and not isinstance(body, str):
+        raise ValueError("http: body must be a string")
+    timeout = args.get("timeout_s", 15)
+    response = http_request(
+        str(args.get("url", "")),
+        method=str(args.get("method", "GET")),
+        headers=headers,
+        body=body if isinstance(body, str) else None,
+        timeout_s=float(timeout) if isinstance(timeout, (int, float)) else 15.0,
+    )
+    header_rows = "\n".join(f"{key}: {value}" for key, value in response.headers.items())
+    text = f"HTTP {response.status} {response.reason}"
+    if header_rows:
+        text += f"\n{header_rows}"
+    if response.body:
+        text += f"\n\n{response.body}"
+    return ok(text, {"status": response.status})
 
 
 def _todo(home: Path, args: dict[str, object]) -> ToolResult:
@@ -369,6 +404,44 @@ def _apply_patch(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
     return ok(f"apply_patch: changed {len(changed)} file(s): {names}")
 
 
+def _sqlite(home: Path, args: dict[str, object], cwd: Path) -> ToolResult:
+    import sqlite3
+
+    raw_path = args.get("path")
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ValueError("sqlite: path is required")
+    path = _resolve_path(cwd, raw_path)
+    query = args.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("sqlite: query is required")
+    raw_params = args.get("params", [])
+    if not isinstance(raw_params, list):
+        raise ValueError("sqlite: params must be a list")
+    params = [item for item in raw_params if isinstance(item, (str, int, float, type(None)))]
+    if len(params) != len(raw_params):
+        raise ValueError("sqlite: params must be strings, numbers, or null")
+    raw_limit = args.get("limit", 200)
+    limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else 200
+    limit = max(1, min(limit, 1000))
+    try:
+        connection = sqlite3.connect(path)
+        try:
+            cursor = connection.execute(query, params)
+            if cursor.description is not None:
+                columns = [str(column[0]) for column in cursor.description]
+                rows = cursor.fetchmany(limit)
+                lines = ["\t".join(columns)]
+                lines.extend("\t".join(str(value) for value in row) for row in rows)
+                return ok("\n".join(lines), {"rows": len(rows)})
+            connection.commit()
+            changed = cursor.rowcount if cursor.rowcount is not None else 0
+            return ok(f"ok ({changed} rows affected)", {"rows": changed})
+        finally:
+            connection.close()
+    except sqlite3.Error as error:
+        raise ValueError(f"sqlite: {error}") from error
+
+
 def _git(cwd: Path, argv: list[str]) -> str:
     done = subprocess.run(
         ["git", "-C", str(cwd), *argv],
@@ -459,6 +532,7 @@ _WORKSPACE_HANDLERS: dict[str, Callable[[Path, dict[str, object], Path], ToolRes
     "git_diff": _git_diff,
     "git_commit": _git_commit,
     "repo_map": _repo_map,
+    "sqlite": _sqlite,
 }
 
 
@@ -470,6 +544,7 @@ _HANDLERS = {
     "web_search": _web_search,
     "web_extract": _web_extract,
     "fetch": _fetch,
+    "http": _http,
     "todo": _todo,
     "cron": _cron,
     "recall": _recall,

@@ -14,6 +14,7 @@ import html
 import re
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Callable
 from urllib.parse import parse_qs, quote_plus, urlparse
@@ -58,6 +59,68 @@ def fetch_url(
     if len(text) > MAX_BODY_CHARS:
         return text[:MAX_BODY_CHARS] + "\n[truncated]"
     return text
+
+
+@dataclass(frozen=True)
+class HttpResponse:
+    status: int
+    reason: str
+    headers: dict[str, str]
+    body: str
+
+
+def _read_response(response: urllib.response.addinfourl) -> HttpResponse:
+    raw = response.read()
+    text = raw.decode("utf-8", errors="replace")
+    if len(text) > MAX_BODY_CHARS:
+        text = text[:MAX_BODY_CHARS] + "\n[truncated]"
+    headers = {str(key): str(value) for key, value in response.headers.items()}
+    return HttpResponse(
+        status=int(getattr(response, "status", 200)),
+        reason=str(getattr(response, "reason", "OK")),
+        headers=headers,
+        body=text,
+    )
+
+
+def http_request(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: str | None = None,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+) -> HttpResponse:
+    """One HTTP call with method, headers and body; status kept even on 4xx."""
+    method = method.upper().strip()
+    if not url:
+        raise WebError("net: url is required")
+    data = body.encode("utf-8") if body is not None else None
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers=headers or {},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:
+            return _read_response(response)
+    except urllib.error.HTTPError as error:
+        try:
+            raw = error.read().decode("utf-8", errors="replace")
+        except OSError:
+            raw = ""
+        if len(raw) > MAX_BODY_CHARS:
+            raw = raw[:MAX_BODY_CHARS] + "\n[truncated]"
+        return HttpResponse(
+            status=int(error.code),
+            reason=str(error.reason),
+            headers={str(key): str(value) for key, value in error.headers.items()},
+            body=raw,
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        reason = getattr(error, "reason", error)
+        raise WebError(f"net: {reason} ({url})") from error
 
 
 class _TextExtractor(HTMLParser):

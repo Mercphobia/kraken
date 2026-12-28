@@ -193,6 +193,8 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
             "web_search": {"query": "catalog", "endpoint": f"{base}/search"},
             "web_extract": {"url": f"{base}/page"},
             "fetch": {"url": f"{base}/page"},
+            "http": {"url": f"{base}/page"},
+            "sqlite": {"path": "catalog.sqlite", "query": "select 1 as x"},
             "todo": {"action": "add", "text": "catalog task"},
             "cron": {"action": "add", "schedule": "0 7 * * *", "command": "backup"},
             "process": {"action": "start", "cmd": "true"},

@@ -269,6 +269,43 @@ FETCH_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+HTTP_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "url": {"type": "string", "description": "Request URL"},
+        "method": {
+            "type": "string",
+            "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+            "description": "HTTP method (default GET)",
+        },
+        "headers": {
+            "type": "object",
+            "description": "Request headers",
+            "additionalProperties": {"type": "string"},
+        },
+        "body": {"type": "string", "description": "Request body, UTF-8 encoded"},
+        "timeout_s": {"type": "integer", "minimum": 1, "maximum": 300},
+    },
+    "required": ["url"],
+    "additionalProperties": False,
+}
+
+SQLITE_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "description": "SQLite database path inside the workspace"},
+        "query": {"type": "string", "description": "SQL query or statement"},
+        "params": {
+            "type": "array",
+            "description": "Bind values for ? placeholders",
+            "items": {"type": ["string", "number", "null"]},
+        },
+        "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Max rows returned"},
+    },
+    "required": ["path", "query"],
+    "additionalProperties": False,
+}
+
 TODO_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -640,6 +677,27 @@ CATALOG: tuple[ToolSpec, ...] = (
         impl="python",
         tags=("tier2",),
         taint_origin=True,
+    ),
+    ToolSpec(
+        name="http",
+        description="Send an HTTP request with method, headers and body; status and body returned.",
+        effects=frozenset({"net"}),
+        risk="net",
+        reversible=True,
+        schema=HTTP_SCHEMA,
+        impl="python",
+        tags=("tier2",),
+        taint_origin=True,
+    ),
+    ToolSpec(
+        name="sqlite",
+        description="Run one SQL statement against a workspace SQLite database.",
+        effects=frozenset({"read", "write"}),
+        risk="write",
+        reversible=False,
+        schema=SQLITE_SCHEMA,
+        impl="python",
+        tags=("tier2",),
     ),
     ToolSpec(
         name="todo",

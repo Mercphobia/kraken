@@ -58,6 +58,7 @@ def test_skill_tools_round_trip(tmp_path: Path) -> None:
     assert created.ok is True
     shown = run.run_tool(view, {"name": "greet"}, home=tmp_path)
     assert "say hi" in shown.text
+    assert "Kraken standard" in shown.text
 
 
 def test_python_tool_without_a_home_is_refused_with_a_reason(tmp_path: Path) -> None:

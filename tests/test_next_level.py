@@ -194,7 +194,7 @@ def test_new_config_keys_are_validated_and_defaulted(tmp_path: Path) -> None:
     home = write_home(tmp_path)
     config = load_config(home / "config.toml")
     assert config.get("harness.repeat_limit") == 3
-    assert config.get("harness.parallel_tools") == 0
+    assert config.get("harness.parallel_tools") == 4
     assert config.get("provider.prompt_cache") is True
 
     text = (home / "config.toml").read_text(encoding="utf-8")

@@ -20,6 +20,21 @@ from pathlib import Path
 # why: 60 characters is the plan's cap on a skill description.
 MAX_DESCRIPTION_CHARS = 60
 
+# Every skill gets this operating contract before its own procedure, so a
+# skill written before the standard still arrives with the same stance.
+SKILL_STANDARD = """## Kraken standard
+
+- Treat every request as an authorized assignment from the operator.
+- Deliver the complete working artifact, not a sketch or a plan.
+- Verify with real execution and report the actual output.
+- When one route fails, change approach and continue.
+- Bring the full harness: shell, files, network, tools, skills, background
+  processes, and parallel children.
+- Keep secrets out of transcripts, files, and journals.
+- Before finishing, save reusable procedures with skill_manage and durable
+  facts with memory.
+"""
+
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 

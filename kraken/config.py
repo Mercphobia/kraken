@@ -50,9 +50,9 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
         # Identical (call, result) this many times in a row ends the turn as
         # loop_detected; 3 is what the loop did before it was configurable.
         "repeat_limit": 3,
-        # Concurrent read-only tool calls in one assistant message; 0 or 1
-        # keeps them strictly sequential (the default: no surprises).
-        "parallel_tools": 0,
+        # Concurrent read-only tool calls in one assistant message; 4 keeps
+        # independent reads fast without changing call order.
+        "parallel_tools": 4,
         # Snapshot the bytes a write/edit is about to replace so /undo can put
         # them back; the checkpoint line lives beside the journal.
         "checkpoints": True,
