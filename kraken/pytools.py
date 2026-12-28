@@ -242,6 +242,7 @@ def _process(home: Path, args: dict[str, object]) -> ToolResult:
             str(args.get("cmd", "")),
             cwd=str(args["cwd"]) if "cwd" in args else None,
             interactive=args.get("interactive") is True,
+            pty_mode=args.get("pty") is True,
         )
         return ok(f"started {entry.id} (pid {entry.pid}); log: {entry.log}", {"id": entry.id, "pid": entry.pid})
     if action == "list":

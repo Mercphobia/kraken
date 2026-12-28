@@ -44,6 +44,16 @@ def test_output_lands_in_the_entry_log(tmp_path: Path) -> None:
     assert "hello-log" in Path(entry.log).read_text(encoding="utf-8")
 
 
+def test_pty_process_accepts_input_and_tails_log(tmp_path: Path) -> None:
+    registry = ProcessRegistry(tmp_path)
+    script = "import sys; print('ready', flush=True); line = sys.stdin.readline(); print('got', line.strip(), flush=True)"
+    entry = registry.start(f'"{sys.executable}" -u -c "{script}"', pty_mode=True)
+    assert wait_for(lambda: "ready" in registry.log_tail(entry.id))
+    registry.send(entry.id, "hello")
+    assert wait_for(lambda: registry.status(entry.id).state == "exited")
+    assert "got hello" in registry.log_tail(entry.id)
+
+
 def test_interactive_process_accepts_input_and_tails_log(tmp_path: Path) -> None:
     registry = ProcessRegistry(tmp_path)
     script = "import sys; line = sys.stdin.readline(); print('got', line.strip())"

@@ -393,6 +393,10 @@ PROCESS_SCHEMA: dict[str, object] = {
             "type": "boolean",
             "description": "Give the process a writable stdin pipe for input",
         },
+        "pty": {
+            "type": "boolean",
+            "description": "Run under a pseudo-terminal (implies interactive; for prompts and full-screen tools)",
+        },
         "data": {"type": "string", "description": "Line to send for input"},
         "newline": {"type": "boolean", "description": "Append a newline to input (default true)"},
         "max_bytes": {

@@ -12,8 +12,10 @@ inventing a code.
 from __future__ import annotations
 
 import os
+import pty
 import signal
 import subprocess
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +56,7 @@ class ProcessRegistry:
         self._home = Path(home)
         self._store = Store(self._home / "processes.json")
         self._handles: dict[str, subprocess.Popen[bytes]] = {}
+        self._ptys: dict[str, int] = {}
         self._counter = 0
 
     def _entries(self) -> list[ProcessEntry]:
@@ -76,29 +79,76 @@ class ProcessRegistry:
                 return entry
         raise KeyError(f"process: unknown entry {entry_id!r}")
 
-    def start(self, cmd: str, cwd: str | None = None, *, interactive: bool = False) -> ProcessEntry:
+    def start(
+        self,
+        cmd: str,
+        cwd: str | None = None,
+        *,
+        interactive: bool = False,
+        pty_mode: bool = False,
+    ) -> ProcessEntry:
         self._counter += 1
         entry_id = f"{new_id()}-{self._counter}"
         log_dir = self._home / "process-logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"{entry_id}.log"
-        log_handle = log_path.open("ab")
-        try:
-            process = subprocess.Popen(
-                cmd,
-                shell=True,
-                cwd=cwd,
-                stdin=subprocess.PIPE if interactive else None,
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-        finally:
-            log_handle.close()
+        if pty_mode:
+            master, slave = pty.openpty()
+            try:
+                process = subprocess.Popen(
+                    cmd,
+                    shell=True,
+                    cwd=cwd,
+                    stdin=slave,
+                    stdout=slave,
+                    stderr=slave,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            except Exception:
+                os.close(master)
+                raise
+            finally:
+                os.close(slave)
+            self._ptys[entry_id] = master
+            threading.Thread(
+                target=self._pump_pty, args=(master, log_path), daemon=True
+            ).start()
+        else:
+            log_handle = log_path.open("ab")
+            try:
+                process = subprocess.Popen(
+                    cmd,
+                    shell=True,
+                    cwd=cwd,
+                    stdin=subprocess.PIPE if interactive else None,
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            finally:
+                log_handle.close()
         entry = ProcessEntry(id=entry_id, pid=process.pid, cmd=cmd, log=str(log_path))
         self._handles[entry_id] = process
         self._save([*self._entries(), entry])
         return entry
+
+    @staticmethod
+    def _pump_pty(master: int, log_path: Path) -> None:
+        with log_path.open("ab") as log_handle:
+            while True:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                log_handle.write(chunk)
+                log_handle.flush()
+        try:
+            os.close(master)
+        except OSError:
+            pass
 
     def status(self, entry_id: str) -> ProcessStatus:
         entry = self.get(entry_id)
@@ -115,15 +165,22 @@ class ProcessRegistry:
         return ProcessStatus("running", None)
 
     def send(self, entry_id: str, data: str, *, newline: bool = True) -> None:
-        """Write one line to a process started with interactive=True."""
+        """Write one line to a process started with interactive=True or pty=True."""
         self.get(entry_id)
+        payload = (data + ("\n" if newline else "")).encode("utf-8")
+        master = self._ptys.get(entry_id)
+        if master is not None:
+            try:
+                os.write(master, payload)
+            except OSError as error:
+                raise ValueError(f"process {entry_id!r} pty is closed: {error}") from error
+            return
         handle = self._handles.get(entry_id)
         if handle is None or handle.stdin is None:
             raise ValueError(
                 f"process {entry_id!r} has no writable stdin; start it with interactive=true"
             )
-        payload = data + ("\n" if newline else "")
-        handle.stdin.write(payload.encode("utf-8"))
+        handle.stdin.write(payload)
         handle.stdin.flush()
 
     def log_tail(self, entry_id: str, max_bytes: int = 32_768) -> str:
@@ -154,4 +211,10 @@ class ProcessRegistry:
                 handle.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 handle.kill()
+        master = self._ptys.pop(entry_id, None)
+        if master is not None:
+            try:
+                os.close(master)
+            except OSError:
+                pass
         return entry

@@ -590,7 +590,8 @@ decides confirmation from the declaration, and every call is journaled.
   `cron`, `recall`, `delegate` -- claims with retraction, quota'd cross-session
   memory, on-disk skills, schedules, a read-only search over past sessions'
   journals, and child turns with recorded lineage
-- **Tier 4 (Python):** `process`, `browser` (Chrome DevTools protocol)
+- **Tier 4 (Python):** `process` (background, interactive stdin, PTY),
+  `browser` (Chrome DevTools protocol)
 
 ## Layout
 
