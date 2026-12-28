@@ -89,6 +89,30 @@ test("the footer is the last row and the editor sits above it", () => {
   assert.equal(frame.line(4).trimEnd(), " TAINTED");
 });
 
+test("a wide hero puts the mascot beside the welcome text, like Claude Code", () => {
+  const wide: Caps = { ...caps, width: 80, height: 10 };
+  const hero = [
+    { text: "LOGO", role: "mascot1" as const, hero: true },
+    { text: "Kraken", role: "title" as const, hero: true, align: "center" as const },
+    { text: "----", role: "border" as const, hero: true, align: "center" as const },
+  ];
+  const frame = buildFrame({ lines: hero, input: "", cursor: 0, glyphs: ASCII_GLYPHS }, wide);
+  const rows = Array.from({ length: 6 }, (_, index) => frame.line(index));
+  const both = rows.find((row) => row.includes("LOGO") && row.includes("Kraken"));
+  assert.ok(both !== undefined, rows.join("\n"));
+});
+
+test("a narrow hero keeps the stacked layout", () => {
+  const narrow: Caps = { ...caps, width: 40, height: 10 };
+  const hero = [
+    { text: "LOGO", role: "mascot1" as const, hero: true },
+    { text: "Kraken", role: "title" as const, hero: true, align: "center" as const },
+  ];
+  const frame = buildFrame({ lines: hero, input: "", cursor: 0, glyphs: ASCII_GLYPHS }, narrow);
+  const rows = Array.from({ length: 6 }, (_, index) => frame.line(index));
+  assert.ok(!rows.some((row) => row.includes("LOGO") && row.includes("Kraken")));
+});
+
 test("a wide footer shows the shortcut hint on the right", () => {
   const wide: Caps = { ...caps, width: 80, height: 5 };
   const frame = buildFrame(

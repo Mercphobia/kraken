@@ -140,9 +140,18 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
       : [];
     const tail = [...wrapped(frame.lines, caps.width), ...streaming];
     const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
-    visible.forEach((line, i) => {
-      drawLine(screen, top + i, line, caps);
-    });
+    const heroOnly =
+      frame.lines.length > 0 && frame.lines.every((line) => line.hero === true);
+    const heroDrawn =
+      heroOnly &&
+      !hasText(frame.streaming) &&
+      dockLines.length === 0 &&
+      drawHeroSideBySide(screen, frame.lines, caps, top, transcriptRows);
+    if (!heroDrawn) {
+      visible.forEach((line, i) => {
+        drawLine(screen, top + i, line, caps);
+      });
+    }
     dockLines.forEach((line, i) => {
       drawLine(screen, top + transcriptRows + i, line, caps);
     });
@@ -252,6 +261,50 @@ function drawOverlayBox(
   screen.writeText(0, bottom, glyphs.bl, border);
   for (let x = 1; x < caps.width - 1; x++) screen.writeText(x, bottom, glyphs.rule, border);
   screen.writeText(caps.width - 1, bottom, glyphs.br, border);
+}
+
+// Claude Code opens with the mascot beside its facts, not above them. When
+// the width fits, draw the logo and the text column side by side; narrow
+// terminals keep the stacked centered hero.
+function drawHeroSideBySide(
+  screen: ScreenBuffer,
+  lines: Line[],
+  caps: Caps,
+  top: number,
+  rows: number,
+): boolean {
+  const isMascot = (role: string) => /^mascot[1-6]$/.test(role);
+  const mascots = lines.filter((line) => isMascot(line.role));
+  const right = lines.filter(
+    (line) =>
+      line.hero === true &&
+      line.text !== "" &&
+      !isMascot(line.role) &&
+      line.role !== "border",
+  );
+  if (mascots.length === 0 || right.length === 0) return false;
+  const leftWidth = Math.max(...mascots.map((line) => stringWidth(line.text)));
+  const rightWidth = Math.max(...right.map((line) => stringWidth(line.text)));
+  const gap = 4;
+  const blockWidth = leftWidth + gap + rightWidth;
+  const totalRows = mascots.length + 1;
+  if (caps.width < 56 || blockWidth > caps.width || rows < totalRows) return false;
+  const x0 = Math.max(0, Math.floor((caps.width - blockWidth) / 2));
+  const y0 = top + (rows - totalRows >= 2 ? 1 : 0);
+  mascots.forEach((line, i) => {
+    screen.writeText(x0, y0 + i, line.text, styleFor(line.role, caps));
+  });
+  const rightStart = y0 + Math.max(0, Math.floor((mascots.length - right.length) / 2));
+  right.forEach((line, i) => {
+    screen.writeText(x0 + leftWidth + gap, rightStart + i, line.text, styleFor(line.role, caps));
+  });
+  const rule = lines.find((line) => line.hero === true && line.role === "border" && line.text !== "");
+  if (rule !== undefined) {
+    const ruleText = rule.text.slice(0, blockWidth);
+    const rx = x0 + Math.floor((blockWidth - stringWidth(ruleText)) / 2);
+    screen.writeText(rx, y0 + mascots.length, ruleText, styleFor("border", caps));
+  }
+  return true;
 }
 
 function drawWorking(

@@ -64,7 +64,7 @@ export const UNICODE_GLYPHS: Glyphs = {
   welcomeMark: "\u273b ",
   userMark: "> ",
   blockMark: "\u25cf ",
-  resultMark: "  \u21b3 ",
+  resultMark: "  \u23bf ",
 };
 
 export const ASCII_GLYPHS: Glyphs = {
