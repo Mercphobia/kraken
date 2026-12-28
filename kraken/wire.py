@@ -39,18 +39,25 @@ def event(kind: str, **fields: JSONValue) -> Event:
 
 
 def ready(
-    version: str, model: str, session: str, approval: str = "ask", isolation: str = "none"
+    version: str,
+    model: str,
+    session: str,
+    approval: str = "ask",
+    isolation: str = "none",
+    cwd: str = "",
 ) -> Event:
     """`approval` and `isolation` are what the status line has to show (docs/08):
     a client cannot read the config, so the engine puts the mode on the wire."""
-    return event(
-        "ready",
-        version=version,
-        model=model,
-        session=session,
-        approval=approval,
-        isolation=isolation,
-    )
+    fields: dict[str, str] = {
+        "version": version,
+        "model": model,
+        "session": session,
+        "approval": approval,
+        "isolation": isolation,
+    }
+    if cwd:
+        fields["cwd"] = cwd
+    return event("ready", **fields)
 
 
 def turn_start(turn: str, prompt: str, parent_turn: str | None = None) -> Event:

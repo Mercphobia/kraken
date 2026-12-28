@@ -354,17 +354,13 @@ the section style; the palette keeps those roles readable at 16 and 0 colors.
 Frame layout, top to bottom (Claude Code shape, pi's minimal chrome):
 
 ```
-    ▄██████▄
-  ▄██████████▄
-  ███  ██  ███
-  ▀██████████▀
- ▄█▀██▀██▀██▀█▄
- ▀ ▄█ █▀▀█ █▄ ▀
-  ✻ Kraken . claude-code             mascot + active model
-   kraken v0.1.0 . session stdio
-   approval: ask . isolation: none
-   / commands . @ files . ! shell
-   ctrl+p keys . esc cancels
+    ▄██████▄       ✻ Kraken . claude-code
+  ▄██████████▄     kraken v0.1.0 . session stdio
+  ███  ██  ███     approval: ask . isolation: none
+  ▀██████████▀     cwd . /home/user/project
+ ▄█▀██▀██▀██▀█▄    / commands . @ files . ! shell
+ ▀ ▄█ █▀▀█ █▄ ▀    ctrl+p keys . esc cancels
+                   ─────────────────────────
  > write a greeting                    user prompt, bold, "> " mark
  (dot) Done -- I wrote hello.py...     assistant block, wraps hang under the text
  (dot) read: {"path": "hello.py"}       tool call (same dot, tool style)

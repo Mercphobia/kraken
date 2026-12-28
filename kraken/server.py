@@ -1484,6 +1484,7 @@ class StdioServer:
                 self.session,
                 approval=self._approval_mode,
                 isolation=self._isolation,
+                cwd=os.getcwd(),
             )
         )
         if self._config_error:

@@ -113,6 +113,15 @@ export function applyEvent(
         secondary.push(`isolation: ${event.isolation}`);
       }
       const factGroups = secondary.length > 0 ? [primary, secondary] : [primary];
+      if (event.cwd !== undefined && event.cwd !== "") {
+        let shown = event.cwd;
+        const parts = shown.split("/").filter((part) => part !== "");
+        while (shown.length > 34 && parts.length > 2) {
+          parts.shift();
+          shown = `\u2026/${parts.join("/")}`;
+        }
+        factGroups.push([`cwd ${glyphs.sep} ${shown}`]);
+      }
       const keyGroups = [
         ["/ commands", "@ files", "! shell"],
         ["ctrl+p keys", "esc cancels"],

@@ -315,8 +315,13 @@ function drawWorking(
   screen.writeText(0, y, mark, styleFor("accent", caps));
   screen.writeText(stringWidth(mark), y, ` ${text}`, styleFor("working", caps));
   const from = stringWidth(label) + 1;
+  const hint = "esc to interrupt";
+  const hintX = caps.width - hint.length - 2;
+  const showHint = caps.width >= 56 && hintX > from + 1;
+  const ruleEnd = showHint ? hintX - 2 : screen.width;
   const rule = styleFor("border", caps);
-  for (let x = from; x < screen.width; x++) screen.writeText(x, y, glyphs.rule, rule);
+  for (let x = from; x < ruleEnd; x++) screen.writeText(x, y, glyphs.rule, rule);
+  if (showHint) screen.writeText(hintX, y, hint, styleFor("dim", caps));
 }
 
 function drawEditor(
