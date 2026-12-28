@@ -35,6 +35,20 @@ test("opening a panel pends it and sends its fetch", () => {
   assert.deepEqual(outcome.send, [{ t: "slash", command: "sessions", args: "--json" }]);
 });
 
+test("shift-tab cycles the approval mode and sends the slash", () => {
+  let state = createUiState();
+  state = reduce(state, { t: "ready", version: "0.1.0", model: "m", session: "s", approval: "ask" }).state;
+  const outcome = reduce(state, { t: "ui.cycle-approval" });
+  assert.equal(outcome.state.approval, "auto");
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "mode", args: "auto" }]);
+  const wild = reduce(outcome.state, { t: "ui.cycle-approval" });
+  assert.equal(wild.state.approval, "wild");
+  const plan = reduce(wild.state, { t: "ui.cycle-approval" });
+  assert.equal(plan.state.approval, "plan");
+  const ask = reduce(plan.state, { t: "ui.cycle-approval" });
+  assert.equal(ask.state.approval, "ask");
+});
+
 test("a reply fills only the panel that asked", () => {
   let state = reduce(createUiState(), { t: "ui.open-panel", panel: "sessions" }).state;
   const memoryBefore = state.panels.memory;

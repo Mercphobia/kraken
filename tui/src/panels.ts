@@ -104,6 +104,7 @@ const KEY_ROWS: string[] = [
   "Ctrl+M memory",
   "Ctrl+I identity",
   "Ctrl+T tasks",
+  "Shift+Tab mode",
   "Ctrl+P keys (cycle)",
   "? shortcuts (empty draft)",
   "! command   run a shell command",

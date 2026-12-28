@@ -89,6 +89,7 @@ export type UiEvent =
   | { t: "ui.commands-key"; raw: string }
   | { t: "ui.close-panel" }
   | { t: "ui.cycle-picker" }
+  | { t: "ui.cycle-approval" }
   | { t: "ui.dock-tab" }
   | { t: "ui.dock-decide"; approved: boolean }
   | { t: "ui.tick"; now: number };
@@ -409,6 +410,18 @@ export function reduce(
     }
     case "ui.cycle-picker":
       return { state: { ...state, picker: pickerNext(state.picker) }, send: [] };
+    case "ui.cycle-approval": {
+      const order = ["ask", "auto", "wild", "plan"] as const;
+      const current = (order as readonly string[]).includes(state.approval)
+        ? state.approval
+        : "ask";
+      const index = order.indexOf(current as (typeof order)[number]);
+      const next = order[(index + 1) % order.length];
+      return {
+        state: { ...state, approval: next },
+        send: [{ t: "slash", command: "mode", args: next }],
+      };
+    }
     case "ui.dock-tab":
       if (state.dock === null) return { state, send: [] };
       return { state: { ...state, dock: { ...state.dock, expanded: !state.dock.expanded } }, send: [] };

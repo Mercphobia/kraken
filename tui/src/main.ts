@@ -279,6 +279,10 @@ const dispatch = (event: UiEvent | WireEvent) => {
             case "cycle-picker":
               dispatch({ t: "ui.cycle-picker" });
               return;
+            case "cycle-approval":
+              dispatch({ t: "ui.cycle-approval" });
+              render();
+              return;
             case "dock-tab":
               dispatch({ t: "ui.dock-tab" });
               return;
