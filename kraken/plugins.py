@@ -12,11 +12,14 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from kraken.hooks import EVENTS as HOOK_EVENTS
+from kraken.hooks import canonical as canonical_event
+
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-EVENTS = ("after_tool", "after_turn")
+EVENTS = ("after_tool", "after_turn", *HOOK_EVENTS)
 
 
 class PluginError(RuntimeError):
@@ -29,13 +32,22 @@ class Plugin:
     description: str
     after_tool: tuple[str, ...] = ()
     after_turn: tuple[str, ...] = ()
+    # Named lifecycle events from `hooks.EVENTS`; legacy fields above map into
+    # PostToolUse / Stop so one manifest vocabulary and the old one agree.
+    events: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def hooks_for(self, event: str) -> tuple[str, ...]:
         if event == "after_tool":
             return self.after_tool
         if event == "after_turn":
             return self.after_turn
-        return ()
+        named = canonical_event(event)
+        commands = tuple(self.events.get(named, ()))
+        if named == "PostToolUse":
+            return (*self.after_tool, *commands)
+        if named == "Stop":
+            return (*self.after_turn, *commands)
+        return commands
 
 
 def _commands(value: object, name: str, event: str) -> tuple[str, ...]:
@@ -65,11 +77,20 @@ def read_manifest(directory: Path) -> Plugin:
     hooks = raw.get("hooks") or {}
     if not isinstance(hooks, dict):
         raise PluginError(f"plugin {name!r}: hooks must be an object")
+    extra: dict[str, tuple[str, ...]] = {}
+    for key, value in hooks.items():
+        if key in ("after_tool", "after_turn"):
+            continue
+        event = canonical_event(str(key))
+        if event not in HOOK_EVENTS:
+            raise PluginError(f"plugin {name!r}: unknown hook event {key!r}")
+        extra[event] = _commands(value, name, str(key))
     return Plugin(
         name=name,
         description=description,
         after_tool=_commands(hooks.get("after_tool"), name, "after_tool"),
         after_turn=_commands(hooks.get("after_turn"), name, "after_turn"),
+        events=extra,
     )
 
 

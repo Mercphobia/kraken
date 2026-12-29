@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -53,6 +53,9 @@ class Executed:
     text: str
     ms: int
     ran: bool
+    # Side channel for the loop (tool_search names the tools it found). The
+    # journal records what the model saw, so meta is never part of it.
+    meta: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -194,7 +197,7 @@ def finish_tool(
         audit_trail.journal.append("taint.set", {"tool": spec.name, "call_id": call.id})
         text = taint.wrap(text, tool=spec.name, call_id=call.id, nonce=taint.new_nonce())
     audit_trail.tool_result_note(call.id, spec.name, result.ok, text, ms=ms)
-    return Executed(text=text, ms=ms, ran=True)
+    return Executed(text=text, ms=ms, ran=True, meta=dict(result.meta))
 
 
 def execute_tool(

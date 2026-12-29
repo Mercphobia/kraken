@@ -15,6 +15,7 @@ from typing import TypedDict
 
 from kraken.harness import approval, audit, sandbox, taint
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from kraken.hooks import EventBus
 
 from kraken.harness.execute import (
     Approver,
@@ -116,8 +117,12 @@ class AuditedTools:
         isolation: str = "none",
         after_tool: str | tuple[str, ...] = "",
         snapshots: bool = False,
+        bus: EventBus | None = None,
     ) -> None:
         self.audit_trail = audit_trail
+        # Named lifecycle bus (docs/22): PreToolUse / PostToolUse /
+        # PostToolUseFailure, observational like every hook.
+        self.bus = bus
         # Observational hook (hooks.after_tool): runs after the result is
         # recorded, cannot veto, problems are journaled as hook.run ok=false.
         self.after_tool = (
@@ -202,6 +207,15 @@ class AuditedTools:
         }
 
     def __call__(self, call: ToolCall) -> ToolOutcome:
+        self._emit(
+            "PreToolUse",
+            {
+                "session": self.audit_trail.journal.session,
+                "tool": call.name,
+                "call_id": call.id,
+                "arguments": call.arguments,
+            },
+        )
         result = execute_tool(
             call,
             self.specs,
@@ -218,9 +232,41 @@ class AuditedTools:
             **self._call_arguments(call),
         )
         self.executed.append(result)
-        outcome = ToolOutcome(ok=result.ran, text=result.text, ms=result.ms)
+        outcome = ToolOutcome(
+            ok=result.ran, text=result.text, ms=result.ms, meta=dict(result.meta)
+        )
+        self._emit(
+            "PostToolUse" if outcome.ok else "PostToolUseFailure",
+            {
+                "session": self.audit_trail.journal.session,
+                "tool": call.name,
+                "call_id": call.id,
+                "ok": outcome.ok,
+                "text": outcome.text,
+                "ms": outcome.ms,
+            },
+        )
         self._after_tool_hook(call, outcome)
+        if outcome.ok and call.name in ("write", "edit", "apply_patch"):
+            path = call.arguments.get("path")
+            self._emit(
+                "FileChanged",
+                {
+                    "session": self.audit_trail.journal.session,
+                    "tool": call.name,
+                    "path": str(path) if isinstance(path, str) else "",
+                },
+            )
         return outcome
+
+    def _emit(self, event: str, payload: dict[str, object]) -> None:
+        """Emit one named lifecycle event; a failing hook never stops a call."""
+        if self.bus is None:
+            return
+        try:
+            self.bus.emit(event, payload)
+        except Exception:  # noqa: BLE001 - observation must not stop a tool call
+            return
 
     def _after_tool_hook(self, call: ToolCall, outcome: ToolOutcome) -> None:
         if not self.after_tool:

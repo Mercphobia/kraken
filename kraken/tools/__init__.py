@@ -14,6 +14,7 @@ which is worse than having no path at all.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -359,6 +360,10 @@ DELEGATE_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
         "prompt": {"type": "string", "description": "The assignment for the child turn"},
+        "model": {
+            "type": "string",
+            "description": "Optional model for the child; empty keeps the parent's model",
+        },
     },
     "required": ["prompt"],
     "additionalProperties": False,
@@ -372,9 +377,31 @@ DELEGATE_PARALLEL_SCHEMA: dict[str, object] = {
             "minItems": 1,
             "items": {"type": "string"},
             "description": "Independent assignments run as parallel child turns",
-        }
+        },
+        "model": {
+            "type": "string",
+            "description": "Optional model for the children; empty keeps the parent's model",
+        },
     },
     "required": ["prompts"],
+    "additionalProperties": False,
+}
+
+TOOL_SEARCH_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "query": {
+            "type": "string",
+            "description": "Words describing the tool you need",
+        },
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Maximum matches to return (default 8)",
+        },
+    },
+    "required": ["query"],
     "additionalProperties": False,
 }
 
@@ -778,6 +805,16 @@ CATALOG: tuple[ToolSpec, ...] = (
         taint_origin=True,
         tags=("tier4",),
     ),
+    ToolSpec(
+        name="tool_search",
+        description="Find tools by name or description; the match is added to the tool list.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=TOOL_SEARCH_SCHEMA,
+        impl="python",
+        tags=("tier1",),
+    ),
 )
 
 
@@ -786,6 +823,28 @@ def by_name(name: str) -> ToolSpec:
         if spec.name == name:
             return spec
     raise KeyError(f"unknown tool {name!r}")
+
+
+def search_tools(query: str, limit: int = 8) -> list[ToolSpec]:
+    """Tools whose name or description matches the query words, best first.
+
+    Every word must hit something; the rank is how many words hit, then the
+    name. `tool_search` itself is never a match: asking for a search should
+    not return the searcher.
+    """
+    words = [word for word in re.split(r"[^a-z0-9_]+", query.lower()) if word]
+    if not words:
+        return []
+    ranked: list[tuple[int, str, ToolSpec]] = []
+    for spec in CATALOG:
+        if spec.name == "tool_search":
+            continue
+        haystack = f"{spec.name} {spec.description}".lower()
+        score = sum(1 for word in words if word in haystack)
+        if score:
+            ranked.append((-score, spec.name, spec))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [spec for _score, _name, spec in ranked[: max(1, limit)]]
 
 
 def wire_specs() -> list[dict[str, object]]:

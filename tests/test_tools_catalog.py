@@ -201,6 +201,7 @@ def test_each_declared_tool_answers_at_least_once(tmp_path: Path) -> None:
             "browser": {"action": "tabs", "cdp_url": base},
             "delegate": {"prompt": "catalog subtask"},
             "recall": {"query": "anything"},
+            "tool_search": {"query": "file"},
         }
     )
     # Every declared tool needs a call here, or a declaration could ship with no

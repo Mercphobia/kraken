@@ -14,6 +14,8 @@ a lineage anyone can audit.
 
 from __future__ import annotations
 
+import copy
+
 from kraken.clock import Clock
 from kraken.journal import Journal
 from kraken.loop import Budget, Execution, Loop
@@ -46,6 +48,7 @@ class Delegator:
         retries: int = 0,
         fallbacks: list[Provider] | None = None,
         tainted=None,
+        bus=None,
     ) -> None:
         self._journal = journal
         self._provider = provider
@@ -59,6 +62,7 @@ class Delegator:
         self._retries = retries
         self._fallbacks = list(fallbacks or [])
         self._tainted = tainted
+        self._bus = bus
         self._depth = 0
 
     def _open_turn(self) -> str | None:
@@ -76,14 +80,27 @@ class Delegator:
         open_turns = [turn for turn in started if turn not in ended]
         return open_turns[-1] if open_turns else None
 
-    def __call__(self, prompt: str) -> str:
+    def _provider_for(self, model: str) -> Provider:
+        """The child's provider: a copy with `model` set when one was named.
+
+        Empty model keeps the parent's provider untouched, so a delegation
+        without a model costs nothing. A copy is enough because a provider's
+        model is a plain attribute; the parent's provider is never mutated.
+        """
+        if not model or model == getattr(self._provider, "model", ""):
+            return self._provider
+        child = copy.copy(self._provider)
+        child.model = model
+        return child
+
+    def __call__(self, prompt: str, model: str = "") -> str:
         if self._depth >= self._max_depth:
             raise DelegationError(
                 f"delegate: depth cap {self._max_depth} reached; the chain stops here by decision"
             )
         child = Loop(
             journal=self._journal,
-            provider=self._provider,
+            provider=self._provider_for(model),
             clock=self._clock,
             execute=self._execute,
             budget=Budget(*self._budget_limits),
@@ -93,10 +110,25 @@ class Delegator:
             retries=self._retries,
             fallbacks=list(self._fallbacks),
             tainted=self._tainted,
+            bus=self._bus,
         )
+        self._emit("SubagentStart", {"prompt": prompt, "depth": self._depth + 1})
         self._depth += 1
         try:
             result = child.run(prompt, parent_turn=self._open_turn())
         finally:
             self._depth -= 1
+            self._emit(
+                "SubagentStop",
+                {"prompt": prompt, "depth": self._depth},
+            )
         return result.answer
+
+    def _emit(self, event: str, payload: dict[str, object]) -> None:
+        """Emit one named lifecycle event; a failing hook never stops a child."""
+        if self._bus is None:
+            return
+        try:
+            self._bus.emit(event, {"session": self._journal.session, **payload})
+        except Exception:  # noqa: BLE001 - observation must not stop delegation
+            return

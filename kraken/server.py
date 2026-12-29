@@ -307,6 +307,19 @@ class StdioServer:
                     timeout_s=int(self._approval_timeout()),
                 )
             )
+            from kraken import hooks as hooks_mod
+
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None) if self._loop is not None else None,
+                "Notification",
+                {
+                    "kind": "approval_request",
+                    "call_id": request.call_id,
+                    "tool": request.tool.name,
+                    "risk": request.tool.risk,
+                    "summary": summary,
+                },
+            )
             deadline = time.monotonic() + self._approval_timeout()
             while True:
                 remaining = deadline - time.monotonic()
@@ -874,6 +887,17 @@ class StdioServer:
                     return
                 if action == "create":
                     info = worktree.create(root, words[1])
+                    from kraken import hooks as hooks_mod
+
+                    hooks_mod.emit_event(
+                        getattr(self._loop, "bus", None),
+                        "WorktreeCreate",
+                        {
+                            "session": info.session,
+                            "path": str(info.path),
+                            "branch": info.branch,
+                        },
+                    )
                     self.emit(
                         wire.slash_result(
                             True, 0, stdout=f"worktree {info.session} at {info.path} on {info.branch}"
@@ -881,6 +905,13 @@ class StdioServer:
                     )
                     return
                 removed = worktree.remove(root, words[1])
+                from kraken import hooks as hooks_mod
+
+                hooks_mod.emit_event(
+                    getattr(self._loop, "bus", None),
+                    "WorktreeRemove",
+                    {"session": removed.session, "path": str(removed.path)},
+                )
                 self.emit(wire.slash_result(True, 0, stdout=f"removed worktree {removed.session} at {removed.path}"))
                 return
             except worktree.WorktreeError as error:
@@ -944,7 +975,14 @@ class StdioServer:
                 self.emit(wire.slash_result(True, 0, stdout=f"provider: already on {target}"))
                 return
             from kraken.provider import build_chain
+            from kraken import hooks as hooks_mod
 
+            previous_model = self.model
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "PreModelSwitch",
+                {"from": previous_model, "to": target, "turn": None},
+            )
             home = self.home if self.home is not None else config_home()
             self.config.values["provider.name"] = target
             try:
@@ -961,6 +999,16 @@ class StdioServer:
                 self._journal.append(
                     "provider.switch", {"from": previous, "to": target, "turn": None}
                 )
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "PostModelSwitch",
+                {"from": previous_model, "to": chain[0].model, "turn": None},
+            )
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "ConfigChange",
+                {"key": "provider.name", "from": previous, "to": target, "turn": None},
+            )
             self.emit(
                 wire.slash_result(
                     True,
@@ -1062,6 +1110,13 @@ class StdioServer:
                 return
             if self._loop is not None:
                 setattr(self._loop.execute, "allow", (*current, exact))
+            from kraken import hooks as hooks_mod
+
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "ConfigChange",
+                {"key": "harness.allow", "added": exact, "turn": None},
+            )
             self.emit(
                 wire.slash_result(True, 0, stdout="allow: added exact command to harness.allow")
             )
@@ -1088,6 +1143,13 @@ class StdioServer:
                 self._journal.append(
                     "approval.mode", {"from": previous, "to": wanted, "turn": None}
                 )
+            from kraken import hooks as hooks_mod
+
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "ConfigChange",
+                {"key": "harness.approval", "from": previous, "to": wanted, "turn": None},
+            )
             self.emit(wire.slash_result(True, 0, stdout=f"mode: {previous} -> {wanted}"))
             return
         if command == "image":
@@ -1186,7 +1248,13 @@ class StdioServer:
                 self.emit(wire.slash_result(True, 0, stdout=f"model: already on {wanted}"))
                 return
             from kraken.provider import build_chain
+            from kraken import hooks as hooks_mod
 
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "PreModelSwitch",
+                {"from": previous, "to": wanted, "turn": None},
+            )
             home = self.home if self.home is not None else config_home()
             env = {**os.environ, "KRAKEN_MODEL": wanted}
             try:
@@ -1202,6 +1270,16 @@ class StdioServer:
                 self._journal.append(
                     "provider.model", {"from": previous, "to": wanted, "turn": None}
                 )
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "PostModelSwitch",
+                {"from": previous, "to": chain[0].model, "turn": None},
+            )
+            hooks_mod.emit_event(
+                getattr(self._loop, "bus", None),
+                "ConfigChange",
+                {"key": "provider.model", "from": previous, "to": wanted, "turn": None},
+            )
             self.emit(wire.slash_result(True, 0, stdout=f"model: {previous} -> {wanted}"))
             return
         if command == "untaint":
@@ -1522,6 +1600,13 @@ class StdioServer:
         # A live stdin may still be blocked in read(); the thread is a daemon,
         # so the short join only lets an already-finished reader settle.
         reader.join(timeout=0.1)
+        from kraken import hooks as hooks_mod
+
+        hooks_mod.emit_event(
+            getattr(self._loop, "bus", None) if self._loop is not None else None,
+            "SessionEnd",
+            {"session": self.session},
+        )
         return 0
 
 

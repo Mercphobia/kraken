@@ -129,3 +129,60 @@ def test_delegation_depth_is_capped(tmp_path: Path) -> None:
     )
     with pytest.raises(DelegationError):
         loop.run("start")
+
+
+def test_delegate_can_pick_the_childs_model(tmp_path: Path) -> None:
+    """A `model` argument switches the child's provider copy only."""
+
+    class RecordingProvider(EchoProvider):
+        def __init__(self, script: list[Reply]) -> None:
+            super().__init__(script)
+            self.models_used: list[str] = []
+
+        def stream(self, req):
+            self.models_used.append(self.model)
+            return super().stream(req)
+
+    journal = make_journal(tmp_path)
+    provider = RecordingProvider(
+        [
+            Reply(
+                text="",
+                tool_calls=[
+                    ToolCall(
+                        id="c1",
+                        name="delegate",
+                        arguments={"prompt": "subtask", "model": "fast-model"},
+                    )
+                ],
+            ),
+            Reply(text="child answer"),
+            Reply(text="final answer"),
+        ]
+    )
+    tools = wiring.AuditedTools(
+        audit.Audit(journal, CLOCK), mode=approval.Mode.AUTO, home=tmp_path
+    )
+    tools.delegator = Delegator(
+        journal=journal,
+        provider=provider,
+        clock=CLOCK,
+        execute=tools,
+        system="sys",
+        tools=[],
+        budget_limits=LIMITS,
+    )
+    loop = Loop(
+        journal=journal,
+        provider=provider,
+        clock=CLOCK,
+        execute=tools,
+        budget=Budget(*LIMITS),
+        tools=[],
+        system="sys",
+    )
+    result = loop.run("assign this")
+    assert result.answer == "final answer"
+    assert provider.model == "echo"  # the parent's provider is not mutated
+    assert "fast-model" in provider.models_used
+    assert provider.models_used.count("fast-model") == 1

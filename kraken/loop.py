@@ -29,6 +29,7 @@ from kraken.context import (
     estimate_tokens,
     needs_compaction,
 )
+from kraken.hooks import EventBus
 from kraken.journal import Journal, new_id
 from kraken.provider import (
     CompletionRequest,
@@ -85,6 +86,9 @@ class ToolOutcome:
     ok: bool
     text: str
     ms: int = 0
+    # Machine-readable side channel (tool_search names the tools it found).
+    # The model sees `text`; the loop reads `meta`.
+    meta: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -146,9 +150,50 @@ class Loop:
     # Called once after turn.end with the finished TurnResult (hooks.after_turn).
     # The attention is observational: the callback must not raise.
     post_turn: Callable[[TurnResult], None] | None = None
+    # Named lifecycle events (docs/22): observational only, never a decision.
+    # None keeps a loop built without a bus silent.
+    bus: EventBus | None = None
 
     def _cancelled(self) -> bool:
         return self.cancelled is not None and self.cancelled()
+
+    def _emit(self, event: str, payload: dict[str, object]) -> None:
+        """Emit one lifecycle event; a failing hook never breaks a turn."""
+        if self.bus is None:
+            return
+        try:
+            self.bus.emit(event, {"session": self.journal.session, **payload})
+        except Exception:  # noqa: BLE001 - observation must not stop the turn
+            return
+
+    def _discover_tools(self, outcome: ToolOutcome) -> None:
+        """Append tools a `tool_search` result named to the wire list.
+
+        The model can only call what is on the wire; discovery adds each
+        matched declaration once, so a second search for the same name is a
+        no-op and the tool list stays in a stable order.
+        """
+        from kraken.tools import by_name
+
+        names = outcome.meta.get("tools") if outcome.meta else None
+        if not isinstance(names, (list, tuple)):
+            return
+        known: set[str] = set()
+        for tool in self.tools:
+            function = tool.get("function") if isinstance(tool, dict) else None
+            if isinstance(function, dict):
+                name = function.get("name")
+                if isinstance(name, str):
+                    known.add(name)
+        for name in names:
+            if not isinstance(name, str) or not name or name in known:
+                continue
+            try:
+                spec = by_name(name)
+            except KeyError:
+                continue
+            self.tools.append(spec.wire())
+            known.add(name)
 
     def run(
         self,
@@ -192,6 +237,10 @@ class Loop:
 
         self.journal.append(
             "turn.start",
+            {"turn": turn, "parent_turn": parent_turn, "prompt": prompt},
+        )
+        self._emit(
+            "UserPromptSubmit",
             {"turn": turn, "parent_turn": parent_turn, "prompt": prompt},
         )
         # Context is built once per turn from the system prompt in force when the
@@ -332,6 +381,8 @@ class Loop:
                             reason = "cancelled"
                             self.journal.append("turn.cancelled", {"turn": turn})
                             break
+                        if call.name == "tool_search" and outcome.ok:
+                            self._discover_tools(outcome)
                         signature = _signature(call)
                         count = seen_calls.get(signature, 0) + 1
                         seen_calls[signature] = count
@@ -413,6 +464,23 @@ class Loop:
                 "tool_calls": self.budget.tool_calls,
             },
         )
+        stop_event = (
+            "Interrupt"
+            if reason == "cancelled"
+            else "Stop"
+            if reason == "stop"
+            else "StopFailure"
+        )
+        self._emit(
+            stop_event,
+            {
+                "turn": turn,
+                "reason": reason,
+                "tokens": self.budget.tokens,
+                "tool_calls": self.budget.tool_calls,
+                "ms": elapsed,
+            },
+        )
         result = TurnResult(
             turn=turn,
             answer=answer,
@@ -477,6 +545,7 @@ class Loop:
         if not needs_compaction(before, self.window_tokens):
             return history
         tainted = bool(self.tainted()) if self.tainted is not None else False
+        self._emit("PreCompact", {"turn": turn, "before": before, "tainted": tainted})
         compacted, _summary = compact(history, tainted=tainted)
         after = estimate_tokens(compacted, system, self.tools)
         self.journal.append(
@@ -489,6 +558,7 @@ class Loop:
                 "tainted": tainted,
             },
         )
+        self._emit("PostCompact", {"turn": turn, "before": before, "after": after})
         return compacted
 
 

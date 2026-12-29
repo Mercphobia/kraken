@@ -22,6 +22,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kraken.hooks import EVENTS as HOOK_EVENTS
+
 ConfigValue = str | int | bool | list[str]
 
 # Sections and keys that must be present. A half-written config that starts
@@ -56,11 +58,15 @@ OPTIONAL: dict[str, dict[str, ConfigValue]] = {
         # Snapshot the bytes a write/edit is about to replace so /undo can put
         # them back; the checkpoint line lives beside the journal.
         "checkpoints": True,
+        # Put only the tier-1 core on the wire and let the model find the
+        # rest with tool_search; off keeps every declared tool on the wire.
+        "tool_search": False,
     },
     "agent": {"on_blocked": "ask_user"},
-    # Observational hooks: a shell command run after a tool call / after a
-    # turn, event JSON on stdin. They cannot veto anything; empty is off.
-    "hooks": {"after_tool": "", "after_turn": ""},
+    # Observational hooks: a command (event JSON on stdin) or an http(s)
+    # endpoint, per lifecycle event. They cannot veto anything; empty is off.
+    # `after_tool`/`after_turn` are the old names for PostToolUse/Stop.
+    "hooks": {**{event: "" for event in HOOK_EVENTS}, "after_tool": "", "after_turn": ""},
     # why: zero retries is the default -- a retry is a decision the operator
     # makes in config, and each one is recorded as provider.retry (docs/05)
     "provider": {
@@ -109,11 +115,13 @@ KINDS: dict[str, str] = {
     "harness.repeat_limit": "posint",
     "harness.parallel_tools": "count",
     "harness.checkpoints": "bool",
+    "harness.tool_search": "bool",
     "tui.theme": "str",
     "agent.identity_file": "str",
     "agent.authority": "str",
     "agent.style": "str",
     "agent.on_blocked": "str",
+    **{f"hooks.{event}": "text" for event in HOOK_EVENTS},
     "hooks.after_tool": "text",
     "hooks.after_turn": "text",
     "context.window_tokens": "posint",

@@ -293,6 +293,14 @@ def build_loop(
                 journal,
             )
 
+    # Named lifecycle events (docs/22) once per turn build; config `hooks.<Event>`
+    # and plugin manifests feed the same bus, and observers cannot veto.
+    from kraken import hooks as hooks_mod
+
+    hook_bus = hooks_mod.bus_for(
+        journal, config=config, home=home, env=dict(source_env)
+    )
+
     mcp_specs = _mcp_specs(config)
     tools = wiring.AuditedTools(
         audit.Audit(journal, clock, secrets=_secrets(config, source_env, home)),
@@ -316,6 +324,7 @@ def build_loop(
             *hook_commands(home, "after_tool"),
         ),
         snapshots=bool(config.get("harness.checkpoints")),
+        bus=hook_bus,
     )
     environment = {
         "os": sys.platform,
@@ -363,9 +372,13 @@ def build_loop(
         _limit(config, "budget.max_tool_calls_per_turn", DEFAULT_TOOL_CALLS),
         _limit(config, "budget.max_wall_s_per_turn", DEFAULT_WALL_S),
     )
-    wire_tools = [spec.wire() for spec in CATALOG] + [
-        spec.wire() for spec in mcp_specs.values()
-    ]
+    if bool(config.get("harness.tool_search")):
+        # Only the core tier goes on the wire; the rest is found by name
+        # through tool_search and appended by the loop as it arrives.
+        wire_tools = [spec.wire() for spec in CATALOG if "tier1" in spec.tags]
+    else:
+        wire_tools = [spec.wire() for spec in CATALOG]
+    wire_tools += [spec.wire() for spec in mcp_specs.values()]
     window_tokens = _limit(config, "context.window_tokens", DEFAULT_WINDOW)
     retries = _limit(config, "provider.retries", 0)
     # The delegator executes through the same audited tool path the loop
@@ -383,6 +396,7 @@ def build_loop(
         retries=retries,
         fallbacks=fallback_providers,
         tainted=lambda: taint_state.on,
+        bus=hook_bus,
     )
     loop = Loop(
         journal=journal,
@@ -404,6 +418,16 @@ def build_loop(
         repeat_limit=_limit(config, "harness.repeat_limit", 3),
         parallel_workers=_limit(config, "harness.parallel_tools", 0),
         post_turn=after_turn_hook,
+        bus=hook_bus,
+    )
+    hooks_mod.emit_event(
+        hook_bus,
+        "SessionStart",
+        {
+            "session": journal.session,
+            "cwd": os.getcwd(),
+            "model": getattr(provider, "model", ""),
+        },
     )
     return loop, journal
 

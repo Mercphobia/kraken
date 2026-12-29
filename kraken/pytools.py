@@ -537,6 +537,24 @@ _WORKSPACE_HANDLERS: dict[str, Callable[[Path, dict[str, object], Path], ToolRes
 }
 
 
+def _tool_search(home: Path, args: dict[str, object]) -> ToolResult:
+    from kraken.tools import search_tools
+
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return fail("tool_search", ValueError("tool_search: query is required"))
+    raw_limit = args.get("limit", 8)
+    try:
+        limit = max(1, min(20, int(str(raw_limit))))
+    except ValueError:
+        limit = 8
+    matches = search_tools(query, limit)
+    if not matches:
+        return ok("tool_search: no tool matches that query", {"tools": []})
+    lines = [f"{spec.name}: {spec.description}" for spec in matches]
+    return ok("\n".join(lines), {"tools": [spec.name for spec in matches]})
+
+
 _HANDLERS = {
     "knowledge": _knowledge,
     "memory": _memory,
@@ -551,6 +569,7 @@ _HANDLERS = {
     "recall": _recall,
     "process": _process,
     "browser": _browser,
+    "tool_search": _tool_search,
 }
 
 
@@ -558,7 +577,7 @@ def run_python_tool(
     name: str,
     arguments: dict[str, object],
     home: Path,
-    delegate_fn: Callable[[str], str] | None = None,
+    delegate_fn: Callable[..., str] | None = None,
     cwd: Path | None = None,
 ) -> ToolResult:
     if name == "delegate":
@@ -567,7 +586,9 @@ def run_python_tool(
                 "delegate: no delegator is wired into this engine; "
                 "delegation runs through the loop, not the tool adapter"
             )
-        answer = delegate_fn(str(arguments.get("prompt", "")))
+        prompt = str(arguments.get("prompt", ""))
+        model = str(arguments.get("model") or "").strip()
+        answer = delegate_fn(prompt, model=model) if model else delegate_fn(prompt)
         return ok(answer if answer else "(the delegated turn produced no answer)")
     if name == "delegate_parallel":
         if delegate_fn is None:
@@ -583,8 +604,10 @@ def run_python_tool(
         if not prompts:
             return fail(name, ValueError("delegate_parallel: at least one prompt is required"))
         workers = min(4, len(prompts))
+        model = str(arguments.get("model") or "").strip()
+        runner = (lambda item: delegate_fn(item, model=model)) if model else delegate_fn
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            answers = list(pool.map(delegate_fn, prompts))
+            answers = list(pool.map(runner, prompts))
         text = "\n\n".join(
             f"[{index + 1}] {answer or '(no answer)'}" for index, answer in enumerate(answers)
         )
