@@ -66,6 +66,10 @@ export type UiState = {
   model: string;
   // A turn is running: the frame draws a working line and Escape cancels.
   busy: boolean;
+  // When the running turn started, on the reducer's clock -- the working
+  // line counts elapsed seconds from it. Null when no turn is running, and
+  // also until the first tick arms a turn that started before the clock did.
+  busySince: number | null;
   // The glyph table this client drew with; the startup block reads the logo
   // from it, so the transcript reducer needs the same table the renderer has.
   glyphs: Glyphs;
@@ -128,6 +132,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     session: "",
     model: "",
     busy: false,
+    busySince: null,
     glyphs,
     files: null,
     commands: null,
@@ -198,10 +203,13 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
   }
   const transcript = applyTranscriptEvent(state.transcript, event, state.glyphs);
   if (event.t === "turn.start") {
-    return { state: { ...state, transcript, busy: true }, send: [] };
+    return {
+      state: { ...state, transcript, busy: true, busySince: state.now > 0 ? state.now : null },
+      send: [],
+    };
   }
   if (event.t === "turn.end") {
-    return { state: { ...state, transcript, busy: false }, send: [] };
+    return { state: { ...state, transcript, busy: false, busySince: null }, send: [] };
   }
   if (event.t === "ready") {
     return {
@@ -360,6 +368,11 @@ export function reduce(
     case "ui.tick": {
       const { now } = event as Extract<UiEvent, { t: "ui.tick" }>;
       let next: UiState = { ...state, now };
+      // A turn that started before the clock had a value could not arm its
+      // start time; the first tick is the earliest honest moment to do it.
+      if (next.busy && next.busySince === null) {
+        next = { ...next, busySince: now };
+      }
       if (next.dock !== null) {
         const dock = { ...next.dock };
         if (dock.deadlineMs == null && typeof dock.remainingS === "number") {

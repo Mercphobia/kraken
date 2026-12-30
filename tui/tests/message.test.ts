@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createTranscript, applyEvent } from "../src/message.ts";
+import { createTranscript, applyEvent, TOOL_RESULT_LINES } from "../src/message.ts";
 import { UNICODE_GLYPHS } from "../src/glyphs.ts";
 
 test("a full turn renders ready, prompt, then the streamed answer", () => {
@@ -50,8 +50,32 @@ test("tool call and result lines carry name, summary, and outcome role", () => {
   assert.equal(t.lines[1].text, "contents");
   assert.equal(t.lines[1].role, "dim");
   assert.equal(t.lines[1].prefix, "  | ");
-  assert.equal(t.lines[2].role, "toolError");
+  assert.equal(t.lines[2].text, "3ms");
+  assert.equal(t.lines[2].role, "dim");
   assert.equal(t.lines[2].prefix, "  | ");
+  assert.equal(t.lines[3].text, "denied");
+  assert.equal(t.lines[3].role, "toolError");
+  assert.equal(t.lines[3].prefix, "  | ");
+  assert.equal(t.lines[4].text, "1ms");
+  assert.equal(t.lines[4].role, "dim");
+});
+
+test("a long tool result is clamped and the hidden lines are counted", () => {
+  let t = createTranscript();
+  const text = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n");
+  t = applyEvent(t, { t: "tool.result", call_id: "c1", ok: true, text, ms: 5 });
+  const content = t.lines.filter((line) => line.text.startsWith("line "));
+  assert.equal(content.length, TOOL_RESULT_LINES);
+  const marker = t.lines.at(-1)!;
+  assert.equal(marker.text, "... 8 lines hidden | 5ms");
+  assert.equal(marker.role, "dim");
+  assert.equal(marker.prefix, "  | ");
+});
+
+test("a tool result with no text still shows its duration", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "tool.result", call_id: "c1", ok: true, text: "", ms: 7 });
+  assert.deepEqual(t.lines.map((line) => line.text), ["7ms"]);
 });
 
 test("approval, error, budget, and slash results render as lines", () => {

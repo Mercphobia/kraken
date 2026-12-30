@@ -30,6 +30,11 @@ export type Line = {
 
 export type Transcript = { lines: Line[]; streaming: string };
 
+// why 12: the same count the approval dock shows collapsed -- enough of a
+// result to judge it without scrolling, small enough that one `read` of a big
+// file cannot push the answer it produced off a 40-column phone screen.
+export const TOOL_RESULT_LINES = 12;
+
 export function createTranscript(): Transcript {
   return { lines: [], streaming: "" };
 }
@@ -221,13 +226,29 @@ export function applyEvent(
           prefix: glyphs.blockMark,
         }),
       };
-    case "tool.result":
-      return {
+    case "tool.result": {
+      // A long result drowns the answer it produced: keep the first
+      // TOOL_RESULT_LINES lines and name what is hidden, the way the approval
+      // dock does. The duration line is always drawn -- an empty result still
+      // says how long the call took, so a silent tool is not a missing one.
+      const all = event.text.split("\n");
+      const shown = all.slice(0, TOOL_RESULT_LINES).join("\n");
+      const hidden = Math.max(0, all.length - TOOL_RESULT_LINES);
+      const withResult = {
         ...transcript,
-        lines: pushLines(transcript, event.text, event.ok ? "dim" : "toolError", {
+        lines: pushLines(transcript, shown, event.ok ? "dim" : "toolError", {
           prefix: glyphs.resultMark,
         }),
       };
+      const marker =
+        hidden > 0
+          ? `${glyphs.ellipsis} ${hidden} lines hidden ${glyphs.sep} ${event.ms}ms`
+          : `${event.ms}ms`;
+      return {
+        ...withResult,
+        lines: pushLines(withResult, marker, "dim", { prefix: glyphs.resultMark }),
+      };
+    }
     case "approval.request":
       return {
         ...transcript,

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createUiState } from "../src/state/ui.ts";
-import { statusLine } from "../src/status.ts";
+import { statusLine, workingText } from "../src/status.ts";
 
 test("a fresh session has nothing to show and spends no row", () => {
   assert.equal(statusLine(createUiState()), "");
@@ -45,6 +45,15 @@ test("auto is marked, not hidden", () => {
 test("the separator comes from the glyph table", () => {
   const ui = { ...createUiState(), approval: "ask", isolation: "none" };
   assert.equal(statusLine(ui, "\u00b7"), "approval: ask \u00b7 isolation: none");
+});
+
+test("the working line counts the seconds a turn has been running", () => {
+  const base = createUiState();
+  // A start before the first tick has no clock yet: the label stays plain.
+  assert.equal(workingText({ ...base, busy: true, busySince: null, now: 50_000 }), "working");
+  assert.equal(workingText({ ...base, busy: true, busySince: 10_000, now: 22_500 }), "working | 12s");
+  assert.equal(workingText({ ...base, busy: true, busySince: 10_000, now: 10_000 }), "working | 0s");
+  assert.equal(workingText({ ...base, busy: true, busySince: 10_000, now: 22_500 }, "\u00b7"), "working \u00b7 12s");
 });
 
 test("a narrow footer drops the model name and tokens, never approval or TAINTED", () => {

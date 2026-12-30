@@ -195,6 +195,25 @@ test("busy is true between turn.start and turn.end", () => {
   assert.equal(state.busy, false);
 });
 
+test("busySince follows the clock across a turn", () => {
+  let state = createUiState();
+  state = reduce(state, { t: "ui.tick", now: 1_000 }).state;
+  state = reduce(state, { t: "turn.start", turn: "t1", prompt: "hi" }).state;
+  assert.equal(state.busySince, 1_000);
+  state = reduce(state, { t: "ui.tick", now: 4_000 }).state;
+  assert.equal(state.busySince, 1_000);
+  state = reduce(state, { t: "turn.end", turn: "t1", answer: "yo", ms: 1 }).state;
+  assert.equal(state.busySince, null);
+});
+
+test("a turn started before the clock arms its start on the first tick", () => {
+  let state = createUiState();
+  state = reduce(state, { t: "turn.start", turn: "t1", prompt: "hi" }).state;
+  assert.equal(state.busySince, null);
+  state = reduce(state, { t: "ui.tick", now: 2_000 }).state;
+  assert.equal(state.busySince, 2_000);
+});
+
 test("@ opens the files picker pending, and its reply fills the list", () => {
   let outcome = reduce(createUiState(), { t: "ui.open-panel", panel: "files" });
   assert.equal(outcome.state.overlay, "files");

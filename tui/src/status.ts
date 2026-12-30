@@ -6,6 +6,15 @@
 
 import type { UiState } from "./state/ui.ts";
 
+// The working line's label: "working" until the clock knows when the turn
+// started, then "working | Ns" -- a long tool call reads as progress instead
+// of a hang, the same elapsed count Hermes shows beside its spinner.
+export function workingText(ui: UiState, sep = "|"): string {
+  if (ui.busySince === null || ui.now < ui.busySince) return "working";
+  const seconds = Math.floor((ui.now - ui.busySince) / 1000);
+  return `working ${sep} ${seconds}s`;
+}
+
 // Footer text, pi-style: session, then the four facts docs/08 requires
 // (approval with AUTO marked, isolation, tokens left, TAINTED), then the
 // model. `sep` is the glyph table's separator ("|" in ASCII, a middle dot in

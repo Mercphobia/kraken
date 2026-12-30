@@ -23,7 +23,7 @@ import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
 import { diff, type ScreenBuffer } from "./screen.ts";
-import { statusLine } from "./status.ts";
+import { statusLine, workingText } from "./status.ts";
 import { glyphsFor, type Glyphs } from "./glyphs.ts";
 import { setTheme } from "./themes.ts";
 
@@ -193,7 +193,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       streaming: ui.transcript.streaming,
       streamingCursor: ui.transcript.streaming ? (glyphs.spinner === "*" ? "_" : "\u258c") : "",
       streamingPrefix: glyphs.blockMark,
-      working: ui.busy ? "working" : "",
+      working: ui.busy ? workingText(ui, glyphs.sep) : "",
       spinner: spinnerAt(ui.now, glyphs.spinner),
       placeholder: placeholderFor(caps.width, glyphs),
       glyphs,
