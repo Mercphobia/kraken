@@ -153,7 +153,11 @@ def test_build_system_prompt_rejects_missing_authority_directly() -> None:
 
 
 def test_doctor_reports_identity_none_when_the_file_is_absent(tmp_path: Path) -> None:
-    report = doctor_run(root=tmp_path)
+    # `home` is pinned: without it the doctor reads the machine's real Kraken
+    # home, and a developer who ran `kraken setup` once would flip this test
+    # red everywhere -- the file under test is the one in the sandbox, not
+    # whatever config happens to sit in $HOME.
+    report = doctor_run(root=tmp_path, home=tmp_path)
     check = report.get("identity")
     assert check is not None
     assert check.status == "none"
@@ -163,7 +167,7 @@ def test_doctor_reports_identity_none_when_the_file_is_absent(tmp_path: Path) ->
 
 def test_doctor_reports_identity_ok_when_present(tmp_path: Path) -> None:
     (tmp_path / "IDENTITY.md").write_text(IDENTITY_TEXT, encoding="utf-8")
-    report = doctor_run(root=tmp_path)
+    report = doctor_run(root=tmp_path, home=tmp_path)
     check = report.get("identity")
     assert check is not None
     assert check.status == "ok"
