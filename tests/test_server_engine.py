@@ -1099,6 +1099,85 @@ def test_recall_slash_searches_past_sessions(tmp_path: Path) -> None:
     assert nothing["stdout"] == "no matches in past sessions"
 
 
+def test_agents_slash_lists_delegated_turns_with_their_outcome(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    store = SessionStore(home / "sessions", SystemClock())
+    store.ensure("s1", cwd=str(tmp_path))
+    journal = store.journal_for("s1")
+    journal.append("turn.start", {"turn": "t1", "parent_turn": None, "prompt": "root"})
+    journal.append("turn.start", {"turn": "t2", "parent_turn": "t1", "prompt": "child work\nmore"})
+    journal.append("turn.end", {"turn": "t2", "answer": "done", "reason": "stop"})
+
+    result = _serve_home(home, [_slash("agents", "--json")])[-1]
+    assert result["ok"] is True
+    assert json.loads(result["stdout"]) == ["t2 parent=t1 stop child work more"]
+
+    plain = _serve_home(home, [_slash("agents", "")])[-1]
+    assert plain["stdout"] == "t2 parent=t1 stop child work more"
+
+    empty_home = config_home(tmp_path / "empty")
+    empty = _serve_home(empty_home, [_slash("agents", "")])[-1]
+    assert empty["stdout"] == "no delegated turns in this session"
+
+
+def test_model_slash_json_lists_roster_and_fallback_models_without_switching(
+    tmp_path: Path,
+) -> None:
+    home = config_home(tmp_path / "kh")
+    config_path = home / "config.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            'model = "test-model"',
+            'model = "test-model"\nname = "kiro"\nfallbacks = ["back"]',
+        )
+        + '\n[providers.kiro]\npreset = "kiro"\nmodel = "claude-sonnet-4.5"\n'
+        + '\n[providers.back]\nbase_url = "http://127.0.0.1:9/v1"\n'
+        + 'model = "backup-model"\napi_key_env = "KRAKEN_TEST_KEY"\n',
+        encoding="utf-8",
+    )
+    result = _serve_home(home, [_slash("model", "--json")])[-1]
+    assert result["ok"] is True
+    choices = json.loads(result["stdout"])
+    assert choices[0] == "test-model"
+    assert "claude-opus-4.5" in choices  # the kiro preset roster
+    assert "backup-model" in choices
+    assert len(choices) == len(set(choices))
+    usage = _serve_home(home, [_slash("model", "")])[-1]
+    assert usage["ok"] is False and "usage" in usage["stderr"]
+
+
+def test_rewind_slash_forks_the_session_and_adopts_it(tmp_path: Path) -> None:
+    events, home = serve(
+        tmp_path,
+        [prompt("one"), prompt("two"), _slash("rewind", "--turns 1"), prompt("three")],
+    )
+    kinds_ = kinds(events)
+    result = [e for e in events if e["t"] == "slash.result"][-1]
+    assert result["ok"] is True
+    assert "kept 1 turn(s)" in result["stdout"]
+    assert "session.switched" in kinds_
+    assert kinds_.index("session.switched") < kinds_.index("slash.result")
+    assert events[kinds_.index("session.switched")]["session"] != "s1"
+
+    store = SessionStore(home / "sessions", SystemClock())
+    forked = [
+        row["id"]
+        for row in store.rows()
+        if row["id"] != "s1" and isinstance(row.get("id"), str)
+    ]
+    assert len(forked) == 1
+    records = store.journal_for(forked[0]).read_all()
+    prompts = [r.payload.get("prompt") for r in records if r.kind == "turn.start"]
+    assert prompts == ["one", "three"]
+    old = store.journal_for("s1").read_all()
+    old_prompts = [r.payload.get("prompt") for r in old if r.kind == "turn.start"]
+    assert old_prompts == ["one", "two"]
+    # A rewind to the current turn count is refused; the session stays put.
+    refused = serve(tmp_path / "late", [prompt("only"), _slash("rewind", "1")])[0]
+    last = [e for e in refused if e["t"] == "slash.result"][-1]
+    assert last["ok"] is False and "only 1 finished turn" in last["stderr"]
+
+
 def test_memory_saved_in_one_turn_reaches_the_prompt_of_the_next(tmp_path: Path) -> None:
     # A fact the agent writes for itself has to reach the model without a
     # restart: the prompt is rebuilt at the start of each turn (docs/05).

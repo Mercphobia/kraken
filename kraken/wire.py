@@ -60,6 +60,12 @@ def ready(
     return event("ready", **fields)
 
 
+def session_switched(session: str, model: str) -> Event:
+    """The engine adopted another session in place (a rewind forked it): the
+    client's header follows without a restart or a second ready block."""
+    return event("session.switched", session=session, model=model)
+
+
 def turn_start(turn: str, prompt: str, parent_turn: str | None = None) -> Event:
     return event("turn.start", turn=turn, parent_turn=parent_turn, prompt=prompt)
 

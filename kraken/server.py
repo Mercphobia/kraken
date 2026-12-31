@@ -255,7 +255,16 @@ class StdioServer:
             # written.
             self._config_error = str(error)
             return
-        base = self._loop.execute
+        self._wrap_loop()
+
+    def _wrap_loop(self) -> None:
+        """Put the wire's events around the loop's execute. Re-run after the
+        loop is rebuilt for another session (/rewind) so tool calls keep
+        being announced on the same wire."""
+        loop = self._loop
+        if loop is None:
+            return
+        base = loop.execute
         self._taint_state = getattr(base, "taint_state", None)
         spec_table = getattr(base, "specs", {})
         self._tool_specs = spec_table if isinstance(spec_table, dict) else {}
@@ -278,7 +287,37 @@ class StdioServer:
             self.emit(wire.tool_result(call.id, outcome.ok, outcome.text, outcome.ms))
             return outcome
 
-        self._loop.execute = execute
+        loop.execute = execute
+
+    def _adopt_session(self, session: Session) -> None:
+        """Point this server at another session in place: the journal, the
+        loop and the history follow, so the next prompt continues the adopted
+        session. /rewind calls this with the fork it just wrote."""
+        config = self.config
+        if config is None:
+            # The caller refused already; a server without a config has no
+            # loop to rebuild.
+            return
+        home = self.home if self.home is not None else config_home()
+        from kraken.runner import build_loop
+
+        fallbacks = getattr(self._loop, "fallbacks", []) if self._loop is not None else []
+        loop, journal = build_loop(
+            config,
+            home,
+            self.provider,
+            approver=self._ask,
+            env=dict(os.environ),
+            session=session,
+            fallbacks=fallbacks,
+        )
+        self.session = session.id
+        self._session = session
+        self._loop = loop
+        self._journal = journal
+        self._history = []
+        self._history_seeded = False
+        self._wrap_loop()
 
     def _approval_timeout(self) -> float:
         value = self.config.get("harness.approval_timeout_s") if self.config is not None else None
@@ -1268,9 +1307,17 @@ class StdioServer:
             if self.config is None or self._loop is None:
                 self.emit(wire.slash_result(False, 2, stderr="model: engine not wired"))
                 return
-            words = args.strip().split()
-            wanted = words[0] if words else ""
+            positionals, flags = _flags(args, ())
+            wanted = positionals[0] if positionals else ""
             if not wanted:
+                if "json" in flags:
+                    # The picker asks for the list: what the config already
+                    # names (current model, a preset roster, fallback models).
+                    # No network call -- an offline engine still answers.
+                    self.emit(
+                        wire.slash_result(True, 0, stdout=json.dumps(self._model_choices()))
+                    )
+                    return
                 self.emit(wire.slash_result(False, 2, stderr="model: usage: /model <name>"))
                 return
             previous = str(self.config.get("provider.model") or "")
@@ -1522,6 +1569,104 @@ class StdioServer:
                 )
             )
             return
+        if command == "rewind":
+            # Rewind by forking: the fork keeps the records of the first N
+            # finished turns and nothing after them. The old session's chain
+            # stays intact as evidence; this server adopts the fork, so the
+            # next prompt continues from the kept prefix.
+            if self.config is None or self._loop is None or self._journal is None:
+                self.emit(wire.slash_result(False, 2, stderr="rewind: engine not wired"))
+                return
+            positionals, flags = _flags(args, ("turns",))
+            try:
+                records = self._journal.read_all()
+            except JournalError as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"rewind: {error}"))
+                return
+            finished = sum(1 for record in records if record.kind == "turn.end")
+            raw = flags.get("turns") or (positionals[0] if positionals else "")
+            if raw == "":
+                keep = max(0, finished - 1)
+            else:
+                try:
+                    keep = int(raw)
+                except ValueError:
+                    self.emit(
+                        wire.slash_result(False, 2, stderr=f"rewind: not a turn count: {raw!r}")
+                    )
+                    return
+            if keep < 0:
+                self.emit(wire.slash_result(False, 2, stderr="rewind: turns must be 0 or more"))
+                return
+            if keep >= finished:
+                self.emit(
+                    wire.slash_result(
+                        False, 1, stderr=f"rewind: session has only {finished} finished turn(s)"
+                    )
+                )
+                return
+            source = self.session
+            try:
+                forked = self.store.fork(source, turns=keep)
+            except (OSError, ValueError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"rewind: {error}"))
+                return
+            self._adopt_session(forked)
+            self.emit(wire.session_switched(self.session, self.model))
+            self.emit(
+                wire.slash_result(
+                    True, 0, stdout=f"rewind: {source} -> {self.session} (kept {keep} turn(s))"
+                )
+            )
+            return
+        if command == "agents":
+            # Delegated child turns live in this session's own journal: a
+            # turn.start carrying `parent_turn` is a child of that turn. The
+            # panel lists them with the outcome from the matching turn.end.
+            records = self._journal.read_all() if self._journal is not None else []
+            child_entries: list[dict[str, str]] = []
+            child_by_turn: dict[str, dict[str, str]] = {}
+            for record in records:
+                value = record.payload.get("turn")
+                if not isinstance(value, str):
+                    continue
+                if record.kind == "turn.start":
+                    parent = record.payload.get("parent_turn")
+                    if not isinstance(parent, str):
+                        continue
+                    prompt_raw = record.payload.get("prompt")
+                    prompt = (
+                        prompt_raw.replace("\n", " ") if isinstance(prompt_raw, str) else ""
+                    )
+                    child: dict[str, str] = {
+                        "turn": value,
+                        "parent": parent,
+                        "status": "open",
+                        "prompt": prompt[:80],
+                    }
+                    child_by_turn[value] = child
+                    child_entries.append(child)
+                elif record.kind == "turn.end" and value in child_by_turn:
+                    reason = record.payload.get("reason")
+                    child_by_turn[value]["status"] = reason if isinstance(reason, str) else "stop"
+            agent_rows = [
+                f"{child['turn']} parent={child['parent']} {child['status']} {child['prompt']}".strip()
+                for child in child_entries
+            ]
+            _, flags_agents = _flags(args, ())
+            if "json" in flags_agents:
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(agent_rows)))
+            else:
+                self.emit(
+                    wire.slash_result(
+                        True,
+                        0,
+                        stdout="\n".join(agent_rows)
+                        if agent_rows
+                        else "no delegated turns in this session",
+                    )
+                )
+            return
         if command == "commands":
             names = self._workspace_command_names()
             self.emit(
@@ -1548,6 +1693,46 @@ class StdioServer:
         self.emit(
             wire.slash_result(False, 2, stdout="", stderr=f"unknown slash command {command!r}")
         )
+
+    def _model_choices(self) -> list[str]:
+        """Models the picker offers: the current one first, then a preset
+        roster when the active or a fallback provider names one, then the
+        model every configured provider table holds. Config only -- no
+        network call, so an offline engine still answers."""
+        from kraken.provider_presets import PRESETS
+
+        choices: list[str] = []
+
+        def add(name: object) -> None:
+            if isinstance(name, str) and name and name not in choices:
+                choices.append(name)
+
+        add(self.model)
+        config = self.config
+        if config is None:
+            return choices
+        names: list[str] = []
+        active = config.get("provider.name")
+        if isinstance(active, str) and active:
+            names.append(active)
+        fallbacks = config.get("provider.fallbacks")
+        if isinstance(fallbacks, list):
+            names.extend(item for item in fallbacks if isinstance(item, str))
+        preset_names: list[object] = [config.get(f"providers.{name}.preset") for name in names]
+        preset_names.append(config.get("provider.preset"))
+        for preset_name in preset_names:
+            if not isinstance(preset_name, str) or not preset_name:
+                continue
+            preset = PRESETS.get(preset_name)
+            if preset is None:
+                continue
+            roster = preset.get("models")
+            if isinstance(roster, list):
+                for model in roster:
+                    add(model)
+        for name in names:
+            add(config.get(f"providers.{name}.model"))
+        return choices
 
     def _workspace_command_names(self) -> list[str]:
         directory = Path.cwd() / ".kraken" / "commands"
