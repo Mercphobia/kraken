@@ -24,6 +24,7 @@ import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
+import { gatewayEngine } from "./engineGateway.ts";
 import { hasInterpolation, interpolateShell } from "./interp.ts";
 import { historyPath, parseHistory, serializeHistory } from "./history.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
@@ -40,6 +41,13 @@ type Engine = {
   onError: (cb: (error: Error) => void) => void;
   finish: () => void;
 };
+
+// The transport follows Hermes: the launcher passes `kraken gateway`
+// (JSON-RPC + notifications + server requests). A `--stdio` argv keeps the
+// older NDJSON line transport for one release.
+export function engineFor(argv: string[]): Engine {
+  return argv.includes("gateway") ? gatewayEngine(argv) : spawnEngine(argv);
+}
 
 export function spawnEngine(argv: string[]): Engine {
   const [command, ...args] = argv;
@@ -124,7 +132,7 @@ export async function runPlainClient(
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
 ): Promise<number> {
-  const engine = spawnEngine(engineArgv);
+  const engine = engineFor(engineArgv);
   const outcome: { code: number | null; error: Error | null } = { code: null, error: null };
   const closed = new Promise<void>((resolve) => {
     engine.onClose((code) => {
@@ -170,7 +178,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   const glyphs = glyphsFor(caps);
   const raw = openRawTerminal();
   if (raw === null) return runPlainClient(engineArgv, process.stdin, process.stdout);
-  const engine = spawnEngine(engineArgv);
+  const engine = engineFor(engineArgv);
   const outcome: { code: number | null; error: Error | null; closed: boolean } = {
     code: null,
     error: null,

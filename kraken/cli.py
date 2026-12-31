@@ -416,6 +416,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=False)
 
+    gateway = sub.add_parser("gateway", help="serve the JSON-RPC TUI gateway on stdin/stdout")
+    gateway.add_argument("--session", default="stdio")
+    gateway.add_argument("--home", default=None)
+    gateway.set_defaults(func=run_gateway)
+
     fork = sub.add_parser("fork", help="new session from a prefix of another session")
     fork.add_argument("session")
     fork.add_argument("--turns", type=int, default=None, help="keep only the first N finished turns")
@@ -879,6 +884,16 @@ def run_worktree(args) -> int:
         print(f"worktree: {error}", file=sys.stderr)
         return EXIT_FAILED
     return EXIT_BAD_CALL
+
+
+def run_gateway(args) -> int:
+    """`kraken gateway`: the JSON-RPC TUI gateway (Hermes tui_gateway shape)."""
+    from kraken import tui_gateway
+
+    argv = ["--session", args.session]
+    if args.home:
+        argv += ["--home", args.home]
+    return tui_gateway.main(argv)
 
 
 def run_mcp_serve(args) -> int:

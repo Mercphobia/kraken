@@ -243,7 +243,8 @@ def test_every_subcommand_in_the_plan_exists() -> None:
     # is the first-run half of bootstrap: config.toml and IDENTITY.md written
     # and loaded back before the user meets the engine. `fork` branches a
     # session from a prefix of another's journal (never mid-turn).
-    assert names == plan | {"config", "cron", "setup", "skills", "providers", "auth", "fork", "worktree", "eval", "plugins", "mcp-serve"}
+    # `gateway` serves the JSON-RPC TUI gateway (Hermes tui_gateway shape).
+    assert names == plan | {"config", "cron", "setup", "skills", "providers", "auth", "fork", "worktree", "eval", "plugins", "mcp-serve", "gateway"}
     assert plan <= names
 
 

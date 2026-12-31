@@ -39,4 +39,5 @@ if [ -z "$engine" ] || [ ! -x "$engine" ]; then
 fi
 
 # The caller's directory is the workspace: only the TUI script path is fixed.
-exec node ${flags[@]+"${flags[@]}"} "$ROOT/tui/src/main.ts" -- "$engine" --stdio "$@"
+# The client speaks JSON-RPC to the gateway (Hermes shape: client <-> gateway).
+exec node ${flags[@]+"${flags[@]}"} "$ROOT/tui/src/main.ts" -- "$engine" gateway "$@"
