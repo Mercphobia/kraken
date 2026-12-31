@@ -28,6 +28,13 @@ test("parseEvent accepts every engine event shape", () => {
   }
 });
 
+test("delta accepts an optional channel and refuses a non-string one", () => {
+  const reasoning = parseEvent('{"t":"delta","turn":"t1","text":"x","channel":"reasoning"}');
+  assert.ok(reasoning !== null);
+  assert.equal(reasoning.t === "delta" ? reasoning.channel : null, "reasoning");
+  assert.equal(parseEvent('{"t":"delta","turn":"t1","text":"x","channel":7}'), null);
+});
+
 test("turn.end accepts a reason and refuses a non-string one", () => {
   const ended = parseEvent('{"t":"turn.end","turn":"t1","answer":"","ms":1,"reason":"cancelled"}');
   assert.ok(ended !== null);

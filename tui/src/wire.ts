@@ -19,7 +19,7 @@ export type WireEvent =
       cwd?: string;
     }
   | { t: "turn.start"; turn: string; prompt: string }
-  | { t: "delta"; turn: string; text: string }
+  | { t: "delta"; turn: string; text: string; channel?: string }
   | { t: "tool.call"; call_id: string; name: string; summary: string; risk: string }
   | { t: "tool.result"; call_id: string; ok: boolean; text: string; ms: number }
   | {
@@ -78,7 +78,9 @@ export function parseEvent(line: string): WireEvent | null {
     case "turn.start":
       return hasStrings(parsed, ["turn", "prompt"]) ? (parsed as WireEvent) : null;
     case "delta":
-      return hasStrings(parsed, ["turn", "text"]) ? (parsed as WireEvent) : null;
+      return hasStrings(parsed, ["turn", "text"]) && optionalStrings(parsed, ["channel"])
+        ? (parsed as WireEvent)
+        : null;
     case "tool.call":
       return hasStrings(parsed, ["call_id", "name", "summary", "risk"]) ? (parsed as WireEvent) : null;
     case "tool.result":

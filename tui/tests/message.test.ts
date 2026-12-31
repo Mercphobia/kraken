@@ -108,6 +108,23 @@ test("pipe lines without a separator row stay plain text", () => {
   assert.equal(t.lines[0].role, "text");
 });
 
+test("reasoning deltas stream into a thinking block above the answer", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q" });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "weigh ", channel: "reasoning" });
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "options", channel: "reasoning" });
+  assert.equal(t.streaming, "", "reasoning is not the answer stream");
+  t = applyEvent(t, { t: "delta", turn: "t1", text: "final" });
+  assert.equal(t.streaming, "final");
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "final", ms: 1 });
+  const texts = t.lines.map((line) => line.text);
+  const at = texts.indexOf("weigh options");
+  assert.ok(at >= 0, texts.join("|"));
+  assert.equal(t.lines[at].role, "dim");
+  assert.equal(t.lines[at].prefix, "~ ");
+  assert.ok(at < texts.indexOf("final"), "thinking sits above the answer");
+});
+
 test("approval, error, budget, and slash results render as lines", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "approval.request", call_id: "c1", summary: "run shell", reason: "risk high" });

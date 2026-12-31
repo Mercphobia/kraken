@@ -29,7 +29,7 @@ export type Line = {
   hero?: boolean;
 };
 
-export type Transcript = { lines: Line[]; streaming: string };
+export type Transcript = { lines: Line[]; streaming: string; thinking: string };
 
 // why 12: the same count the approval dock shows collapsed -- enough of a
 // result to judge it without scrolling, small enough that one `read` of a big
@@ -37,7 +37,32 @@ export type Transcript = { lines: Line[]; streaming: string };
 export const TOOL_RESULT_LINES = 12;
 
 export function createTranscript(): Transcript {
-  return { lines: [], streaming: "" };
+  return { lines: [], streaming: "", thinking: "" };
+}
+
+// why 12: the same collapsed count the approval dock and tool results use --
+// enough of the trace to judge it, small enough to survive a phone screen.
+export const THINKING_LINES = 12;
+
+function pushThinking(transcript: Transcript, text: string, glyphs: Glyphs): Line[] {
+  const body = text.trim();
+  if (body === "") return transcript.lines;
+  const all = body.split("\n");
+  const shown = all.slice(0, THINKING_LINES);
+  const hidden = all.length - shown.length;
+  const lines: Line[] = shown.map((line, index) => ({
+    text: line,
+    role: "dim",
+    prefix: index === 0 ? "~ " : "  ",
+  }));
+  if (hidden > 0) {
+    lines.push({
+      text: `${glyphs.ellipsis} ${hidden} more thinking lines`,
+      role: "dim",
+      prefix: "  ",
+    });
+  }
+  return [...transcript.lines, ...lines];
 }
 
 export function pushLines(
@@ -253,10 +278,17 @@ export function applyEvent(
       return {
         ...withSpacer,
         streaming: "",
+        thinking: "",
         lines: pushLines(withSpacer, event.prompt, "userLine", { prefix: glyphs.userMark }),
       };
     }
     case "delta":
+      // A delta with channel "reasoning" is the model's thinking trace, not
+      // the answer: it accumulates apart and renders as a dim block at turn
+      // end, never inside the reply text.
+      if (event.channel === "reasoning") {
+        return { ...transcript, thinking: transcript.thinking + event.text };
+      }
       return { ...transcript, streaming: transcript.streaming + event.text };
     case "turn.end": {
       // A turn that did not stop on its own did not finish its answer. Keeping
@@ -264,14 +296,19 @@ export function applyEvent(
       // model's reply; the reason itself reaches the transcript as an event
       // from the engine (error/budget), so the text is dropped here.
       if (event.reason !== undefined && event.reason !== "stop") {
-        return { ...transcript, streaming: "" };
+        return { ...transcript, streaming: "", thinking: "" };
       }
       // Prefer what actually streamed; the answer field is the fallback
       // for engines that never stream.
       const text = transcript.streaming !== "" ? transcript.streaming : event.answer;
+      const withThinking: Transcript = {
+        ...transcript,
+        lines: pushThinking(transcript, transcript.thinking, glyphs),
+      };
       return {
-        lines: pushAnswer(transcript, text, glyphs.blockMark, glyphs),
+        lines: pushAnswer(withThinking, text, glyphs.blockMark, glyphs),
         streaming: "",
+        thinking: "",
       };
     }
     case "tool.call":
