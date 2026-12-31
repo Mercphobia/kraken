@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
@@ -108,6 +110,48 @@ class ProviderError(RuntimeError):
 # traceback: a timeout, a reset, a truncated body. Named once so opening the
 # response, reading it, and reading a stream all agree on what transport is.
 _TRANSPORT_ERRORS = (TimeoutError, ConnectionError, http.client.HTTPException, OSError)
+
+# Responses being read right now. A cancel arrives on the server's reader
+# thread while the turn thread sits inside a blocking read; closing the
+# response is the only way to stop that read before the socket timeout, and
+# it unwinds the stream as a ProviderError that the loop reports as the
+# cancelled turn it is.
+_INFLIGHT: set[object] = set()
+_INFLIGHT_LOCK = threading.Lock()
+
+
+def _inflight_add(response: object) -> None:
+    with _INFLIGHT_LOCK:
+        _INFLIGHT.add(response)
+
+
+def _inflight_discard(response: object) -> None:
+    with _INFLIGHT_LOCK:
+        _INFLIGHT.discard(response)
+
+
+@contextmanager
+def _tracked(response: object) -> Iterator[object]:
+    """Register a response so a cancel can close it under a blocked read."""
+    _inflight_add(response)
+    try:
+        yield response
+    finally:
+        _inflight_discard(response)
+
+
+def abort_inflight() -> int:
+    """Close every response currently being read; returns how many."""
+    with _INFLIGHT_LOCK:
+        current = list(_INFLIGHT)
+    for response in current:
+        close = getattr(response, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - closing is best effort
+                pass
+    return len(current)
 
 # KRAKEN_RECORD=<path> wraps the real provider so each HTTP exchange lands in a
 # cassette file; KRAKEN_CASSETTE=<path> replays it with no network and no key.
@@ -421,7 +465,7 @@ class OpenAIProvider:
             # dies out of stream().
             raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
 
-        with response:
+        with _tracked(response):
             if self.streaming:
                 # _sse_events wraps its own transport reads. A delta-sink error
                 # is the client's failure, so the stream is consumed outside the
@@ -1122,7 +1166,7 @@ class AnthropicProvider:
         except Exception as error:
             raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
 
-        with response:
+        with _tracked(response):
             if self.streaming:
                 try:
                     yield from _anthropic_stream(_feed(response, recorder))
@@ -1424,7 +1468,7 @@ class ResponsesProvider:
         except Exception as error:
             raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
 
-        with response:
+        with _tracked(response):
             if self.streaming:
                 try:
                     yield from _responses_stream(_feed(response, recorder))

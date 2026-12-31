@@ -350,6 +350,74 @@ def test_a_cancel_while_the_model_is_answering_closes_the_turn(
     assert records[-1]["payload"]["reason"] == "cancelled"
 
 
+def test_a_cancel_closes_the_response_a_turn_is_blocked_reading(
+    tmp_path: Path,
+) -> None:
+    # Cancel used to be checked only between operations, so a turn blocked in
+    # a socket read waited out the provider timeout (300 s). The cancel path
+    # now closes the in-flight response, which unwinds the read as a provider
+    # error that the loop reports as the cancelled turn it is.
+    from kraken import provider as provider_mod
+    from kraken.provider import ProviderError
+
+    started = threading.Event()
+
+    class Blocking:
+        def __init__(self) -> None:
+            self.closed = threading.Event()
+
+        def close(self) -> None:
+            self.closed.set()
+
+        def read(self) -> bytes:
+            started.set()
+            assert self.closed.wait(10), "the cancel never closed the response"
+            raise ValueError("I/O operation on closed file")
+
+    class Blocked:
+        retries = 0
+        name = "blocked"
+
+        def stream(self, req):  # type: ignore[no-untyped-def]
+            response = Blocking()
+            provider_mod._inflight_add(response)
+            try:
+                response.read()
+            except Exception as error:
+                raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
+            finally:
+                provider_mod._inflight_discard(response)
+            yield Stop("stop")
+
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=Blocked(),
+        config=load_config(home / "config.toml"),
+    )
+
+    def lines():
+        yield prompt("block")
+        assert started.wait(5)
+        yield json.dumps({"t": "cancel"})
+
+    begin = time.monotonic()
+    assert srv.serve(lines()) == 0
+    elapsed = time.monotonic() - begin
+
+    events = sink.events()
+    ends = [event for event in events if event["t"] == "turn.end"]
+    assert ends and ends[-1]["reason"] == "cancelled"
+    assert not [event for event in events if event["t"] == "error"]
+    assert elapsed < 5, f"the cancel waited {elapsed:.1f}s for the read"
+
+
 def test_a_cancel_while_an_approval_is_pending_denies_the_call(
     tmp_path: Path,
 ) -> None:

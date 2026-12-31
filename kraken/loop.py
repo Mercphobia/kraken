@@ -294,6 +294,13 @@ class Loop:
                         )
                         break
                     except ProviderError as error:
+                        if self._cancelled():
+                            # A cancel closed the socket under this read: the
+                            # turn is cancelled, not a provider failure. No
+                            # retry, no fallback, no provider.error record.
+                            reason = "cancelled"
+                            self.journal.append("turn.cancelled", {"turn": turn})
+                            break
                         limit = getattr(chain[index], "retries", None)
                         if not isinstance(limit, int):
                             limit = self.retries
@@ -346,7 +353,7 @@ class Loop:
                         reason = "provider_error"
                         answer = str(error)
                         break
-                if reason == "provider_error":
+                if reason in ("provider_error", "cancelled"):
                     break
 
                 self.budget.tokens += reply.usage.total_tokens

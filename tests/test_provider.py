@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -325,6 +326,52 @@ def test_an_unexpected_network_exception_is_still_a_transport_error(
     assert str(error.value).startswith("transport: ")
     assert "ValueError" in str(error.value)
     assert "bad handshake" in str(error.value)
+
+
+def test_abort_inflight_closes_the_response_under_a_blocked_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A cancel arrives on the server's reader thread while the turn thread is
+    # inside response.read(): the only way to stop that read before the
+    # timeout is to close the response, which unwinds it as a transport error.
+    from kraken.provider import abort_inflight
+
+    config = load_config(write_config(tmp_path, MINIMAL))
+    provider = OpenAIProvider(config, "sk-test")
+    started = threading.Event()
+    closed = threading.Event()
+
+    class Blocking:
+        def __enter__(self) -> "Blocking":
+            return self
+
+        def __exit__(self, *_args: object) -> bool:
+            return False
+
+        def close(self) -> None:
+            closed.set()
+
+        def read(self) -> bytes:
+            started.set()
+            assert closed.wait(5), "abort_inflight never closed the response"
+            raise ValueError("I/O operation on closed file")
+
+    monkeypatch.setattr(kraken_net, "open_url", lambda *_a, **_k: Blocking())
+    caught: list[BaseException] = []
+
+    def consume() -> None:
+        try:
+            reply_of(provider, [{"role": "user", "content": "hi"}])
+        except BaseException as error:  # noqa: BLE001 - recording what the thread raised
+            caught.append(error)
+
+    worker = threading.Thread(target=consume)
+    worker.start()
+    assert started.wait(5)
+    assert abort_inflight() >= 1
+    worker.join(5)
+    assert caught and isinstance(caught[0], ProviderError)
+    assert str(caught[0]).startswith("transport: ")
 
 
 def test_a_body_that_is_not_utf8_is_a_transport_error(

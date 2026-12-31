@@ -181,6 +181,30 @@ def test_provider_error_is_recorded_and_turn_closed(tmp_path: Path) -> None:
     assert journal.verify() == (True, -1)
 
 
+def test_provider_error_after_cancel_is_a_cancelled_turn_not_a_provider_error(
+    tmp_path: Path,
+) -> None:
+    # A cancel closes the response under a blocking read, which surfaces as a
+    # ProviderError. With the cancel flag set that error is the cancel, not a
+    # provider failure: no retry, no provider.error, reason cancelled.
+    loop, journal, _provider, _executed = make_loop(tmp_path, script=[])
+    cancelled = {"on": False}
+
+    def boom(_req: object) -> object:
+        cancelled["on"] = True
+        raise ProviderError("transport: I/O operation on closed file")
+
+    loop.provider.stream = boom  # type: ignore[method-assign]
+    loop.cancelled = lambda: cancelled["on"]
+    result = loop.run("hi")
+    assert result.reason == "cancelled"
+    assert [record.kind for record in journal.read_all()] == [
+        "turn.start",
+        "turn.cancelled",
+        "turn.end",
+    ]
+
+
 def test_identical_call_three_times_stops_the_turn(tmp_path: Path) -> None:
     same = ToolCall(id="c1", name="read", arguments={"path": "a"})
     script = [Reply(text="", tool_calls=[same]) for _ in range(5)]

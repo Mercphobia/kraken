@@ -35,7 +35,13 @@ from kraken.journal import Journal, JournalError, Record, new_id
 from kraken.knowledge import KnowledgeStore
 from kraken.loop import Loop
 from kraken.prompt import identity_for
-from kraken.provider import Provider, ProviderError, ToolCall, build_chain
+from kraken.provider import (
+    Provider,
+    ProviderError,
+    ToolCall,
+    abort_inflight,
+    build_chain,
+)
 from kraken.replay import summarize
 from kraken.session import Session, SessionStore
 from kraken.tools import CATALOG, ToolSpec
@@ -399,6 +405,9 @@ class StdioServer:
                         self._cancel.set()
                         if waiting:
                             self._inbox.put(_CANCEL)
+                        # A turn blocked in a socket read would otherwise sit
+                        # until its timeout: close the response under it.
+                        abort_inflight()
                         continue
                 if request.t == "prompt":
                     # Only a prompt that can become a turn counts as pending;
