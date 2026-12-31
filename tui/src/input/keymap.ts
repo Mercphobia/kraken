@@ -111,6 +111,7 @@ export type UiAction =
   | { type: "files"; raw: string }
   | { type: "commands"; raw: string }
   | { type: "models"; raw: string }
+  | { type: "scroll"; delta: number }
   | { type: "editor"; raw: string }
   | { type: "none" };
 
@@ -158,6 +159,12 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (ctx.overlay === "commands") return { type: "commands", raw: key.raw };
   // The model picker filters and selects like the file picker.
   if (ctx.overlay === "models") return { type: "models", raw: key.raw };
+  // Transcript scrollback: PageUp/PageDown and Shift+Up/Down move the view
+  // back and forward over the committed lines.
+  if (ctx.overlay === null) {
+    if (key.raw === "\x1b[5~" || key.raw === "\x1b[1;2A") return { type: "scroll", delta: -1 };
+    if (key.raw === "\x1b[6~" || key.raw === "\x1b[1;2B") return { type: "scroll", delta: 1 };
+  }
   // A panel is modal for plain keys: they do nothing, and above all they
   // do not fall through to the editor behind the panel.
   if (ctx.overlay !== null) return { type: "none" };

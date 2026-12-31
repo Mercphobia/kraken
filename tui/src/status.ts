@@ -36,6 +36,7 @@ export function statusLine(ui: UiState, sep = "|", width?: number): string {
   }
   if (ui.isolation !== "") parts.push({ text: `isolation: ${ui.isolation}`, drop: 30 });
   if (ui.tokensLeft !== null) parts.push({ text: `tokens left: ${ui.tokensLeft}`, drop: 20 });
+  if (ui.scroll > 0) parts.push({ text: `scroll -${ui.scroll}`, drop: 50 });
   if (ui.tainted) parts.push({ text: "TAINTED", drop: 100 });
   if (ui.model !== "") parts.push({ text: ui.model, drop: 10 });
   const render = () => parts.map((part) => part.text).join(` ${sep} `);

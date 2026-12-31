@@ -35,6 +35,25 @@ test("transcript fills the rows above the input row", () => {
   assert.equal(frame.line(4).trimEnd(), ">");
 });
 
+test("scroll shows earlier rows instead of the tail", () => {
+  const many = Array.from({ length: 8 }, (_, index) => `r${index}`);
+  const base = buildFrame(
+    { lines: lines(...many), input: "", cursor: 0 },
+    { ...caps, width: 20, height: 5 },
+  );
+  assert.equal(base.line(0).trimEnd(), "r4");
+  const scrolled = buildFrame(
+    { lines: lines(...many), input: "", cursor: 0, scroll: 2 },
+    { ...caps, width: 20, height: 5 },
+  );
+  assert.equal(scrolled.line(0).trimEnd(), "r2");
+  const beyond = buildFrame(
+    { lines: lines(...many), input: "", cursor: 0, scroll: 99 },
+    { ...caps, width: 20, height: 5 },
+  );
+  assert.equal(beyond.line(0).trimEnd(), "r0");
+});
+
 test("streaming thinking draws dim above the answer fragment", () => {
   const frame = buildFrame(
     {

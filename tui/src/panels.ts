@@ -21,7 +21,8 @@ export type PanelKind =
   | "commands"
   | "todo"
   | "agents"
-  | "models";
+  | "models"
+  | "tools";
 
 export const PANEL_KINDS: PanelKind[] = [
   "sessions",
@@ -34,6 +35,7 @@ export const PANEL_KINDS: PanelKind[] = [
   "todo",
   "agents",
   "models",
+  "tools",
 ];
 
 export type PanelState = {
@@ -54,6 +56,7 @@ const PANEL_TITLES: Record<PanelKind, string> = {
   todo: "Tasks",
   agents: "Agents",
   models: "Models",
+  tools: "Tools",
 };
 
 // The `/` palette: the slash commands the engine actually answers (server
@@ -91,6 +94,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "theme", description: "switch theme: theme ungu|laut|api|toxic|pink" },
   { name: "model", description: "switch model: pick from the list or model <name>" },
   { name: "agents", description: "delegated child turns in this session" },
+  { name: "tools", description: "tools the harness exposes in this session" },
   { name: "rewind", description: "fork back to an earlier turn: rewind [turns]" },
   { name: "commands", description: "list custom commands in .kraken/commands/" },
   { name: "map", description: "workspace file map with symbols" },
@@ -156,6 +160,8 @@ export function panelRequest(kind: PanelKind): WireRequest | null {
       return { t: "slash", command: "agents", args: "--json" };
     case "models":
       return { t: "slash", command: "model", args: "--json" };
+    case "tools":
+      return { t: "slash", command: "tools", args: "--json" };
     case "keys":
     case "commands":
       return null;

@@ -227,6 +227,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
       thinking: ui.transcript.thinking,
+      scroll: ui.scroll,
       streamingCursor: ui.transcript.streaming ? (glyphs.spinner === "*" ? "_" : "\u258c") : "",
       streamingPrefix: glyphs.blockMark,
       working: ui.busy ? workingText(ui, glyphs.sep) : "",
@@ -334,6 +335,10 @@ const dispatch = (event: UiEvent | WireEvent) => {
               return;
             case "models":
               dispatch({ t: "ui.models-key", raw: action.raw });
+              return;
+            case "scroll":
+              dispatch({ t: "ui.scroll", delta: action.delta });
+              render();
               return;
             case "none":
               return;

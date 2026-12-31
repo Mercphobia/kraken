@@ -42,6 +42,8 @@ export type FrameInput = {
   // Text streaming in from the model right now: drawn dim italic after the
   // transcript, committed to a normal line when turn.end arrives.
   streaming?: string;
+  // Rows scrolled back from the tail (0 follows the newest line).
+  scroll?: number;
   // Reasoning trace streaming beside the answer: drawn dim above the
   // streaming fragment, capped by the same tail slice as everything else.
   thinking?: string;
@@ -146,11 +148,19 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
       prefix: index === 0 ? frame.streamingPrefix : "  ",
     }));
     const tail = [...wrapped(frame.lines, caps.width), ...thinking, ...wrapped(streaming, caps.width)];
-    const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
+    // Scrollback: offset counts rows back from the tail, clamped to the
+    // history that exists so a PageUp past the top just stops.
+    const maxOffset = Math.max(0, tail.length - Math.max(0, transcriptRows));
+    const offset = Math.min(Math.max(0, frame.scroll ?? 0), maxOffset);
+    const visible =
+      transcriptRows > 0
+        ? tail.slice(Math.max(0, tail.length - transcriptRows - offset), tail.length - offset)
+        : [];
     const heroOnly =
       frame.lines.length > 0 && frame.lines.every((line) => line.hero === true);
     const heroDrawn =
       heroOnly &&
+      offset === 0 &&
       !hasText(frame.streaming) &&
       dockLines.length === 0 &&
       drawHeroSideBySide(screen, frame.lines, caps, top, transcriptRows);

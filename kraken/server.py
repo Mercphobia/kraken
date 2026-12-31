@@ -1619,6 +1619,20 @@ class StdioServer:
                 )
             )
             return
+        if command == "tools":
+            # The tool names the harness exposes this session (discovered MCP
+            # tools included when the catalog is known).
+            names = sorted(self._tool_specs) if self._tool_specs else sorted(CATALOG_BY_NAME)
+            _, flags_tools = _flags(args, ())
+            if "json" in flags_tools:
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(names)))
+            else:
+                self.emit(
+                    wire.slash_result(
+                        True, 0, stdout="\n".join(names) if names else "no tools in the catalog"
+                    )
+                )
+            return
         if command == "agents":
             # Delegated child turns live in this session's own journal: a
             # turn.start carrying `parent_turn` is a child of that turn. The

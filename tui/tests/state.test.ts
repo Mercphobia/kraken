@@ -313,6 +313,19 @@ test("Enter on an exact typed command sends it immediately", () => {
   assert.equal(outcome.state.editor.text, "");
 });
 
+test("ui.scroll moves the view back and clamps at the tail", () => {
+  let state = reduce(createUiState(), { t: "ui.scroll", delta: -1 }).state;
+  assert.equal(state.scroll, 8);
+  state = reduce(state, { t: "ui.scroll", delta: -1 }).state;
+  assert.equal(state.scroll, 16);
+  state = reduce(state, { t: "ui.scroll", delta: 1 }).state;
+  assert.equal(state.scroll, 8);
+  state = reduce(state, { t: "ui.scroll", delta: 5 }).state;
+  assert.equal(state.scroll, 0);
+  const same = reduce(state, { t: "ui.scroll", delta: 1 });
+  assert.equal(same.state, state, "scrolling past the tail is a no-op");
+});
+
 test("session.switched updates the header session without a second ready block", () => {
   const state = reduce(createUiState(), { t: "session.switched", session: "s9", model: "m2" }).state;
   assert.equal(state.session, "s9");

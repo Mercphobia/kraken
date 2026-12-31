@@ -79,6 +79,14 @@ test("ctrl+c interrupts a running turn and alt+enter/alt+b reach the editor", ()
   });
 });
 
+test("PageUp/PageDown and Shift+Up/Down scroll the transcript when no overlay is open", () => {
+  assert.deepEqual(routeKey(plain, parseKey("\x1b[5~")), { type: "scroll", delta: -1 });
+  assert.deepEqual(routeKey(plain, parseKey("\x1b[6~")), { type: "scroll", delta: 1 });
+  assert.deepEqual(routeKey(plain, parseKey("\x1b[1;2A")), { type: "scroll", delta: -1 });
+  assert.deepEqual(routeKey(plain, parseKey("\x1b[1;2B")), { type: "scroll", delta: 1 });
+  assert.deepEqual(routeKey(keysOpen, parseKey("\x1b[5~")), { type: "none" });
+});
+
 test("every displayed hint has a binding that answers it", () => {
   for (const binding of HINT_BINDINGS) {
     const action = routeKey(binding.ctx, parseKey(binding.raw));

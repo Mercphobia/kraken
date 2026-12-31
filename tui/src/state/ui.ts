@@ -42,6 +42,9 @@ import type { WireEvent, WireRequest } from "../wire.ts";
 // (sub-second) and short enough that waiting ends before a person wonders
 export const PANEL_TIMEOUT_MS = 10_000;
 
+// how many transcript rows one PageUp/PageDown press moves
+export const SCROLL_ROWS = 8;
+
 export type UiState = {
   transcript: Transcript;
   editor: EditorState;
@@ -64,6 +67,9 @@ export type UiState = {
   // Header facts: which session and which model this client is attached to.
   session: string;
   model: string;
+  // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
+  // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
+  scroll: number;
   // A turn is running: the frame draws a working line and Escape cancels.
   busy: boolean;
   // When the running turn started, on the reducer's clock -- the working
@@ -101,6 +107,7 @@ export type UiEvent =
   | { t: "ui.dock-tab" }
   | { t: "ui.dock-decide"; approved: boolean }
   | { t: "ui.queued"; text: string }
+  | { t: "ui.scroll"; delta: number }
   | { t: "ui.tick"; now: number };
 
 export type ReduceOutcome = { state: UiState; send: WireRequest[] };
@@ -128,6 +135,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
       todo: closedPanel("todo"),
       agents: closedPanel("agents"),
       models: closedPanel("models"),
+      tools: closedPanel("tools"),
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),
@@ -138,6 +146,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     tokensLeft: null,
     session: "",
     model: "",
+    scroll: 0,
     busy: false,
     busySince: null,
     glyphs,
@@ -427,6 +436,13 @@ export function reduce(
         };
       }
       return { state, send: [] };
+    }
+    case "ui.scroll": {
+      const { delta } = event as Extract<UiEvent, { t: "ui.scroll" }>;
+      // delta -1 is "back in time" (PageUp), +1 returns to the tail.
+      const scroll = Math.max(0, state.scroll - delta * SCROLL_ROWS);
+      if (scroll === state.scroll) return { state, send: [] };
+      return { state: { ...state, scroll }, send: [] };
     }
     case "ui.tick": {
       const { now } = event as Extract<UiEvent, { t: "ui.tick" }>;
