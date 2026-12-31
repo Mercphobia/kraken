@@ -539,6 +539,20 @@ class StdioServer:
                 result = self._loop.run(
                     text, messages=list(self._history), turn=turn, images=images
                 )
+            except KeyboardInterrupt:
+                # Ctrl+C lands inside a blocked socket read as a
+                # BaseException, so the `except Exception` below never saw
+                # it: the whole engine died with a traceback and the client
+                # lost the session. One interrupted turn ends the turn and
+                # nothing else -- the client owns the lifecycle and can
+                # still send cancel or shutdown.
+                self.emit(wire.error("engine", "interrupted", fatal=False))
+                self.emit(
+                    wire.turn_end(
+                        turn, "", SystemClock().now_ms() - started, reason="cancelled"
+                    )
+                )
+                return
             except Exception as error:
                 self.emit(wire.error("engine", str(error), fatal=True))
                 self.emit(
@@ -1582,6 +1596,10 @@ class StdioServer:
                 continue
             try:
                 self.handle(item)
+            except KeyboardInterrupt:
+                # An interrupt between turns ends nothing: report it and keep
+                # serving, the same rule the turn-level handler applies.
+                self.emit(wire.error("engine", "interrupted", fatal=False))
             except Exception as error:  # noqa: BLE001 - a bare traceback over the pipe is no event
                 # One bad request must still produce a wire event: a traceback
                 # on stderr is invisible to a client reading stdout, and it

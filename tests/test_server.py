@@ -255,6 +255,91 @@ def test_a_broken_engine_names_the_engine_not_the_provider(
     assert "unreadable" in str(engine[0]["detail"])
 
 
+def test_a_sigint_during_a_turn_ends_the_turn_not_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ctrl+C in the blocked socket read arrives as KeyboardInterrupt, a
+    # BaseException: the turn's own `except Exception` never saw it, so the
+    # whole engine died with a traceback and the client lost the session.
+    # One interrupted turn must cost one turn, not the engine.
+    from kraken.provider import EchoProvider
+
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text(
+        "[provider]\n"
+        'base_url = "https://example.test/v1"\n'
+        'model = "test-model"\n'
+        'api_key_env = "KRAKEN_API_KEY"\n'
+        "timeout_s = 300\n"
+        "stream = false\n"
+        "[budget]\n"
+        "max_tokens_per_turn = 1000\n"
+        "max_tool_calls_per_turn = 10\n"
+        "max_wall_s_per_turn = 60\n"
+        "max_delegation_depth = 3\n"
+        "[harness]\n"
+        'approval = "ask"\n'
+        "approval_timeout_s = 300\n"
+        'taint = "on"\n'
+        "sandbox = false\n"
+        "journal_fsync = true\n"
+        "[tui]\n"
+        'theme = "dark"\n'
+        "[agent]\n"
+        'identity_file = "IDENTITY.md"\n'
+        'authority = "act"\n'
+        'style = "plain"\n',
+        encoding="utf-8",
+    )
+
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=server.SessionStore(home / "sessions", server.SystemClock()),
+        out=sink,
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(),
+    )
+
+    original_prepare = srv._prepare
+    calls = {"n": 0}
+
+    def prepare_with_interrupt() -> None:
+        original_prepare()
+        assert srv._loop is not None
+        original_run = srv._loop.run
+
+        def run(text: str, **kwargs: object) -> object:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise KeyboardInterrupt
+            return original_run(text, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(srv._loop, "run", run)
+
+    monkeypatch.setattr(srv, "_prepare", prepare_with_interrupt)
+
+    assert srv.serve(
+        iter(
+            [
+                json.dumps({"t": "prompt", "text": "one"}),
+                json.dumps({"t": "prompt", "text": "two"}),
+            ]
+        )
+    ) == 0
+
+    events = sink.events()
+    starts = [event for event in events if event["t"] == "turn.start"]
+    assert len(starts) == 2, "the second prompt is still served"
+    ends = [event for event in events if event["t"] == "turn.end"]
+    assert ends[0]["reason"] == "cancelled"
+    errors = [event for event in events if event["t"] == "error" and event["where"] == "engine"]
+    assert errors and errors[0]["fatal"] is False
+    assert srv.stopped is False
+
+
 def test_a_prompt_without_text_does_not_leave_a_turn_pending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

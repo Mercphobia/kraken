@@ -306,6 +306,27 @@ def test_transport_failures_become_provider_errors(
     assert str(error.value).startswith("transport: ")
 
 
+def test_an_unexpected_network_exception_is_still_a_transport_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A TLS stack can raise types outside the transport tuple (Termux's ssl
+    # raised a ValueError out of the handshake -- the traceback that killed
+    # the engine). One unhandled type must not escape stream(): everything
+    # the opener raises on the way to a response is transport.
+    config = load_config(write_config(tmp_path, MINIMAL))
+    provider = OpenAIProvider(config, "sk-test")
+
+    def fail(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("bad handshake")
+
+    monkeypatch.setattr(kraken_net, "open_url", fail)
+    with pytest.raises(ProviderError) as error:
+        reply_of(provider, [{"role": "user", "content": "hi"}])
+    assert str(error.value).startswith("transport: ")
+    assert "ValueError" in str(error.value)
+    assert "bad handshake" in str(error.value)
+
+
 def test_a_body_that_is_not_utf8_is_a_transport_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

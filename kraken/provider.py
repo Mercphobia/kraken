@@ -414,6 +414,12 @@ class OpenAIProvider:
             # failures. They belong in the journal as provider.error, not in a
             # traceback that loses the turn.
             raise ProviderError(f"transport: {error}") from error
+        except Exception as error:
+            # Anything else the network stack raises on the way to a response
+            # (a TLS quirk, a Termux ssl ValueError out of the handshake):
+            # still transport, still a ProviderError, never a traceback that
+            # dies out of stream().
+            raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
 
         with response:
             if self.streaming:
@@ -437,6 +443,10 @@ class OpenAIProvider:
                 raise ProviderError(f"transport: {error}") from error
             except UnicodeDecodeError as error:
                 raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
+            except Exception as error:
+                raise ProviderError(
+                    f"transport: {type(error).__name__}: {error}"
+                ) from error
 
         if recorder is not None:
             recorder.set_body(raw)
@@ -1109,6 +1119,8 @@ class AnthropicProvider:
             ) from error
         except (urllib.error.URLError, *_TRANSPORT_ERRORS) as error:
             raise _as_provider_error(error) from error
+        except Exception as error:
+            raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
 
         with response:
             if self.streaming:
@@ -1127,6 +1139,10 @@ class AnthropicProvider:
                 raise ProviderError(f"transport: {error}") from error
             except UnicodeDecodeError as error:
                 raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
+            except Exception as error:
+                raise ProviderError(
+                    f"transport: {type(error).__name__}: {error}"
+                ) from error
 
         if recorder is not None:
             recorder.set_body(raw)
@@ -1405,6 +1421,8 @@ class ResponsesProvider:
             ) from error
         except (urllib.error.URLError, *_TRANSPORT_ERRORS) as error:
             raise _as_provider_error(error) from error
+        except Exception as error:
+            raise ProviderError(f"transport: {type(error).__name__}: {error}") from error
 
         with response:
             if self.streaming:
@@ -1423,6 +1441,10 @@ class ResponsesProvider:
                 raise ProviderError(f"transport: {error}") from error
             except UnicodeDecodeError as error:
                 raise ProviderError(f"transport: provider body is not UTF-8: {error}") from error
+            except Exception as error:
+                raise ProviderError(
+                    f"transport: {type(error).__name__}: {error}"
+                ) from error
 
         if recorder is not None:
             recorder.set_body(raw)
