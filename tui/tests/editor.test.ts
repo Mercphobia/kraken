@@ -117,3 +117,44 @@ test("ctrl+c clears a draft first and only exits on an empty line", () => {
   const exit = key(cleared.state, "\x03");
   assert.equal(exit.exitRequested, true);
 });
+
+test("shift+enter and alt+enter add a newline instead of submitting", () => {
+  const s = type(createEditor(), "one");
+  const shift = key(s, "\x1b[13;2u");
+  assert.equal(shift.submitted, null);
+  assert.equal(shift.state.text, "one\n");
+  const alt = key(shift.state, "\x1b\r");
+  assert.equal(alt.state.text, "one\n\n");
+});
+
+test("ctrl+d exits the client", () => {
+  assert.equal(key(createEditor(), "\x04").exitRequested, true);
+});
+
+test("ctrl+z undoes and ctrl+y redoes a draft edit", () => {
+  let s = type(createEditor(), "abc");
+  s = key(s, "d").state;
+  assert.equal(s.text, "abcd");
+  s = key(s, "\x1a").state;
+  assert.equal(s.text, "abc");
+  s = key(s, "\x1a").state;
+  assert.equal(s.text, "ab");
+  s = key(s, "\x19").state;
+  assert.equal(s.text, "abc");
+});
+
+test("word motion and word deletion use Ctrl+Arrow, Meta+B/F and Alt+Delete", () => {
+  let s = type(createEditor(), "one two three");
+  s = key(s, "\x1b[1;5D").state; // Ctrl+Left: start of "three"
+  assert.equal(s.cursor, 8);
+  s = key(s, "\x1bb").state; // Meta+B: start of "two"
+  assert.equal(s.cursor, 4);
+  s = key(s, "\x1b[1;5C").state; // Ctrl+Right: end of "two"
+  assert.equal(s.cursor, 7);
+  s = key(s, "\x1bf").state; // Meta+F: end of "three"
+  assert.equal(s.cursor, 13);
+  let del = type(createEditor(), "one two");
+  del = key(del, "\x1b[H").state;
+  del = key(del, "\x1b[3;3~").state; // Alt+Delete
+  assert.equal(del.text, " two");
+});

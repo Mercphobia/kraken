@@ -7,7 +7,10 @@
 // repaints through the diff renderer. Everything either mode shows comes
 // from the same transcript reducer, so the two cannot drift apart.
 
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -21,6 +24,8 @@ import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
+import { hasInterpolation, interpolateShell } from "./interp.ts";
+import { historyPath, parseHistory, serializeHistory } from "./history.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
 import { paintFull } from "./screen.ts";
@@ -101,6 +106,19 @@ export function requestForLine(line: string): WireRequest | null {
   return { t: "prompt", text: trimmed };
 }
 
+// `{!cmd}` in a prompt runs locally before the prompt leaves the client
+// (Hermes does the same inline interpolation). A failing command becomes
+// its stderr text rather than aborting the submit.
+function runLocalShell(command: string): string {
+  try {
+    return execSync(command, { encoding: "utf8", timeout: 30_000 });
+  } catch (error) {
+    const failed = error as { stderr?: string; message?: string };
+    const stderr = (failed.stderr ?? "").trim();
+    return stderr !== "" ? stderr : failed.message ?? "shell failed";
+  }
+}
+
 export async function runPlainClient(
   engineArgv: string[],
   input: NodeJS.ReadableStream,
@@ -170,6 +188,18 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
     engine.onError((error) => done(null, error));
   });
   let ui = createUiState(glyphs);
+  // Input history lives on disk so a restart keeps the drafts visible via
+  // the up arrow (history.ts holds the path + parse/serialise helpers).
+  const historyFile = historyPath(process.env.KRAKEN_HOME, homedir());
+  let savedHistory: string[] = [];
+  try {
+    savedHistory = parseHistory(readFileSync(historyFile, "utf8"));
+  } catch {
+    savedHistory = [];
+  }
+  if (savedHistory.length > 0) {
+    ui = withEditor(ui, { ...ui.editor, history: savedHistory });
+  }
   let stopped = false;
   let exitRequested = false;
   // Pasted blocks this session folded: the draft shows the placeholder, the
@@ -310,7 +340,20 @@ const dispatch = (event: UiEvent | WireEvent) => {
               const edited = applyKey(ui.editor, action.raw);
               ui = withEditor(ui, edited.state);
               if (edited.submitted !== null) {
-                const submitted = expandPastes(edited.submitted, pastes);
+                const expanded = expandPastes(edited.submitted, pastes);
+                const submitted =
+                  hasInterpolation(expanded) &&
+                  !expanded.trimStart().startsWith("/") &&
+                  !expanded.trimStart().startsWith("!")
+                    ? interpolateShell(expanded, runLocalShell)
+                    : expanded;
+                try {
+                  mkdirSync(dirname(historyFile), { recursive: true });
+                  writeFileSync(historyFile, serializeHistory(edited.state.history));
+                } catch {
+                  // History on disk is a convenience; a read-only home must
+                  // not stop a prompt from being sent.
+                }
                 const request = requestForLine(submitted);
                 if (request !== null) {
                   // A prompt sent while a turn runs waits in the engine's

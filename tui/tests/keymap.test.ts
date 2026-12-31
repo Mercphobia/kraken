@@ -66,6 +66,19 @@ test("escape closes an open panel and does nothing without one", () => {
   assert.deepEqual(routeKey(plain, parseKey("\x1b")), { type: "editor", raw: "\x1b" });
 });
 
+test("ctrl+c interrupts a running turn and alt+enter/alt+b reach the editor", () => {
+  const busy: RouteContext = { overlay: null, dockOpen: false, busy: true };
+  assert.deepEqual(routeKey(busy, parseKey("\x03")), { type: "cancel" });
+  assert.deepEqual(routeKey(plain, parseKey("\x03")), { type: "editor", raw: "\x03" });
+  assert.deepEqual(routeKey(plain, parseKey("\x1b\r")), { type: "editor", raw: "\x1b\r" });
+  assert.deepEqual(routeKey(plain, parseKey("\x1bb")), { type: "editor", raw: "\x1bb" });
+  // Shift+Enter (CSI u) reaches the editor too, which folds it to a newline.
+  assert.deepEqual(routeKey(plain, parseKey("\x1b[13;2u")), {
+    type: "editor",
+    raw: "\x1b[13;2u",
+  });
+});
+
 test("every displayed hint has a binding that answers it", () => {
   for (const binding of HINT_BINDINGS) {
     const action = routeKey(binding.ctx, parseKey(binding.raw));

@@ -161,10 +161,18 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   // A panel is modal for plain keys: they do nothing, and above all they
   // do not fall through to the editor behind the panel.
   if (ctx.overlay !== null) return { type: "none" };
+  // Ctrl+C during a running turn interrupts it; idle it belongs to the
+  // editor (clear the draft, then exit), the same as Hermes.
+  if (key.ctrl && key.name === "c" && ctx.busy === true) return { type: "cancel" };
   // Escape cancels a running turn (pi's "escape interrupt"); with nothing
   // running it belongs to the editor, where it does nothing.
   if (key.name === "escape" && !key.ctrl && !key.alt && ctx.busy === true) {
     return { type: "cancel" };
+  }
+  // Alt+Enter is a newline in the draft and Alt+B/F move by word: they are
+  // the editor's keys, not unbound Alt chords.
+  if (key.alt && (key.name === "\r" || key.name === "\n" || key.name === "b" || key.name === "f")) {
+    return { type: "editor", raw: key.raw };
   }
   // Alt combinations without a dock have no binding; control bytes and
   // everything else belong to the editor, which knows its own keys.
