@@ -10,6 +10,7 @@ import type { Role } from "./themes.ts";
 import type { Glyphs } from "./glyphs.ts";
 import { ASCII_GLYPHS } from "./glyphs.ts";
 import type { WireEvent } from "./wire.ts";
+import { stringWidth } from "./layout.ts";
 
 export type { WireEvent } from "./wire.ts";
 
@@ -58,14 +59,55 @@ export function pushLines(
   ];
 }
 
-function pushAnswer(transcript: Transcript, text: string, prefix: string): Line[] {
+function tableCells(row: string): string[] {
+  let text = row.trim();
+  if (text.startsWith("|")) text = text.slice(1);
+  if (text.endsWith("|")) text = text.slice(0, -1);
+  return text.split("|").map((cell) => cell.trim());
+}
+
+// A separator row is the second line that makes a pipe block a table:
+// every cell is dashes with optional alignment colons (`---`, `:---`,
+// `---:`, `:---:`). Two pipe lines without it are just text with pipes.
+function isTableSeparator(cells: string[]): boolean {
+  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell));
+}
+
+// The table becomes plain text lines aligned on string width: header in
+// `section`, a rule under it, body in `text`. No new role and no box glyphs,
+// so the same block reads the same at 16 colors and in ASCII -- the columns
+// are the signal, not the paint.
+function renderTable(rows: string[][], glyphs: Glyphs): Line[] {
+  const cols = Math.max(...rows.map((row) => row.length));
+  const widths = Array.from({ length: cols }, (_, c) =>
+    Math.max(1, ...rows.map((row) => stringWidth(row[c] ?? ""))),
+  );
+  const padCell = (cell: string, width: number) =>
+    cell + " ".repeat(Math.max(0, width - stringWidth(cell)));
+  const format = (row: string[]): string =>
+    Array.from({ length: cols }, (_, c) =>
+      c === cols - 1 ? (row[c] ?? "") : padCell(row[c] ?? "", widths[c]),
+    ).join(` ${glyphs.v} `);
+  const header = format(rows[0] ?? []);
+  const body = rows.slice(1).map(format);
+  const width = Math.max(stringWidth(header), ...body.map(stringWidth));
+  return [
+    { text: header, role: "section" },
+    { text: glyphs.rule.repeat(width), role: "dim" },
+    ...body.map((text): Line => ({ text, role: "text" })),
+  ];
+}
+
+function pushAnswer(transcript: Transcript, text: string, prefix: string, glyphs: Glyphs): Line[] {
   if (text === "") return transcript.lines;
   const hang = " ".repeat(prefix.length);
   const lines: Line[] = [];
   let inCode = false;
   let language = "text";
-  text.split("\n").forEach((raw, index) => {
-    const mark = index === 0 ? prefix : hang;
+  const rawLines = text.split("\n");
+  for (let index = 0; index < rawLines.length; index++) {
+    const raw = rawLines[index];
+    const mark = lines.length === 0 ? prefix : hang;
     const trimmed = raw.trim();
     if (trimmed.startsWith("```")) {
       if (!inCode) {
@@ -75,18 +117,31 @@ function pushAnswer(transcript: Transcript, text: string, prefix: string): Line[
       } else {
         inCode = false;
       }
-      return;
+      continue;
     }
     if (inCode) {
       lines.push({ text: raw, role: "code", prefix: mark, code: language });
-      return;
+      continue;
     }
     if (/^#{1,6}\s/.test(raw)) {
       lines.push({ text: raw, role: "section", prefix: mark });
-      return;
+      continue;
+    }
+    if (trimmed.startsWith("|")) {
+      let end = index;
+      while (end < rawLines.length && rawLines[end].trim().startsWith("|")) end++;
+      const run = rawLines.slice(index, end);
+      if (run.length >= 2 && isTableSeparator(tableCells(run[1]))) {
+        const rows = [tableCells(run[0]), ...run.slice(2).map(tableCells)];
+        for (const line of renderTable(rows, glyphs)) {
+          lines.push({ ...line, prefix: lines.length === 0 ? prefix : hang });
+        }
+        index = end - 1;
+        continue;
+      }
     }
     lines.push({ text: raw, role: "text", prefix: mark });
-  });
+  }
   return [...transcript.lines, ...lines];
 }
 
@@ -215,7 +270,7 @@ export function applyEvent(
       // for engines that never stream.
       const text = transcript.streaming !== "" ? transcript.streaming : event.answer;
       return {
-        lines: pushAnswer(transcript, text, glyphs.blockMark),
+        lines: pushAnswer(transcript, text, glyphs.blockMark, glyphs),
         streaming: "",
       };
     }

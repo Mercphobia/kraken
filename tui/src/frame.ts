@@ -198,7 +198,8 @@ function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void
       shown = shown
         .replace(/^(\s*)[-*]\s+/, `$1${caps.unicode ? "\u2022" : "-"} `)
         .replace(/`([^`]+)`/g, "$1")
-        .replace(/\*\*([^*]+)\*\*/g, "$1");
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)");
     }
     if (prefix !== "") {
       const markRole = PREFIX_ROLE[line.role];

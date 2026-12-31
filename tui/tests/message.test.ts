@@ -78,6 +78,36 @@ test("a tool result with no text still shows its duration", () => {
   assert.deepEqual(t.lines.map((line) => line.text), ["7ms"]);
 });
 
+test("a markdown table renders as aligned columns under a rule", () => {
+  const answer = [
+    "| name | value |",
+    "|------|-------|",
+    "| a | 1 |",
+    "| long | 22 |",
+  ].join("\n");
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer, ms: 1 });
+  assert.deepEqual(
+    t.lines.map((line) => line.text),
+    ["name | value", "------------", "a    | 1", "long | 22"],
+  );
+  assert.equal(t.lines[0].role, "section");
+  assert.equal(t.lines[1].role, "dim");
+  assert.equal(t.lines[2].role, "text");
+});
+
+test("pipe lines without a separator row stay plain text", () => {
+  let t = createTranscript();
+  t = applyEvent(t, {
+    t: "turn.end",
+    turn: "t1",
+    answer: "| just | pipes |\n| not | a table |",
+    ms: 1,
+  });
+  assert.equal(t.lines[0].text, "| just | pipes |");
+  assert.equal(t.lines[0].role, "text");
+});
+
 test("approval, error, budget, and slash results render as lines", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "approval.request", call_id: "c1", summary: "run shell", reason: "risk high" });

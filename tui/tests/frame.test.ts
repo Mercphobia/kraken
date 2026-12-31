@@ -35,6 +35,11 @@ test("transcript fills the rows above the input row", () => {
   assert.equal(frame.line(4).trimEnd(), ">");
 });
 
+test("a markdown link renders as label plus url", () => {
+  const frame = buildFrame({ lines: lines("[docs](http://x.y)"), input: "", cursor: 0 }, caps);
+  assert.equal(frame.line(0).trimEnd(), "docs (http://x.y)");
+});
+
 test("code lines paint syntax roles over a tinted block", () => {
   const frame = buildFrame(
     {
