@@ -22,7 +22,7 @@ import { renderCommands, renderFiles, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
-import { diff, type ScreenBuffer } from "./screen.ts";
+import { paintFull } from "./screen.ts";
 import { statusLine, workingText } from "./status.ts";
 import { glyphsFor, type Glyphs } from "./glyphs.ts";
 import { setTheme } from "./themes.ts";
@@ -169,7 +169,6 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
     engine.onError((error) => done(null, error));
   });
   let ui = createUiState(glyphs);
-  let prev: ScreenBuffer | null = null;
   let stopped = false;
   let exitRequested = false;
 
@@ -200,8 +199,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
     };
     const frame = buildFrame(frameInput, caps);
     const pos = cursorPosition(frameInput, caps);
-    process.stdout.write(diff(prev, frame, caps) + `\x1b[${pos.y + 1};${pos.x + 1}H`);
-    prev = frame;
+    process.stdout.write(paintFull(frame, caps) + `\x1b[${pos.y + 1};${pos.x + 1}H`);
   };
   // Termux resizes the pty when the soft keyboard opens or closes, and any
   // terminal can be resized at any time. Re-probe the size, clear the old
@@ -211,7 +209,6 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
     const next = detectCaps(gatherProbes());
     if (next.width === caps.width && next.height === caps.height) return;
     caps = next;
-    prev = null;
     if (stopped) return;
     process.stdout.write("\x1b[2J\x1b[H");
     render();

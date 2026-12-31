@@ -155,3 +155,20 @@ export function diff(prev: ScreenBuffer | null, next: ScreenBuffer, caps: Caps):
   }
   return out;
 }
+
+// The static repaint the client ships with: every row addressed absolutely,
+// no newline anywhere. A diff cursor-walks around changed spans, and once a
+// terminal between frames has scrolled -- a Termux soft-keyboard resize, a
+// notification, output from a stray background process -- the walk writes
+// into the wrong rows and the frame desyncs until the next full clear. This
+// repaint cannot desync: it addresses every row of the fixed frame by
+// absolute position, and a frame that never emits a newline can never push
+// the screen. The cost is the whole buffer per frame, which at terminal
+// sizes is a single write of a few kilobytes.
+export function paintFull(screen: ScreenBuffer, caps: Caps): string {
+  let out = "";
+  for (let y = 0; y < screen.height; y++) {
+    out += `\x1b[${y + 1};1H` + renderSpan(screen, y, 0, screen.width - 1, caps);
+  }
+  return out;
+}

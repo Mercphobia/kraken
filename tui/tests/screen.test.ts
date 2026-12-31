@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createScreen, diff, type Caps } from "../src/screen.ts";
+import { createScreen, diff, paintFull, type Caps } from "../src/screen.ts";
 
 const colorCaps: Caps = {
   tier: "tty",
@@ -81,4 +81,21 @@ test("color depth follows caps: 256 indexed, 16 basic, 0 none", () => {
   assert.ok(basic.includes("[91m"), basic);
   const none = diff(null, styled, { ...colorCaps, colors: 0 });
   assert.ok(!none.includes("38;5") && !none.includes("[91m"), none);
+});
+
+test("paintFull addresses every row absolutely and never emits a newline", () => {
+  const screen = createScreen(10, 3);
+  screen.writeText(0, 0, "hello", { fg: 2 });
+  screen.writeText(0, 2, "bye", {});
+  const out = paintFull(screen, colorCaps);
+  // Absolute row addressing, one per row: a repaint that never relies on
+  // the cursor wrapping cannot push the screen, whatever the terminal did
+  // between frames.
+  assert.ok(out.includes("\x1b[1;1H"));
+  assert.ok(out.includes("\x1b[2;1H"));
+  assert.ok(out.includes("\x1b[3;1H"));
+  assert.ok(!out.includes("\n"), "a newline is the one byte that can scroll");
+  assert.ok(out.includes("hello") && out.includes("bye"));
+  // A styled span is closed, so the row after it does not inherit the color.
+  assert.ok(out.includes("\x1b[0m"));
 });
