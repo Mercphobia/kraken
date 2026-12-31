@@ -366,6 +366,11 @@ export function applyEvent(
       const text = event.on ? `taint: on via ${event.tool}` : "taint: off";
       return { ...transcript, lines: pushLines(transcript, text, "accent") };
     }
+    case "session.switched":
+      return {
+        ...transcript,
+        lines: pushLines(transcript, `session -> ${event.session}`, "dim"),
+      };
     case "slash.result": {
       const withOut = { ...transcript, lines: pushLines(transcript, event.stdout, "text") };
       return { ...withOut, lines: pushLines(withOut, event.stderr, "error") };

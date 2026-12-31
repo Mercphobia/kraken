@@ -313,6 +313,62 @@ test("Enter on an exact typed command sends it immediately", () => {
   assert.equal(outcome.state.editor.text, "");
 });
 
+test("session.switched updates the header session without a second ready block", () => {
+  const state = reduce(createUiState(), { t: "session.switched", session: "s9", model: "m2" }).state;
+  assert.equal(state.session, "s9");
+  assert.equal(state.model, "m2");
+});
+
+test("picking /model in the palette opens the model picker instead of a draft", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
+  state = { ...state, editor: applyKey(state.editor, "/").state };
+  for (const ch of "model") {
+    state = reduce(state, { t: "ui.commands-key", raw: ch }).state;
+  }
+  const outcome = reduce(state, { t: "ui.commands-key", raw: "\r" });
+  assert.equal(outcome.state.overlay, "models");
+  assert.equal(outcome.state.commands, null);
+  assert.equal(outcome.state.editor.text, "");
+  assert.deepEqual(outcome.state.models, { query: "", index: 0 });
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "model", args: "--json" }]);
+});
+
+test("the model picker filters, moves, and fills the draft with /model <name>", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "models" }).state;
+  state = reduce(state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: '["current-model","other-model","third-model"]',
+    stderr: "",
+  }).state;
+  state = reduce(state, { t: "ui.models-key", raw: "\x1b[B" }).state;
+  state = reduce(state, { t: "ui.models-key", raw: "\x1b[B" }).state;
+  assert.deepEqual(state.models, { query: "", index: 2 });
+  const outcome = reduce(state, { t: "ui.models-key", raw: "\r" });
+  assert.equal(outcome.state.overlay, null);
+  assert.equal(outcome.state.models, null);
+  assert.equal(outcome.state.editor.text, "/model third-model");
+  assert.deepEqual(outcome.send, []);
+});
+
+test("typing in the model picker filters the rows", () => {
+  let state = reduce(createUiState(), { t: "ui.open-panel", panel: "models" }).state;
+  state = reduce(state, {
+    t: "slash.result",
+    ok: true,
+    code: 0,
+    stdout: '["current-model","other-model"]',
+    stderr: "",
+  }).state;
+  for (const ch of "oth") {
+    state = reduce(state, { t: "ui.models-key", raw: ch }).state;
+  }
+  assert.equal(state.models?.query, "oth");
+  const outcome = reduce(state, { t: "ui.models-key", raw: "\r" });
+  assert.equal(outcome.state.editor.text, "/model other-model");
+});
+
 test("backspace on an empty palette filter closes it and removes the slash", () => {
   let state = reduce(createUiState(), { t: "ui.open-panel", panel: "commands" }).state;
   state = { ...state, editor: applyKey(state.editor, "/").state };

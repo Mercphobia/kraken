@@ -125,6 +125,13 @@ test("reasoning deltas stream into a thinking block above the answer", () => {
   assert.ok(at < texts.indexOf("final"), "thinking sits above the answer");
 });
 
+test("session.switched names the new session on a dim line", () => {
+  const t = applyEvent(createTranscript(), { t: "session.switched", session: "s2", model: "m" });
+  const line = t.lines.find((entry) => entry.text.includes("s2"));
+  assert.ok(line !== undefined, t.lines.map((entry) => entry.text).join("|"));
+  assert.equal(line.role, "dim");
+});
+
 test("approval, error, budget, and slash results render as lines", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "approval.request", call_id: "c1", summary: "run shell", reason: "risk high" });

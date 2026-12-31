@@ -110,6 +110,7 @@ export type UiAction =
   | { type: "cancel" }
   | { type: "files"; raw: string }
   | { type: "commands"; raw: string }
+  | { type: "models"; raw: string }
   | { type: "editor"; raw: string }
   | { type: "none" };
 
@@ -128,6 +129,7 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (key.ctrl && key.name === "m") return { type: "open-panel", panel: "memory" };
   if (key.ctrl && key.name === "i") return { type: "open-panel", panel: "identity" };
   if (key.ctrl && key.name === "t") return { type: "open-panel", panel: "todo" };
+  if (key.ctrl && key.name === "g") return { type: "open-panel", panel: "agents" };
   if (key.raw === "\x1b[Z" && ctx.overlay === null && !ctx.dockOpen) {
     return { type: "cycle-approval" };
   }
@@ -154,6 +156,8 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (ctx.overlay === "files") return { type: "files", raw: key.raw };
   // The `/` palette sees every key while it is open, like the file picker.
   if (ctx.overlay === "commands") return { type: "commands", raw: key.raw };
+  // The model picker filters and selects like the file picker.
+  if (ctx.overlay === "models") return { type: "models", raw: key.raw };
   // A panel is modal for plain keys: they do nothing, and above all they
   // do not fall through to the editor behind the panel.
   if (ctx.overlay !== null) return { type: "none" };
@@ -182,6 +186,7 @@ export const HINT_BINDINGS: Array<{
   { hint: "Ctrl+M memory", raw: "\x1b[109;5u", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+I identity", raw: "\x1b[105;5u", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Ctrl+T tasks", raw: "\x14", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
+  { hint: "Ctrl+G agents", raw: "\x07", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Shift+Tab mode", raw: "\x1b[Z", ctx: { overlay: null, dockOpen: false }, expect: "cycle-approval" },
   { hint: "Ctrl+P keys", raw: "\x10", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "? shortcuts", raw: "?", ctx: { overlay: null, dockOpen: false, draftEmpty: true }, expect: "open-panel" },

@@ -18,8 +18,9 @@ import { parseEvent, serializeRequest, type WireEvent, type WireRequest } from "
 import { applyKey } from "./editor.ts";
 import { createUiState, reduce, withEditor, type UiEvent } from "./state/ui.ts";
 import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
-import { renderCommands, renderFiles, renderPanel } from "./panels.ts";
+import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
+import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
 import { buildFrame, cursorPosition } from "./frame.ts";
 import type { Line } from "./message.ts";
 import { paintFull } from "./screen.ts";
@@ -171,6 +172,9 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   let ui = createUiState(glyphs);
   let stopped = false;
   let exitRequested = false;
+  // Pasted blocks this session folded: the draft shows the placeholder, the
+  // submit puts the text back.
+  let pastes: PasteSection[] = [];
 
   const render = () => {
     if (stopped) return;
@@ -181,11 +185,13 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       overlayLines:
         ui.overlay === "files"
           ? renderFiles(ui.panels.files, ui.files)
-          : ui.overlay === "commands"
-            ? renderCommands(ui.commands)
-            : ui.overlay !== null
-              ? renderPanel(ui.panels[ui.overlay])
-              : undefined,
+          : ui.overlay === "models"
+            ? renderModels(ui.panels.models, ui.models)
+            : ui.overlay === "commands"
+              ? renderCommands(ui.commands)
+              : ui.overlay !== null
+                ? renderPanel(ui.panels[ui.overlay])
+                : undefined,
       dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
       status: statusLine(ui, glyphs.sep, caps.width),
       prompt: glyphs.prompt,
@@ -295,13 +301,17 @@ const dispatch = (event: UiEvent | WireEvent) => {
             case "commands":
               dispatch({ t: "ui.commands-key", raw: action.raw });
               return;
+            case "models":
+              dispatch({ t: "ui.models-key", raw: action.raw });
+              return;
             case "none":
               return;
             case "editor": {
               const edited = applyKey(ui.editor, action.raw);
               ui = withEditor(ui, edited.state);
               if (edited.submitted !== null) {
-                const request = requestForLine(edited.submitted);
+                const submitted = expandPastes(edited.submitted, pastes);
+                const request = requestForLine(submitted);
                 if (request !== null) {
                   // A prompt sent while a turn runs waits in the engine's
                   // inbox; receipt it so it does not look ignored.
@@ -333,7 +343,18 @@ const dispatch = (event: UiEvent | WireEvent) => {
           }
         };
         raw.stream.on("data", (chunk: Buffer) => {
-          for (const rawKey of splitKeys(chunk.toString("utf8"))) {
+          const chunkText = chunk.toString("utf8");
+          // A pasted block folds into one placeholder line; anything with an
+          // escape byte is keys, and an overlay owns its own filtering.
+          if (looksLikePaste(chunkText) && ui.overlay === null && ui.dock === null) {
+            const folded = foldPaste(chunkText, pastes);
+            pastes = folded.sections;
+            const edited = applyKey(ui.editor, folded.token);
+            ui = withEditor(ui, edited.state);
+            render();
+            return;
+          }
+          for (const rawKey of splitKeys(chunkText)) {
             handleKey(rawKey);
             // The exit chord ends this chunk; the remaining keys after it were
             // typed into a client that is already closing.

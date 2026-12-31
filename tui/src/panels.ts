@@ -19,7 +19,9 @@ export type PanelKind =
   | "keys"
   | "files"
   | "commands"
-  | "todo";
+  | "todo"
+  | "agents"
+  | "models";
 
 export const PANEL_KINDS: PanelKind[] = [
   "sessions",
@@ -30,6 +32,8 @@ export const PANEL_KINDS: PanelKind[] = [
   "files",
   "commands",
   "todo",
+  "agents",
+  "models",
 ];
 
 export type PanelState = {
@@ -48,6 +52,8 @@ const PANEL_TITLES: Record<PanelKind, string> = {
   files: "Files",
   commands: "Commands",
   todo: "Tasks",
+  agents: "Agents",
+  models: "Models",
 };
 
 // The `/` palette: the slash commands the engine actually answers (server
@@ -82,7 +88,9 @@ export const COMMANDS: CommandSpec[] = [
   { name: "image", description: "attach an image: image <path> [prompt]" },
   { name: "undo", description: "restore the newest checkpoint" },
   { name: "init", description: "write the workspace AGENTS.md skeleton" },
-  { name: "model", description: "switch model: model <name>" },
+  { name: "model", description: "switch model: pick from the list or model <name>" },
+  { name: "agents", description: "delegated child turns in this session" },
+  { name: "rewind", description: "fork back to an earlier turn: rewind [turns]" },
   { name: "commands", description: "list custom commands in .kraken/commands/" },
   { name: "map", description: "workspace file map with symbols" },
   { name: "git", description: "git status or diff: git status|diff [--staged]" },
@@ -104,6 +112,7 @@ const KEY_ROWS: string[] = [
   "Ctrl+M memory",
   "Ctrl+I identity",
   "Ctrl+T tasks",
+  "Ctrl+G agents",
   "Shift+Tab mode",
   "Ctrl+P keys (cycle)",
   "? shortcuts (empty draft)",
@@ -142,6 +151,10 @@ export function panelRequest(kind: PanelKind): WireRequest | null {
       return { t: "slash", command: "files", args: "" };
     case "todo":
       return { t: "slash", command: "todo", args: "list" };
+    case "agents":
+      return { t: "slash", command: "agents", args: "--json" };
+    case "models":
+      return { t: "slash", command: "model", args: "--json" };
     case "keys":
     case "commands":
       return null;
@@ -165,17 +178,22 @@ export function fuzzyPaths(rows: string[], query: string): string[] {
   });
 }
 
-export function renderFiles(panel: PanelState, files: FilesState | null): Line[] {
-  const filtered = panel.rows !== null ? fuzzyPaths(panel.rows, files?.query ?? "") : [];
+function renderPick(
+  panel: PanelState,
+  pick: FilesState | null,
+  title: string,
+  footerText: string,
+): Line[] {
+  const filtered = panel.rows !== null ? fuzzyPaths(panel.rows, pick?.query ?? "") : [];
   const count = panel.rows !== null ? ` (${filtered.length})` : "";
-  const header: Line = { text: `Files${count}`, role: "section" };
-  const footer: Line = { text: "Enter insert | type to filter | Esc close", role: "dim" };
+  const header: Line = { text: `${title}${count}`, role: "section" };
+  const footer: Line = { text: footerText, role: "dim" };
   if (panel.pending) return [header, { text: "  not asked yet", role: "dim" }, footer];
   if (panel.error !== null) return [header, { text: `  ${panel.error}`, role: "error" }, footer];
   if (filtered.length === 0) return [header, { text: "  (no matches)", role: "dim" }, footer];
-  const index = Math.min(Math.max(files?.index ?? 0, 0), filtered.length - 1);
+  const index = Math.min(Math.max(pick?.index ?? 0, 0), filtered.length - 1);
   const depth = Math.max(2, Math.min(10, filtered.length));
-  // A window around the selection so a 400-file list still shows the pick.
+  // A window around the selection so a 400-row list still shows the pick.
   const start = Math.max(0, Math.min(index - Math.floor(depth / 2), filtered.length - depth));
   const shown = filtered.slice(start, start + depth);
   const rows: Line[] = shown.map((path, i) => {
@@ -187,10 +205,18 @@ export function renderFiles(panel: PanelState, files: FilesState | null): Line[]
     };
   });
   const query: Line[] =
-    files !== null && files.query !== ""
-      ? [{ text: `  filter: ${files.query}`, role: "dim" }]
+    pick !== null && pick.query !== ""
+      ? [{ text: `  filter: ${pick.query}`, role: "dim" }]
       : [];
   return [header, ...query, ...rows, footer];
+}
+
+export function renderFiles(panel: PanelState, files: FilesState | null): Line[] {
+  return renderPick(panel, files, "Files", "Enter insert | type to filter | Esc close");
+}
+
+export function renderModels(panel: PanelState, models: FilesState | null): Line[] {
+  return renderPick(panel, models, "Models", "Enter pick | type to filter | Esc close");
 }
 
 // A reply fills only the panel it answers. JSON replies become one row

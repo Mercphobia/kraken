@@ -78,6 +78,9 @@ export type UiState = {
   files: FilesState | null;
   // The `/` command palette while it is open.
   commands: CommandsState | null;
+  // The model picker while it is open: the filter typed into it and the
+  // highlighted row (same shape as the file picker it mirrors).
+  models: FilesState | null;
   // The client's clock, advanced by `ui.tick` events (tests inject the time).
   // Timeouts are decided in the reducer from this, never from Date.now().
   now: number;
@@ -91,6 +94,7 @@ export type UiEvent =
   | { t: "ui.open-panel"; panel: PanelKind }
   | { t: "ui.files-key"; raw: string }
   | { t: "ui.commands-key"; raw: string }
+  | { t: "ui.models-key"; raw: string }
   | { t: "ui.close-panel" }
   | { t: "ui.cycle-picker" }
   | { t: "ui.cycle-approval" }
@@ -122,6 +126,8 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
       files: closedPanel("files"),
       commands: closedPanel("commands"),
       todo: closedPanel("todo"),
+      agents: closedPanel("agents"),
+      models: closedPanel("models"),
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),
@@ -137,6 +143,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     glyphs,
     files: null,
     commands: null,
+    models: null,
     now: 0,
     panelDeadlines: {},
   };
@@ -154,6 +161,7 @@ const WIRE_KINDS = new Set([
   "budget",
   "taint",
   "slash.result",
+  "session.switched",
 ]);
 
 function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
@@ -212,6 +220,12 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
   if (event.t === "turn.end") {
     return { state: { ...state, transcript, busy: false, busySince: null }, send: [] };
   }
+  if (event.t === "session.switched") {
+    return {
+      state: { ...state, transcript, session: event.session, ...(event.model !== undefined ? { model: event.model } : {}) },
+      send: [],
+    };
+  }
   if (event.t === "ready") {
     return {
       state: {
@@ -258,12 +272,16 @@ export function reduce(
               : state.panelDeadlines,
           files: panel === "files" ? { query: "", index: 0 } : state.files,
           commands: panel === "commands" ? { query: "", index: 0 } : state.commands,
+          models: panel === "models" ? { query: "", index: 0 } : state.models,
         },
         send: request !== null ? [request] : [],
       };
     }
     case "ui.close-panel":
-      return { state: { ...state, overlay: null, files: null, commands: null }, send: [] };
+      return {
+        state: { ...state, overlay: null, files: null, commands: null, models: null },
+        send: [],
+      };
     case "ui.commands-key": {
       const { raw } = event as Extract<UiEvent, { t: "ui.commands-key" }>;
       if (state.commands === null) return { state, send: [] };
@@ -293,6 +311,13 @@ export function reduce(
       if (raw === "\r" || raw === "\n") {
         const chosen = filtered[Math.min(state.commands.index, Math.max(0, filtered.length - 1))];
         if (chosen === undefined) return { state, send: [] };
+        if (chosen.name === "model") {
+          // `/model` with no arguments is the picker: clear the typed draft
+          // and open the fetched model list instead of asking for a name.
+          const cleared: EditorState = { ...state.editor, text: "", cursor: 0, histIndex: null };
+          const base: UiState = { ...withEditor(state, cleared), overlay: null, commands: null };
+          return reduce(base, { t: "ui.open-panel", panel: "models" });
+        }
         const typed = state.editor.text.trim();
         if (state.commands.query !== "" && typed === `/${chosen.name}`) {
           const cleared = applyKey(state.editor, "\r").state;
@@ -361,6 +386,43 @@ export function reduce(
       if (!raw.startsWith("\x1b") && !/[\x00-\x1f]/.test(raw)) {
         return {
           state: { ...state, files: { query: state.files.query + raw, index: 0 } },
+          send: [],
+        };
+      }
+      return { state, send: [] };
+    }
+    case "ui.models-key": {
+      const { raw } = event as Extract<UiEvent, { t: "ui.models-key" }>;
+      if (state.models === null) return { state, send: [] };
+      const panel = state.panels.models;
+      const filtered = fuzzyPaths(panel.rows ?? [], state.models.query);
+      if (raw === "\x1b[A") {
+        const index = Math.max(0, state.models.index - 1);
+        return { state: { ...state, models: { ...state.models, index } }, send: [] };
+      }
+      if (raw === "\x1b[B") {
+        const index = Math.min(Math.max(0, filtered.length - 1), state.models.index + 1);
+        return { state: { ...state, models: { ...state.models, index } }, send: [] };
+      }
+      if (raw === "\x7f") {
+        const query = Array.from(state.models.query).slice(0, -1).join("");
+        return { state: { ...state, models: { query, index: 0 } }, send: [] };
+      }
+      if (raw === "\r" || raw === "\n") {
+        const chosen = filtered[Math.min(state.models.index, Math.max(0, filtered.length - 1))];
+        if (chosen === undefined) return { state, send: [] };
+        // The pick becomes the whole command in the draft, so Enter runs the
+        // same `/model <name>` path a typed switch takes.
+        const text = `/model ${chosen}`;
+        const editor = { ...state.editor, text, cursor: Array.from(text).length };
+        return {
+          state: { ...withEditor(state, editor), overlay: null, models: null },
+          send: [],
+        };
+      }
+      if (!raw.startsWith("\x1b") && !/[\x00-\x1f]/.test(raw)) {
+        return {
+          state: { ...state, models: { query: state.models.query + raw, index: 0 } },
           send: [],
         };
       }
