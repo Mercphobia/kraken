@@ -149,6 +149,24 @@ def test_a_denied_write_does_not_reach_the_disk(tmp_path: Path) -> None:
     assert "tool.skipped" in recorded
 
 
+def test_a_session_approval_answers_the_same_call_without_asking_again(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "session.txt"
+    args = {"path": str(target), "content": "from session allow"}
+    script = [
+        Reply(text="", tool_calls=[ToolCall(id="c4a", name="write", arguments=dict(args))]),
+        Reply(text="", tool_calls=[ToolCall(id="c4b", name="write", arguments=dict(args))]),
+        Reply(text="done"),
+    ]
+    events, _ = serve(tmp_path, [prompt("write twice"), approval("session", "c4a")], script)
+
+    requests = [event for event in events if event["t"] == "approval.request"]
+    assert len(requests) == 1, "the identical second call is allowed by the session allow"
+    results = [event for event in events if event["t"] == "tool.result"]
+    assert len(results) == 2 and all(event["ok"] for event in results)
+
+
 def test_an_approval_that_never_comes_is_not_consent(tmp_path: Path) -> None:
     # EOF while the harness waits is silence, and silence is not an answer.
     target = tmp_path / "eof.txt"

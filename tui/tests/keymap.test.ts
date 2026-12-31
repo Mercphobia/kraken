@@ -61,6 +61,17 @@ test("dock keys act only while the dock is open", () => {
   assert.deepEqual(routeKey(plain, parseKey("\t")), { type: "editor", raw: "\t" });
 });
 
+test("dock quick keys pick a choice and arrows move the highlight", () => {
+  assert.deepEqual(routeKey(docked, parseKey("o")), { type: "dock-pick", intent: "approve" });
+  assert.deepEqual(routeKey(docked, parseKey("s")), { type: "dock-pick", intent: "session" });
+  assert.deepEqual(routeKey(docked, parseKey("a")), { type: "dock-pick", intent: "always" });
+  assert.deepEqual(routeKey(docked, parseKey("d")), { type: "dock-pick", intent: "deny" });
+  assert.deepEqual(routeKey(docked, parseKey("\x1b[D")), { type: "dock-move", delta: -1 });
+  assert.deepEqual(routeKey(docked, parseKey("\x1b[C")), { type: "dock-move", delta: 1 });
+  const second: RouteContext = { overlay: null, dockOpen: true, dockChoice: 2 };
+  assert.deepEqual(routeKey(second, parseKey("\r")), { type: "dock-pick", intent: "always" });
+});
+
 test("escape closes an open panel and does nothing without one", () => {
   assert.deepEqual(routeKey(keysOpen, parseKey("\x1b")), { type: "close-panel" });
   assert.deepEqual(routeKey(plain, parseKey("\x1b")), { type: "editor", raw: "\x1b" });

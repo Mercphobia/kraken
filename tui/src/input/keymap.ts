@@ -12,6 +12,7 @@
 // terminals also offer; parseKey understands both forms.
 
 import type { PanelKind } from "../panels.ts";
+import { DOCK_CHOICES, type DockChoice } from "../dock.ts";
 
 export type KeyEvent = { raw: string; name: string; ctrl: boolean; alt: boolean };
 
@@ -107,6 +108,8 @@ export type UiAction =
   | { type: "cycle-approval" }
   | { type: "dock-tab" }
   | { type: "dock-decide"; approved: boolean }
+  | { type: "dock-move"; delta: number }
+  | { type: "dock-pick"; intent: DockChoice }
   | { type: "cancel" }
   | { type: "files"; raw: string }
   | { type: "commands"; raw: string }
@@ -118,6 +121,8 @@ export type UiAction =
 export type RouteContext = {
   overlay: PanelKind | null;
   dockOpen: boolean;
+  // Index of the highlighted approval choice (DOCK_CHOICES) while the dock is open.
+  dockChoice?: number;
   busy?: boolean;
   // True when the editor buffer is empty: `?` opens the shortcuts panel only
   // then, so a question mark in a sentence still types normally.
@@ -149,6 +154,20 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (ctx.dockOpen && key.alt && key.name === "y") return { type: "dock-decide", approved: true };
   if (ctx.dockOpen && key.alt && key.name === "n") return { type: "dock-decide", approved: false };
   if (ctx.dockOpen && key.name === "tab" && !key.ctrl && !key.alt) return { type: "dock-tab" };
+  // While an approval is waiting the dock owns the plain keys: arrows move the
+  // choice, Enter takes it, o/s/a/d quick-pick once/session/always/deny.
+  if (ctx.dockOpen && !key.ctrl && !key.alt) {
+    if (key.raw === "\x1b[D") return { type: "dock-move", delta: -1 };
+    if (key.raw === "\x1b[C") return { type: "dock-move", delta: 1 };
+    if (key.name === "o") return { type: "dock-pick", intent: "approve" };
+    if (key.name === "s") return { type: "dock-pick", intent: "session" };
+    if (key.name === "a") return { type: "dock-pick", intent: "always" };
+    if (key.name === "d") return { type: "dock-pick", intent: "deny" };
+    if (key.name === "enter") {
+      const index = Math.min(Math.max(ctx.dockChoice ?? 0, 0), DOCK_CHOICES.length - 1);
+      return { type: "dock-pick", intent: DOCK_CHOICES[index] };
+    }
+  }
   if (key.name === "escape" && !key.ctrl && !key.alt && ctx.overlay !== null) {
     return { type: "close-panel" };
   }

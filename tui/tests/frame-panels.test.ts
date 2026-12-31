@@ -50,10 +50,10 @@ test("the dock sits above the input and shrinks the transcript", () => {
     caps,
   );
   const rows = [0, 1, 2, 3, 4, 5].map((y) => frame.line(y).trimEnd());
-  // height 6: rows 0-4 above input(5). Dock takes 4 rows (header, 2 diff,
-  // hint) at rows 1-4; only the newest transcript line survives at row 0.
-  assert.equal(rows[0], "five");
-  assert.ok(rows[1].includes("approval: edit identity"), rows.join(" | "));
+  // height 6: rows 0-4 above input(5). Dock takes all 5 rows (header, 2
+  // diff, the four-choice row, hint), so no transcript row survives.
+  assert.ok(rows[0].includes("approval: edit identity"), rows.join(" | "));
+  assert.ok(rows.some((row) => row.includes("[once]")), rows.join(" | "));
   assert.ok(rows[4].includes("Alt+Y"), rows.join(" | "));
   assert.equal(rows[5], ">");
 });

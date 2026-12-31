@@ -199,6 +199,9 @@ class StdioServer:
         # The two modes `ready` carries for the status line (docs/08).
         self._approval_mode = "ask"
         self._isolation = "none"
+        # Approvals answered "session" (or "always"): the exact call signature
+        # this server answers itself for the rest of the session.
+        self._session_allows: set[str] = set()
 
     def emit(self, evt: wire.Event) -> None:
         # The reader thread emits wire errors while a turn holds the loop, so
@@ -334,6 +337,11 @@ class StdioServer:
         """
         if not self._serving:
             return None
+        signature = self._allow_signature(request)
+        if signature in self._session_allows:
+            # A session allow already answered this exact call: approve without
+            # asking again.
+            return "approve"
         with self._state_lock:
             self._approval_pending = True
         try:
@@ -409,6 +417,14 @@ class StdioServer:
                         return "approve"
                     if intent == "deny":
                         return "deny"
+                    if intent in ("session", "always"):
+                        # "session": remember this exact call for the rest of
+                        # this run. "always": also write the persistent rule
+                        # the config has (an exact shell cmd in harness.allow).
+                        self._session_allows.add(signature)
+                        if intent == "always":
+                            self._persist_allow(request)
+                        return "approve"
                     self.emit(wire.error("wire", f"unknown approval intent {intent!r}"))
                     return None
                 self.emit(
@@ -421,6 +437,36 @@ class StdioServer:
         finally:
             with self._state_lock:
                 self._approval_pending = False
+
+    def _allow_signature(self, request: approval.Request) -> str:
+        """Identity of one approval question: the tool and its exact arguments.
+        A session allow remembers this signature and nothing broader."""
+        return f"{request.tool.name}:{json.dumps(request.arguments, sort_keys=True, default=str)}"
+
+    def _persist_allow(self, request: approval.Request) -> None:
+        """The persistent rule an "always" answer stands for: an exact shell
+        command in harness.allow (the only persistent allow rule the config
+        has). Other tools stay at the session allow."""
+        if request.tool.name != "shell" or self.config is None or self.config.path is None:
+            return
+        cmd = request.arguments.get("cmd")
+        if not isinstance(cmd, str) or cmd.strip() == "":
+            return
+        from kraken.config import ConfigError as _ConfigError
+        from kraken.config import set_allow
+
+        allow_raw = self.config.get("harness.allow")
+        allow_items = allow_raw if isinstance(allow_raw, list) else []
+        current = [str(item) for item in allow_items]
+        if cmd in current:
+            return
+        try:
+            set_allow(self.config.path, [*current, cmd])
+            self.config.values["harness.allow"] = [*current, cmd]
+        except (_ConfigError, OSError):
+            return
+        if self._loop is not None:
+            setattr(self._loop.execute, "allow", (*current, cmd))
 
     def _pump(self, lines: Iterable[str]) -> None:
         """Read stdin on a thread, so cancel is seen while a turn is running.

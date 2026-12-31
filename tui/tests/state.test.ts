@@ -313,6 +313,25 @@ test("Enter on an exact typed command sends it immediately", () => {
   assert.equal(outcome.state.editor.text, "");
 });
 
+test("the dock moves between four choices and picks one with its intent", () => {
+  let state = reduce(createUiState(), {
+    t: "approval.request",
+    call_id: "c1",
+    summary: "write x",
+    reason: "risk high",
+  }).state;
+  assert.equal(state.dock?.choice, 0);
+  state = reduce(state, { t: "ui.dock-move", delta: 1 }).state;
+  assert.equal(state.dock?.choice, 1);
+  state = reduce(state, { t: "ui.dock-move", delta: -2 }).state;
+  assert.equal(state.dock?.choice, 3);
+  const outcome = reduce(state, { t: "ui.dock-pick", intent: "session" });
+  assert.equal(outcome.state.dock, null);
+  assert.deepEqual(outcome.send, [
+    { t: "approval", intent: "session", call_id: "c1" },
+  ]);
+});
+
 test("ui.scroll moves the view back and clamps at the tail", () => {
   let state = reduce(createUiState(), { t: "ui.scroll", delta: -1 }).state;
   assert.equal(state.scroll, 8);

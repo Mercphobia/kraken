@@ -14,12 +14,20 @@ import type { Line } from "./message.ts";
 import type { Role } from "./themes.ts";
 import type { WireEvent } from "./wire.ts";
 
+// The four answers an approval can take (Hermes parity): once, for this
+// session, always (persisted where the config has a rule), or deny.
+export type DockChoice = "approve" | "session" | "always" | "deny";
+
+export const DOCK_CHOICES: DockChoice[] = ["approve", "session", "always", "deny"];
+
 export type DockState = {
   callId: string;
   summary: string;
   reason: string;
   diff: string[];
   expanded: boolean;
+  // Index into DOCK_CHOICES: 0 once, 1 session, 2 always, 3 deny.
+  choice: number;
   // Seconds left before the engine's approval timeout (docs/04 rule 7), set
   // from the request's timeout_s and counted down by ui.tick. Null/undefined
   // when the engine named no timeout.
@@ -40,6 +48,7 @@ export function dockFromRequest(event: ApprovalRequest, diff: string[]): DockSta
     reason: event.reason,
     diff,
     expanded: false,
+    choice: 0,
   };
 }
 
@@ -67,13 +76,19 @@ export function renderDock(dock: DockState, glyphs: Glyphs = ASCII_GLYPHS): Line
     role: "dim",
   };
   const diffLine = (text: string): Line => ({ text, role: diffRole(text) });
+  const labels = ["once", "session", "always", "deny"];
+  const picked = labels
+    .map((label, index) => (index === dock.choice ? `[${label}]` : ` ${label} `))
+    .join(" ");
+  const chooser: Line = { text: `  ${picked}  (o/s/a/d, Enter)`, role: "dim" };
   if (dock.expanded) {
-    return [header, ...dock.diff.map(diffLine), hint];
+    return [header, ...dock.diff.map(diffLine), chooser, hint];
   }
   const shown = dock.diff.slice(0, COLLAPSED_DIFF_LINES);
   const hidden = dock.diff.length - shown.length;
   const lines: Line[] = [header, ...shown.map(diffLine)];
   if (hidden > 0) lines.push({ text: `${glyphs.ellipsis} ${hidden} lines hidden`, role: "dim" });
+  lines.push(chooser);
   lines.push(hint);
   return lines;
 }

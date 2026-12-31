@@ -39,6 +39,17 @@ test("expanded dock shows the whole diff and the collapse hint", () => {
   assert.ok(texts[texts.length - 1].includes("Tab collapse"));
 });
 
+test("the dock lists the four choices under the diff and before the hint", () => {
+  const dock = dockFromRequest(request, diff20);
+  const texts = renderDock(dock).map((line) => line.text);
+  const chooser = texts.find((text) => text.includes("[once]"));
+  assert.ok(chooser !== undefined, texts.join(" | "));
+  assert.ok(chooser.includes("session") && chooser.includes("always") && chooser.includes("deny"));
+  assert.ok(texts.indexOf(chooser) < texts.length - 1, "hint stays last");
+  const moved = renderDock({ ...dock, choice: 2 }).map((line) => line.text);
+  assert.ok(moved.some((text) => text.includes("[always]")), moved.join(" | "));
+});
+
 test("a fresh dock never inherits the previous expanded choice", () => {
   const dock = dockFromRequest(request, diff20);
   assert.equal(dock.expanded, false);

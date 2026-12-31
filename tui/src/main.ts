@@ -299,6 +299,7 @@ const dispatch = (event: UiEvent | WireEvent) => {
             {
               overlay: ui.overlay,
               dockOpen: ui.dock !== null,
+              dockChoice: ui.dock?.choice ?? 0,
               busy: ui.busy,
               draftEmpty: ui.editor.text === "",
             },
@@ -323,6 +324,12 @@ const dispatch = (event: UiEvent | WireEvent) => {
               return;
             case "dock-decide":
               dispatch({ t: "ui.dock-decide", approved: action.approved });
+              return;
+            case "dock-move":
+              dispatch({ t: "ui.dock-move", delta: action.delta });
+              return;
+            case "dock-pick":
+              dispatch({ t: "ui.dock-pick", intent: action.intent });
               return;
             case "cancel":
               engine.send({ t: "cancel" });

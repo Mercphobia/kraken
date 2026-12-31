@@ -32,7 +32,7 @@ import {
   type CommandsState,
   type FilesState,
 } from "../panels.ts";
-import { dockFromRequest, type DockState } from "../dock.ts";
+import { DOCK_CHOICES, dockFromRequest, type DockState } from "../dock.ts";
 import { ASCII_GLYPHS, type Glyphs } from "../glyphs.ts";
 import { createPicker, pickerNext, type PickerState } from "../picker.ts";
 import type { WireEvent, WireRequest } from "../wire.ts";
@@ -106,6 +106,8 @@ export type UiEvent =
   | { t: "ui.cycle-approval" }
   | { t: "ui.dock-tab" }
   | { t: "ui.dock-decide"; approved: boolean }
+  | { t: "ui.dock-move"; delta: number }
+  | { t: "ui.dock-pick"; intent: "approve" | "deny" | "session" | "always" }
   | { t: "ui.queued"; text: string }
   | { t: "ui.scroll"; delta: number }
   | { t: "ui.tick"; now: number };
@@ -519,6 +521,21 @@ export function reduce(
     case "ui.dock-tab":
       if (state.dock === null) return { state, send: [] };
       return { state: { ...state, dock: { ...state.dock, expanded: !state.dock.expanded } }, send: [] };
+    case "ui.dock-move": {
+      if (state.dock === null) return { state, send: [] };
+      const { delta } = event as Extract<UiEvent, { t: "ui.dock-move" }>;
+      const count = DOCK_CHOICES.length;
+      const choice = (state.dock.choice + delta + count) % count;
+      return { state: { ...state, dock: { ...state.dock, choice } }, send: [] };
+    }
+    case "ui.dock-pick": {
+      if (state.dock === null) return { state, send: [] };
+      const { intent } = event as Extract<UiEvent, { t: "ui.dock-pick" }>;
+      return {
+        state: { ...state, dock: null },
+        send: [{ t: "approval", intent, call_id: state.dock.callId }],
+      };
+    }
     case "ui.dock-decide": {
       if (state.dock === null) return { state, send: [] };
       const { approved } = event as Extract<UiEvent, { t: "ui.dock-decide" }>;
