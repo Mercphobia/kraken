@@ -123,6 +123,13 @@ function renderTable(rows: string[][], glyphs: Glyphs): Line[] {
   ];
 }
 
+function diffRole(text: string): Role {
+  if (text.startsWith("@@")) return "accent";
+  if (text.startsWith("+") && !text.startsWith("+++")) return "ok";
+  if (text.startsWith("-") && !text.startsWith("---")) return "error";
+  return "text";
+}
+
 function pushAnswer(transcript: Transcript, text: string, prefix: string, glyphs: Glyphs): Line[] {
   if (text === "") return transcript.lines;
   const hang = " ".repeat(prefix.length);
@@ -145,11 +152,22 @@ function pushAnswer(transcript: Transcript, text: string, prefix: string, glyphs
       continue;
     }
     if (inCode) {
-      lines.push({ text: raw, role: "code", prefix: mark, code: language });
+      // A ```diff block is a patch: additions, deletions and hunks carry
+      // the same role colours the approval dock uses.
+      if (language.toLowerCase() === "diff") {
+        lines.push({ text: raw, role: diffRole(raw), prefix: mark });
+      } else {
+        lines.push({ text: raw, role: "code", prefix: mark, code: language });
+      }
       continue;
     }
     if (/^#{1,6}\s/.test(raw)) {
       lines.push({ text: raw, role: "section", prefix: mark });
+      continue;
+    }
+    if (/^\s*>\s?/.test(raw)) {
+      // A block quote reads dim with the marker dropped.
+      lines.push({ text: raw.replace(/^(\s*)>\s?/, "$1"), role: "dim", prefix: mark });
       continue;
     }
     if (trimmed.startsWith("|")) {

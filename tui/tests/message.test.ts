@@ -259,6 +259,32 @@ test("the welcome block opens with the mascot and shows the model", () => {
   assert.equal(t.lines[13].role, "border");
 });
 
+test("a ```diff block colours additions, deletions and hunks by role", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q" });
+  t = applyEvent(t, {
+    t: "turn.end",
+    turn: "t1",
+    answer: "```diff\n@@ -1 +1 @@\n-old\n+new\n same\n```",
+    ms: 1,
+  });
+  const at = (text: string) => t.lines.find((line) => line.text === text);
+  assert.equal(at("@@ -1 +1 @@")?.role, "accent");
+  assert.equal(at("-old")?.role, "error");
+  assert.equal(at("+new")?.role, "ok");
+  assert.equal(at(" same")?.role, "text");
+  assert.equal(at("-old")?.code, undefined);
+});
+
+test("a block quote reads dim with the > marker dropped", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q" });
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "> quoted line", ms: 1 });
+  const quoted = t.lines.find((line) => line.text === "quoted line");
+  assert.ok(quoted !== undefined, t.lines.map((line) => line.text).join("|"));
+  assert.equal(quoted.role, "dim");
+});
+
 test("fenced code blocks carry their language for syntax highlighting", () => {
   let t = createTranscript();
   t = applyEvent(t, {

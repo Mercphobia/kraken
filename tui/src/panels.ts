@@ -88,6 +88,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "image", description: "attach an image: image <path> [prompt]" },
   { name: "undo", description: "restore the newest checkpoint" },
   { name: "init", description: "write the workspace AGENTS.md skeleton" },
+  { name: "theme", description: "switch theme: theme ungu|laut|api|toxic|pink" },
   { name: "model", description: "switch model: pick from the list or model <name>" },
   { name: "agents", description: "delegated child turns in this session" },
   { name: "rewind", description: "fork back to an earlier turn: rewind [turns]" },

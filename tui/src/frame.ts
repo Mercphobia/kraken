@@ -42,6 +42,9 @@ export type FrameInput = {
   // Text streaming in from the model right now: drawn dim italic after the
   // transcript, committed to a normal line when turn.end arrives.
   streaming?: string;
+  // Reasoning trace streaming beside the answer: drawn dim above the
+  // streaming fragment, capped by the same tail slice as everything else.
+  thinking?: string;
   // Working indicator text (the engine is busy). Empty means no working row.
   working?: string;
   // Glyph drawn before `working`; the spinner cycles it each tick. Defaults to
@@ -126,19 +129,23 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
     const transcriptRows = Math.max(0, contentRows - dockLines.length);
     // The transcript is wrapped before measuring: a long answer must not be
     // clipped at the right edge, and the row budget counts wrapped rows.
-    const streaming: Line[] = hasText(frame.streaming)
+    const thinking: Line[] = hasText(frame.thinking)
       ? wrapped(
-          [
-            {
-              text: frame.streaming + (frame.streamingCursor ?? ""),
-              role: "working",
-              prefix: frame.streamingPrefix,
-            },
-          ],
+          frame.thinking.split("\n").map((text, index) => ({
+            text: cleanInline(text),
+            role: "dim" as const,
+            prefix: index === 0 ? "~ " : "  ",
+          })),
           caps.width,
         )
       : [];
-    const tail = [...wrapped(frame.lines, caps.width), ...streaming];
+    const streamLines = hasText(frame.streaming) ? frame.streaming.split("\n") : [];
+    const streaming: Line[] = streamLines.map((text, index) => ({
+      text: index === streamLines.length - 1 ? cleanInline(text) + (frame.streamingCursor ?? "") : cleanInline(text),
+      role: "working" as const,
+      prefix: index === 0 ? frame.streamingPrefix : "  ",
+    }));
+    const tail = [...wrapped(frame.lines, caps.width), ...thinking, ...wrapped(streaming, caps.width)];
     const visible = transcriptRows > 0 ? tail.slice(-transcriptRows) : [];
     const heroOnly =
       frame.lines.length > 0 && frame.lines.every((line) => line.hero === true);
@@ -181,6 +188,17 @@ const PREFIX_ROLE: Partial<Record<Role, Role>> = {
   toolError: "error",
   code: "accent",
 };
+
+// The live fragment is not rendered yet: strip the markdown markers the
+// committed answer removes, so streaming text reads like the block it
+// becomes.
+function cleanInline(text: string): string {
+  return text
+    .replace(/^(\s*)#{1,6}\s+/, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)");
+}
 
 function drawLine(screen: ScreenBuffer, y: number, line: Line, caps: Caps): void {
   if (y < 0 || y >= screen.height) return;

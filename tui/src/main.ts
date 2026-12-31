@@ -31,7 +31,7 @@ import type { Line } from "./message.ts";
 import { paintFull } from "./screen.ts";
 import { statusLine, workingText } from "./status.ts";
 import { glyphsFor, type Glyphs } from "./glyphs.ts";
-import { setTheme } from "./themes.ts";
+import { setTheme, THEME_NAMES } from "./themes.ts";
 
 type Engine = {
   send: (request: WireRequest) => void;
@@ -226,6 +226,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       status: statusLine(ui, glyphs.sep, caps.width),
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
+      thinking: ui.transcript.thinking,
       streamingCursor: ui.transcript.streaming ? (glyphs.spinner === "*" ? "_" : "\u258c") : "",
       streamingPrefix: glyphs.blockMark,
       working: ui.busy ? workingText(ui, glyphs.sep) : "",
@@ -353,6 +354,26 @@ const dispatch = (event: UiEvent | WireEvent) => {
                 } catch {
                   // History on disk is a convenience; a read-only home must
                   // not stop a prompt from being sent.
+                }
+                // Theme switches happen in the client: the palette is drawn
+                // here, so a round trip to the engine would only add latency.
+                const trimmed = submitted.trim();
+                if (trimmed === "/theme" || trimmed.startsWith("/theme ")) {
+                  const wanted = trimmed.slice("/theme".length).trim();
+                  const applied = setTheme(wanted);
+                  const ok = wanted === "" || THEME_NAMES.includes(applied);
+                  const message = ok
+                    ? `theme: ${applied}`
+                    : `theme: unknown "${wanted}"; try ${THEME_NAMES.join("|")}`;
+                  dispatch({
+                    t: "slash.result",
+                    ok,
+                    code: ok ? 0 : 2,
+                    stdout: ok ? message : "",
+                    stderr: ok ? "" : message,
+                  });
+                  render();
+                  return;
                 }
                 const request = requestForLine(submitted);
                 if (request !== null) {

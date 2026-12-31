@@ -35,6 +35,42 @@ test("transcript fills the rows above the input row", () => {
   assert.equal(frame.line(4).trimEnd(), ">");
 });
 
+test("streaming thinking draws dim above the answer fragment", () => {
+  const frame = buildFrame(
+    {
+      lines: [],
+      input: "",
+      cursor: 0,
+      thinking: "weigh it",
+      streaming: "answer",
+      streamingPrefix: "*",
+    },
+    { ...caps, width: 40, height: 6 },
+  );
+  const rows = Array.from({ length: 5 }, (_, index) => frame.line(index));
+  const thinkAt = rows.findIndex((row) => row.includes("weigh it"));
+  const answerAt = rows.findIndex((row) => row.includes("answer"));
+  assert.ok(thinkAt >= 0 && answerAt >= 0, rows.join("|"));
+  assert.ok(thinkAt < answerAt, rows.join("|"));
+  assert.ok(rows[thinkAt].includes("~"), rows[thinkAt]);
+});
+
+test("streaming text drops markdown markers the committed answer removes", () => {
+  const frame = buildFrame(
+    {
+      lines: [],
+      input: "",
+      cursor: 0,
+      streaming: "# Title **bold** `code`",
+      streamingPrefix: "*",
+    },
+    { ...caps, width: 60, height: 5 },
+  );
+  const row = frame.line(0);
+  assert.ok(row.includes("Title bold code"), row);
+  assert.ok(!row.includes("#") && !row.includes("**") && !row.includes("`"), row);
+});
+
 test("a markdown link renders as label plus url", () => {
   const frame = buildFrame({ lines: lines("[docs](http://x.y)"), input: "", cursor: 0 }, caps);
   assert.equal(frame.line(0).trimEnd(), "docs (http://x.y)");
