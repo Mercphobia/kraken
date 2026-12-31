@@ -125,6 +125,21 @@ test("reasoning deltas stream into a thinking block above the answer", () => {
   assert.ok(at < texts.indexOf("final"), "thinking sits above the answer");
 });
 
+test("a cleared session.switched resets the transcript", () => {
+  let t = createTranscript();
+  t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q" });
+  t = applyEvent(t, { t: "turn.end", turn: "t1", answer: "old answer", ms: 1 });
+  const cleared = applyEvent(t, {
+    t: "session.switched",
+    session: "s2",
+    model: "m",
+    cleared: true,
+  });
+  const texts = cleared.lines.map((line) => line.text);
+  assert.ok(!texts.some((text) => text.includes("old answer")), texts.join("|"));
+  assert.ok(texts.some((text) => text.includes("s2")), texts.join("|"));
+});
+
 test("session.switched names the new session on a dim line", () => {
   const t = applyEvent(createTranscript(), { t: "session.switched", session: "s2", model: "m" });
   const line = t.lines.find((entry) => entry.text.includes("s2"));

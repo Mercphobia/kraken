@@ -1164,6 +1164,40 @@ def test_model_slash_json_lists_roster_and_fallback_models_without_switching(
     assert usage["ok"] is False and "usage" in usage["stderr"]
 
 
+def test_clear_starts_a_fresh_session_and_resume_switches_to_the_old_one(
+    tmp_path: Path,
+) -> None:
+    events, home = serve(
+        tmp_path,
+        [
+            prompt("first"),
+            _slash("clear", ""),
+            prompt("second"),
+            _slash("resume", "s1"),
+            prompt("again"),
+        ],
+    )
+    switched = [event for event in events if event["t"] == "session.switched"]
+    assert switched and switched[0]["cleared"] is True
+    fresh = switched[0]["session"]
+    assert fresh != "s1"
+    store = SessionStore(home / "sessions", SystemClock())
+    fresh_prompts = [
+        r.payload.get("prompt")
+        for r in store.journal_for(str(fresh)).read_all()
+        if r.kind == "turn.start"
+    ]
+    assert fresh_prompts == ["second"]
+    old_prompts = [
+        r.payload.get("prompt")
+        for r in store.journal_for("s1").read_all()
+        if r.kind == "turn.start"
+    ]
+    assert old_prompts == ["first", "again"]
+    bad = _serve_home(home, [_slash("resume", "missing-session")])[-1]
+    assert bad["ok"] is False
+
+
 def test_skills_and_plugins_slashes_list_what_is_installed(tmp_path: Path) -> None:
     home = config_home(tmp_path / "kh")
     skill_dir = home / "skills" / "demo"

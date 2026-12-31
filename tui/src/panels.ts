@@ -101,6 +101,8 @@ export const COMMANDS: CommandSpec[] = [
   { name: "model", description: "switch model: pick from the list or model <name>" },
   { name: "agents", description: "delegated child turns in this session" },
   { name: "tools", description: "tools the harness exposes in this session" },
+  { name: "clear", description: "start a fresh session in place" },
+  { name: "resume", description: "switch to a saved session: resume <session>" },
   { name: "skills", description: "installed skills (kraken skills install)" },
   { name: "plugins", description: "installed plugins" },
   { name: "rewind", description: "fork back to an earlier turn: rewind [turns]" },

@@ -1665,6 +1665,43 @@ class StdioServer:
                 )
             )
             return
+        if command in ("clear", "new"):
+            # A fresh session in place: create one, adopt it (journal, loop,
+            # history) and tell the client to reset its transcript.
+            if self.store is None or self.config is None:
+                self.emit(wire.slash_result(False, 2, stderr=f"{command}: engine not wired"))
+                return
+            previous = self.session
+            fresh = self.store.create(cwd=os.getcwd())
+            self._adopt_session(fresh)
+            self.emit(wire.session_switched(self.session, self.model, cleared=True))
+            self.emit(
+                wire.slash_result(
+                    True, 0, stdout=f"new session: {self.session} (was {previous})"
+                )
+            )
+            return
+        if command == "resume":
+            # Switch to an existing session in place (its journal, loop and
+            # history follow), so the panel's session id is one command away.
+            if self.store is None or self.config is None:
+                self.emit(wire.slash_result(False, 2, stderr="resume: engine not wired"))
+                return
+            positionals_resume, _ = _flags(args, ())
+            wanted = positionals_resume[0] if positionals_resume else ""
+            if not wanted:
+                self.emit(wire.slash_result(False, 2, stderr="resume: usage: /resume <session>"))
+                return
+            try:
+                target_session = self.store.get(wanted)
+            except (KeyError, ValueError, OSError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"resume: {error}"))
+                return
+            previous = self.session
+            self._adopt_session(target_session)
+            self.emit(wire.session_switched(self.session, self.model, cleared=True))
+            self.emit(wire.slash_result(True, 0, stdout=f"resume: {previous} -> {self.session}"))
+            return
         if command in ("skills", "plugins"):
             # Installed skills / plugins live in the home; listing them is what
             # the hubs ask for. Install and remove stay on the CLI.

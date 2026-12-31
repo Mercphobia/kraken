@@ -235,7 +235,13 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
   }
   if (event.t === "session.switched") {
     return {
-      state: { ...state, transcript, session: event.session, ...(event.model !== undefined ? { model: event.model } : {}) },
+      state: {
+        ...state,
+        transcript,
+        session: event.session,
+        ...(event.model !== undefined ? { model: event.model } : {}),
+        ...(event.cleared === true ? { scroll: 0 } : {}),
+      },
       send: [],
     };
   }

@@ -60,10 +60,15 @@ def ready(
     return event("ready", **fields)
 
 
-def session_switched(session: str, model: str) -> Event:
-    """The engine adopted another session in place (a rewind forked it): the
-    client's header follows without a restart or a second ready block."""
-    return event("session.switched", session=session, model=model)
+def session_switched(session: str, model: str, cleared: bool = False) -> Event:
+    """The engine adopted another session in place (a rewind forked it, a
+    clear or a resume switched it): the client's header follows without a
+    restart. `cleared` tells the client the transcript is for a new session
+    and resets it."""
+    fields: dict[str, JSONValue] = {"session": session, "model": model}
+    if cleared:
+        fields["cleared"] = True
+    return event("session.switched", **fields)
 
 
 def turn_start(turn: str, prompt: str, parent_turn: str | None = None) -> Event:

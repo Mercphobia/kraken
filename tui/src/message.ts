@@ -384,11 +384,15 @@ export function applyEvent(
       const text = event.on ? `taint: on via ${event.tool}` : "taint: off";
       return { ...transcript, lines: pushLines(transcript, text, "accent") };
     }
-    case "session.switched":
+    case "session.switched": {
+      // A cleared switch (clear/resume) starts a fresh transcript; the
+      // session line says which one we are on now.
+      const base = event.cleared === true ? createTranscript() : transcript;
       return {
-        ...transcript,
-        lines: pushLines(transcript, `session -> ${event.session}`, "dim"),
+        ...base,
+        lines: pushLines(base, `session -> ${event.session}`, "dim"),
       };
+    }
     case "slash.result": {
       const withOut = { ...transcript, lines: pushLines(transcript, event.stdout, "text") };
       return { ...withOut, lines: pushLines(withOut, event.stderr, "error") };
