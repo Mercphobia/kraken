@@ -136,6 +136,8 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
       agents: closedPanel("agents"),
       models: closedPanel("models"),
       tools: closedPanel("tools"),
+      skills: closedPanel("skills"),
+      plugins: closedPanel("plugins"),
     },
     dock: null,
     picker: createPicker(PANEL_KINDS),

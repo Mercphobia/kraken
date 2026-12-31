@@ -1619,6 +1619,41 @@ class StdioServer:
                 )
             )
             return
+        if command in ("skills", "plugins"):
+            # Installed skills / plugins live in the home; listing them is what
+            # the hubs ask for. Install and remove stay on the CLI.
+            if self.home is None:
+                self.emit(wire.slash_result(False, 2, stderr=f"{command}: no home configured"))
+                return
+            from kraken.plugins import PluginError, load_plugins
+            from kraken.skills import SkillError, SkillStore
+
+            hub_rows: list[str] = []
+            try:
+                if command == "skills":
+                    hub_rows = [
+                        f"{skill.name}  {skill.description}"
+                        for skill in SkillStore(self.home / "skills").list_skills()
+                    ]
+                else:
+                    hub_rows = [
+                        f"{plugin.name}  {plugin.description}"
+                        for plugin in load_plugins(self.home)
+                    ]
+            except (SkillError, PluginError, OSError, ValueError) as error:
+                self.emit(wire.slash_result(False, 1, stderr=f"{command}: {error}"))
+                return
+            _, flags_hub = _flags(args, ())
+            if "json" in flags_hub:
+                self.emit(wire.slash_result(True, 0, stdout=json.dumps(hub_rows)))
+            else:
+                empty_hub = f"no {command} installed"
+                self.emit(
+                    wire.slash_result(
+                        True, 0, stdout="\n".join(hub_rows) if hub_rows else empty_hub
+                    )
+                )
+            return
         if command == "tools":
             # The tool names the harness exposes this session (discovered MCP
             # tools included when the catalog is known).

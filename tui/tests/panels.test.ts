@@ -45,6 +45,8 @@ test("each data panel fetches its own command on open", () => {
   assert.deepEqual(panelRequest("agents"), { t: "slash", command: "agents", args: "--json" });
   assert.deepEqual(panelRequest("models"), { t: "slash", command: "model", args: "--json" });
   assert.deepEqual(panelRequest("tools"), { t: "slash", command: "tools", args: "--json" });
+  assert.deepEqual(panelRequest("skills"), { t: "slash", command: "skills", args: "--json" });
+  assert.deepEqual(panelRequest("plugins"), { t: "slash", command: "plugins", args: "--json" });
 });
 
 test("fillPanel parses a JSON array reply into rows and clears pending", () => {

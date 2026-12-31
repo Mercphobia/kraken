@@ -1146,6 +1146,36 @@ def test_model_slash_json_lists_roster_and_fallback_models_without_switching(
     assert usage["ok"] is False and "usage" in usage["stderr"]
 
 
+def test_skills_and_plugins_slashes_list_what_is_installed(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    skill_dir = home / "skills" / "demo"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Does demo things\n---\nbody\n", encoding="utf-8"
+    )
+    skills = _serve_home(home, [_slash("skills", "--json")])[-1]
+    assert skills["ok"] is True
+    assert json.loads(skills["stdout"]) == ["demo  Does demo things"]
+    plain = _serve_home(home, [_slash("skills", "")])[-1]
+    assert plain["stdout"] == "demo  Does demo things"
+    plugins = _serve_home(home, [_slash("plugins", "--json")])[-1]
+    assert plugins["ok"] is True
+    assert json.loads(plugins["stdout"]) == []
+    empty_plugins = _serve_home(home, [_slash("plugins", "")])[-1]
+    assert empty_plugins["stdout"] == "no plugins installed"
+
+
+def test_tools_slash_lists_the_harness_catalog(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    result = _serve_home(home, [_slash("tools", "--json")])[-1]
+    assert result["ok"] is True
+    names = json.loads(result["stdout"])
+    assert "read" in names and "shell" in names
+    assert names == sorted(names)
+    plain = _serve_home(home, [_slash("tools", "")])[-1]
+    assert "read" in plain["stdout"].split("\n")
+
+
 def test_rewind_slash_forks_the_session_and_adopts_it(tmp_path: Path) -> None:
     events, home = serve(
         tmp_path,
