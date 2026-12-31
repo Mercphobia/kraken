@@ -350,6 +350,39 @@ def test_a_cancel_while_the_model_is_answering_closes_the_turn(
     assert records[-1]["payload"]["reason"] == "cancelled"
 
 
+def test_reasoning_deltas_reach_the_client_on_their_own_channel(tmp_path: Path) -> None:
+    from kraken.provider import ThinkingDelta
+
+    class Thinker:
+        retries = 0
+        name = "thinker"
+
+        def stream(self, req):  # type: ignore[no-untyped-def]
+            yield ThinkingDelta("weigh the options")
+            yield TextDelta("the answer")
+            yield Stop("stop")
+
+    home = config_home(tmp_path / "kh")
+    sink = Sink()
+    srv = server.StdioServer(
+        session="s1",
+        store=SessionStore(home / "sessions", SystemClock()),
+        out=sink,
+        model="placeholder",
+        version="0.1.0",
+        home=home,
+        provider=Thinker(),
+        config=load_config(home / "config.toml"),
+    )
+    assert srv.serve(iter([prompt("hi")])) == 0
+
+    deltas = [event for event in sink.events() if event["t"] == "delta"]
+    reasoning = [event for event in deltas if event.get("channel") == "reasoning"]
+    assert [event["text"] for event in reasoning] == ["weigh the options"]
+    answer = [event for event in deltas if "channel" not in event]
+    assert [event["text"] for event in answer] == ["the answer"]
+
+
 def test_a_cancel_closes_the_response_a_turn_is_blocked_reading(
     tmp_path: Path,
 ) -> None:

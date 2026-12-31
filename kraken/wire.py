@@ -64,8 +64,14 @@ def turn_start(turn: str, prompt: str, parent_turn: str | None = None) -> Event:
     return event("turn.start", turn=turn, parent_turn=parent_turn, prompt=prompt)
 
 
-def delta(turn: str, text: str) -> Event:
-    return event("delta", turn=turn, text=text)
+def delta(turn: str, text: str, channel: str = "") -> Event:
+    """`channel` marks a delta that is not the answer: "reasoning" carries the
+    model's thinking trace so a client can show it apart from the reply. An
+    empty channel is left off the wire, which is the shape older clients parse."""
+    fields: dict[str, JSONValue] = {"turn": turn, "text": text}
+    if channel:
+        fields["channel"] = channel
+    return event("delta", **fields)
 
 
 def tool_call(turn: str, call_id: str, name: str, summary: str, risk: str) -> Event:

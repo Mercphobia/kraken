@@ -70,6 +70,18 @@ def test_tool_result_and_turn_end_are_distinguishable_by_key_not_guess() -> None
     assert "text" in result and "answer" in end
 
 
+def test_delta_carries_an_optional_channel() -> None:
+    thinking = roundtrip(wire.delta("t1", "weigh it", channel="reasoning"))
+    assert thinking == {
+        "t": "delta",
+        "turn": "t1",
+        "text": "weigh it",
+        "channel": "reasoning",
+    }
+    plain = roundtrip(wire.delta("t1", "answer"))
+    assert "channel" not in plain
+
+
 def test_delta_preserves_unicode_and_does_not_escape_it() -> None:
     line = wire.delta("t1", "漢字 émoji 🐙").to_json()
     assert "漢字" in line, "ensure_ascii=False keeps the wire readable"

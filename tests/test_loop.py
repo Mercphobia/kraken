@@ -205,6 +205,29 @@ def test_provider_error_after_cancel_is_a_cancelled_turn_not_a_provider_error(
     ]
 
 
+def test_thinking_deltas_go_to_the_thinking_sink_not_the_text_sink(
+    tmp_path: Path,
+) -> None:
+    from kraken.provider import ThinkingDelta
+
+    loop, _journal, _provider, _executed = make_loop(tmp_path, script=[])
+    texts: list[str] = []
+    thinking: list[str] = []
+
+    def stream(_req: object) -> object:
+        yield ThinkingDelta("weigh it")
+        yield TextDelta("answer")
+        yield Stop("stop")
+
+    loop.provider.stream = stream  # type: ignore[method-assign]
+    loop.delta_sink = texts.append
+    loop.thinking_sink = thinking.append
+    result = loop.run("hi")
+    assert texts == ["answer"]
+    assert thinking == ["weigh it"]
+    assert result.answer == "answer"
+
+
 def test_identical_call_three_times_stops_the_turn(tmp_path: Path) -> None:
     same = ToolCall(id="c1", name="read", arguments={"path": "a"})
     script = [Reply(text="", tool_calls=[same]) for _ in range(5)]

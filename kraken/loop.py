@@ -38,6 +38,7 @@ from kraken.provider import (
     ProviderEvent,
     Reply,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     collect,
 )
@@ -121,6 +122,10 @@ class Loop:
     # Where streamed text fragments go. None means the provider answers in one
     # piece; the journal always gets the assembled answer from turn.end.
     delta_sink: Callable[[str], None] | None = None
+    # Where the model's reasoning fragments go, when the endpoint sends them.
+    # Separate from delta_sink so a client can show the trace without mixing
+    # it into the answer text.
+    thinking_sink: Callable[[str], None] | None = None
     # Cancel is a flag checked at the same points as the budget, not a signal
     # that kills the process: the turn still closes with a reason in the
     # journal, so history has no turn hanging open.
@@ -290,6 +295,7 @@ class Loop:
                             _forward(
                                 chain[index].stream(request),
                                 sink if self.delta_sink is not None else None,
+                                self.thinking_sink,
                             )
                         )
                         break
@@ -603,7 +609,9 @@ def recover_interrupted(journal: Journal) -> list[ToolCall]:
 
 
 def _forward(
-    events: Iterator[ProviderEvent], sink: Callable[[str], None] | None
+    events: Iterator[ProviderEvent],
+    sink: Callable[[str], None] | None,
+    thinking_sink: Callable[[str], None] | None = None,
 ) -> Iterator[ProviderEvent]:
     """Pass text deltas to the client while the stream is read for the reply.
 
@@ -611,10 +619,17 @@ def _forward(
     what has arrived so far. A sink that fails is the client's error and is not
     caught here -- journaling it as a provider failure would put the model's
     name on a bug it did not cause.
+
+    Reasoning fragments take the same path to `thinking_sink` so the client can
+    show the trace on its own channel instead of inside the answer.
     """
     for event in events:
-        if sink is not None and isinstance(event, TextDelta):
-            sink(event.text)
+        if isinstance(event, TextDelta):
+            if sink is not None:
+                sink(event.text)
+        elif isinstance(event, ThinkingDelta):
+            if thinking_sink is not None:
+                thinking_sink(event.text)
         yield event
 
 

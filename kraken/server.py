@@ -472,6 +472,11 @@ class StdioServer:
         if text:
             self.emit(wire.delta(self._turn, text))
 
+    def _emit_thinking(self, text: str) -> None:
+        """Forward one reasoning fragment on its own delta channel."""
+        if text:
+            self.emit(wire.delta(self._turn, text, channel="reasoning"))
+
     def _seed_history(self) -> None:
         """Rebuild the conversation from the journal once, on the first prompt.
 
@@ -541,6 +546,7 @@ class StdioServer:
 
             self._turn = turn
             self._loop.delta_sink = self._emit_delta
+            self._loop.thinking_sink = self._emit_thinking
             self._loop.cancelled = self._cancel.is_set
             self._seed_history()
             started = SystemClock().now_ms()
@@ -602,6 +608,7 @@ class StdioServer:
         finally:
             if self._loop is not None:
                 self._loop.delta_sink = None
+                self._loop.thinking_sink = None
                 self._loop.cancelled = None
             with self._state_lock:
                 self._turn_active = False

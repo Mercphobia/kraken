@@ -30,6 +30,7 @@ from kraken.provider import (
     Reply,
     Stop,
     TextDelta,
+    ThinkingDelta,
     ToolCall,
     ToolCallDelta,
     Usage,
@@ -450,6 +451,48 @@ def test_a_streamed_completion_is_deltas_and_one_full_reply(
     assert reply.text == "Hello"
     assert reply.tool_calls == []
     assert events[-1] == Stop("stop")
+
+
+def test_reasoning_deltas_are_collected_into_reply_reasoning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # DeepSeek-style endpoints stream the thinking trace as `reasoning_content`
+    # next to `content`; it must not be mistaken for answer text.
+    lines = [
+        b'data: {"choices":[{"delta":{"role":"assistant","reasoning_content":"plan "}}]}\n',
+        b'data: {"choices":[{"delta":{"reasoning_content":"then answer"}}]}\n',
+        b'data: {"choices":[{"delta":{"content":"the answer"}}]}\n',
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
+        b"data: [DONE]\n",
+    ]
+    provider, _captured = stream_provider(tmp_path, monkeypatch, lines)
+    events = events_of(provider, [{"role": "user", "content": "hi"}])
+    reply = collect(events)
+
+    assert [event.text for event in events if isinstance(event, ThinkingDelta)] == [
+        "plan ",
+        "then answer",
+    ]
+    assert [event.text for event in events if isinstance(event, TextDelta)] == ["the answer"]
+    assert reply.reasoning == "plan then answer"
+    assert reply.text == "the answer"
+
+
+def test_parse_completion_keeps_reasoning_content_on_the_reply() -> None:
+    reply = parse_completion(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": "answer",
+                        "reasoning_content": "chain of thought",
+                    }
+                }
+            ]
+        }
+    )
+    assert reply.text == "answer"
+    assert reply.reasoning == "chain of thought"
 
 
 def test_streamed_tool_call_fragments_are_assembled(

@@ -62,6 +62,10 @@ class Reply:
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     stop_reason: str = "stop"
+    # The reasoning trace an endpoint sent beside the answer (reasoning_content
+    # / thinking blocks). Never folded into `text`: a client may show it
+    # collapsed, but it is not the reply.
+    reasoning: str = ""
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,14 @@ class CompletionRequest:
 
 @dataclass(frozen=True)
 class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class ThinkingDelta:
+    """One fragment of the model's reasoning trace, when the wire carries it
+    (OpenAI-compatible `reasoning_content`, Anthropic `thinking_delta`)."""
+
     text: str
 
 
@@ -94,7 +106,7 @@ class Stop:
     reason: str = "stop"
 
 
-ProviderEvent = TextDelta | ToolCallDelta | Usage | Stop
+ProviderEvent = TextDelta | ThinkingDelta | ToolCallDelta | Usage | Stop
 
 
 class ProviderError(RuntimeError):
@@ -276,6 +288,7 @@ def collect(events: Iterable[ProviderEvent]) -> Reply:
     answer would record a sentence the model never finished as history.
     """
     text: list[str] = []
+    thinking: list[str] = []
     calls: dict[int, dict[str, str]] = {}
     usage = Usage()
     stop_reason: str | None = None
@@ -283,6 +296,8 @@ def collect(events: Iterable[ProviderEvent]) -> Reply:
     for event in events:
         if isinstance(event, TextDelta):
             text.append(event.text)
+        elif isinstance(event, ThinkingDelta):
+            thinking.append(event.text)
         elif isinstance(event, ToolCallDelta):
             _merge_call_fragment(calls, event)
         elif isinstance(event, Usage):
@@ -300,6 +315,7 @@ def collect(events: Iterable[ProviderEvent]) -> Reply:
         tool_calls=_assemble_calls(calls),
         usage=usage,
         stop_reason=stop_reason,
+        reasoning="".join(thinking),
     )
 
 
@@ -680,6 +696,11 @@ def _sse_events(response: Iterable[bytes]) -> Iterator[ProviderEvent]:
             content = delta.get("content")
             if isinstance(content, str) and content:
                 yield TextDelta(content)
+            thinking = delta.get("reasoning_content")
+            if not isinstance(thinking, str):
+                thinking = delta.get("reasoning")
+            if isinstance(thinking, str) and thinking:
+                yield ThinkingDelta(thinking)
             fragments = delta.get("tool_calls")
             if isinstance(fragments, list):
                 for fragment in fragments:
@@ -799,12 +820,16 @@ def parse_completion(payload: object, raw: str = "") -> Reply:
     usage_raw = payload.get("usage")
     usage = _usage_from(usage_raw) if isinstance(usage_raw, dict) else Usage()
 
+    reasoning_raw = message.get("reasoning_content")
+    reasoning = reasoning_raw if isinstance(reasoning_raw, str) else ""
+
     stop_reason = first.get("finish_reason")
     return Reply(
         text=text,
         tool_calls=calls,
         usage=usage,
         stop_reason=stop_reason if isinstance(stop_reason, str) else "stop",
+        reasoning=reasoning,
     )
 
 
@@ -979,12 +1004,15 @@ def _anthropic_reply(payload: object, raw: str = "") -> Reply:
     if not isinstance(content, list):
         raise ProviderError(f"provider answer has no content list: {raw[:200]}")
     texts: list[str] = []
+    thinking: list[str] = []
     calls: list[ToolCall] = []
     for index, block in enumerate(content):
         if not isinstance(block, dict):
             continue
         if block.get("type") == "text":
             texts.append(str(block.get("text") or ""))
+        elif block.get("type") == "thinking":
+            thinking.append(str(block.get("thinking") or ""))
         elif block.get("type") == "tool_use":
             raw_input = block.get("input")
             calls.append(
@@ -1001,6 +1029,7 @@ def _anthropic_reply(payload: object, raw: str = "") -> Reply:
         tool_calls=calls,
         usage=usage,
         stop_reason=_ANTHROPIC_STOP.get(stop_reason, "stop"),
+        reasoning="".join(thinking),
     )
 
 
@@ -1049,6 +1078,8 @@ def _anthropic_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
                 continue
             if delta.get("type") == "text_delta":
                 yield TextDelta(str(delta.get("text") or ""))
+            elif delta.get("type") == "thinking_delta":
+                yield ThinkingDelta(str(delta.get("thinking") or ""))
             elif delta.get("type") == "input_json_delta":
                 yield ToolCallDelta(index=index, arguments=str(delta.get("partial_json") or ""))
         elif kind == "message_delta":
@@ -1355,6 +1386,8 @@ def _responses_stream(lines: Iterable[bytes]) -> Iterator[ProviderEvent]:
         kind = payload.get("type")
         if kind == "response.output_text.delta":
             yield TextDelta(str(payload.get("delta") or ""))
+        elif kind in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
+            yield ThinkingDelta(str(payload.get("delta") or ""))
         elif kind == "response.output_item.added":
             item = payload.get("item") or {}
             if isinstance(item, dict) and item.get("type") == "function_call":
