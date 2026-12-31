@@ -401,6 +401,11 @@ class EchoProvider:
 
 def _reply_events(reply: Reply) -> Iterator[ProviderEvent]:
     """A scripted reply as events. One piece: streaming is plumbing, not the test."""
+    # A non-streaming answer carries its reasoning on the Reply; yielding it as
+    # a ThinkingDelta puts it on the same path a streamed trace takes, so the
+    # client and the loop treat both the same.
+    if reply.reasoning:
+        yield ThinkingDelta(reply.reasoning)
     if reply.text:
         yield TextDelta(reply.text)
     for index, call in enumerate(reply.tool_calls):

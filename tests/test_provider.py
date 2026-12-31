@@ -495,6 +495,17 @@ def test_parse_completion_keeps_reasoning_content_on_the_reply() -> None:
     assert reply.reasoning == "chain of thought"
 
 
+def test_a_non_streaming_reply_yields_its_reasoning_as_a_thinking_delta() -> None:
+    from kraken.provider import _reply_events
+
+    reply = parse_completion(
+        {"choices": [{"message": {"content": "answer", "reasoning_content": "why"}}]}
+    )
+    events = list(_reply_events(reply))
+    assert events[0] == ThinkingDelta("why")
+    assert events[1] == TextDelta("answer")
+
+
 def test_streamed_tool_call_fragments_are_assembled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
