@@ -12,6 +12,9 @@ asks the four questions that matter with the defaults as the answers.
 
 from __future__ import annotations
 
+import os
+import shutil
+
 from kraken.private import ensure_private_dir, write_private
 
 from collections.abc import Callable
@@ -258,6 +261,26 @@ on_blocked = "ask_user"
 {provider_table}"""
 
 
+def _backup_config(home: Path) -> Path | None:
+    """Copy an existing config aside before a run replaces it.
+
+    A setup that overwrites a config someone tuned must leave the previous
+    copy reachable in one command, not only in the owner's memory. One
+    rolling `.bak`: it is the last tuned state, which is the one a restore
+    wants, and a history of backups is what the journal is for.
+    """
+    config_path = home / "config.toml"
+    if not config_path.exists():
+        return None
+    backup = home / "config.toml.bak"
+    shutil.copy2(config_path, backup)
+    try:
+        os.chmod(backup, 0o600)
+    except OSError:
+        pass  # the home's own permissions govern; a failure here is not fatal
+    return backup
+
+
 def run_setup(
     home: Path,
     *,
@@ -268,6 +291,7 @@ def run_setup(
     preset: str | None = None,
     api_key: str | None = None,
     force: bool = False,
+    overwrite_config: bool = False,
     identity: bool = True,
     skills: bool = True,
     ask: Callable[[str, str], str] | None = None,
@@ -281,6 +305,12 @@ def run_setup(
     CLI passes a terminal prompt. Existing files are kept unless `force`, and
     a config this run wrote is loaded back with the normal loader before setup
     reports success.
+
+    `overwrite_config` replaces an existing config (with a `.bak` kept beside
+    it) without touching IDENTITY.md or the skills: the setup screen confirms
+    its answers on a summary step, so what the user confirmed must land --
+    but a re-run of the provider answers is not consent to rewrite an identity
+    someone edited.
     """
     from kraken.provider_presets import PRESETS
 
@@ -366,7 +396,9 @@ def run_setup(
         api_key_report = {"status": "skipped", "env": values["api_key_env"]}
 
     config_path = home / "config.toml"
-    if config_path.exists() and not force:
+    replacing = force or overwrite_config
+    backup = _backup_config(home) if replacing else None
+    if config_path.exists() and not replacing:
         config_status = "kept"
     else:
         write_private(
@@ -408,6 +440,7 @@ def run_setup(
         "home": str(home),
         "preset": chosen or "",
         "api_key": api_key_report,
+        "backup": str(backup) if backup is not None else "",
         "skills": skills_report,
         "config": config_status,
         "config_path": str(config_path),

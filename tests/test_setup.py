@@ -65,6 +65,44 @@ def test_force_overwrites_both_files(tmp_path: Path) -> None:
     assert "Identity" in (home / "IDENTITY.md").read_text(encoding="utf-8")
 
 
+def test_overwrite_config_replaces_only_the_config_and_keeps_a_backup(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text("# tuned\n", encoding="utf-8")
+    (home / "IDENTITY.md").write_text("my identity\n", encoding="utf-8")
+
+    report = run_setup(home, model="fresh-model", overwrite_config=True)
+
+    assert report["config"] == "written" and report["identity"] == "kept"
+    assert load_config(home / "config.toml").get("provider.model") == "fresh-model"
+    backup = home / "config.toml.bak"
+    assert backup.read_text(encoding="utf-8") == "# tuned\n"
+    assert report["backup"] == str(backup)
+
+
+def test_a_kept_config_makes_no_backup(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text("[provider]\n", encoding="utf-8")
+
+    report = run_setup(home, model="other")
+
+    assert report["config"] == "kept" and report["backup"] == ""
+    assert not (home / "config.toml.bak").exists()
+
+
+def test_force_backs_up_the_config_it_replaces(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text("# old\n", encoding="utf-8")
+
+    report = run_setup(home, model="fresh", force=True)
+
+    assert report["config"] == "written"
+    assert (home / "config.toml.bak").read_text(encoding="utf-8") == "# old\n"
+    assert report["backup"] == str(home / "config.toml.bak")
+
+
 def test_no_identity_skips_the_file(tmp_path: Path) -> None:
     report = run_setup(tmp_path / "kh", identity=False)
     assert report["identity"] == "skipped"

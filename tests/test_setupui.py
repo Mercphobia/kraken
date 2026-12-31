@@ -315,6 +315,50 @@ def test_the_setup_screen_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
     assert secrets.load(home).get("OPENROUTER_API_KEY") == "sk-or-v1-typedkey"
 
 
+def test_the_screen_replaces_an_existing_config_and_keeps_a_backup(tmp_path: Path) -> None:
+    home = tmp_path / "kh"
+    home.mkdir()
+    (home / "config.toml").write_text('[provider]\nname = "kiro"\n', encoding="utf-8")
+    proc, master = spawn(tmp_path, home)
+    try:
+        read_until(master, b"KRAKEN SETUP", 10.0)
+
+        os.write(master, b"openrouter")
+        read_until(master, b"filter: openrouter", 10.0)
+        os.write(master, b"\r")
+        read_until(master, b"model", 10.0)
+        os.write(master, b"deepseek/deepseek-chat\r")
+        read_until(master, b"sk-", 2.0)
+        os.write(master, b"sk-replacement\r")
+        read_until(master, b"approval mode", 10.0)
+        os.write(master, b"\r")
+        read_until(master, b"summary", 10.0)
+        os.write(master, b"\r")
+
+        deadline = time.monotonic() + 20.0
+        out = b""
+        while time.monotonic() < deadline and proc.poll() is None:
+            ready, _, _ = select.select([master], [], [], 0.1)
+            if ready:
+                try:
+                    out += os.read(master, 65536)
+                except OSError:
+                    break
+        proc.wait(timeout=10)
+        assert proc.returncode == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(master)
+
+    config = load_config(home / "config.toml")
+    assert config.get("provider.name") == "openrouter"
+    assert config.get("providers.openrouter.model") == "deepseek/deepseek-chat"
+    backup = home / "config.toml.bak"
+    assert backup.read_text(encoding="utf-8") == '[provider]\nname = "kiro"\n'
+    assert b"config.toml.bak" in out, "the report names the backup"
+
+
 def test_escape_on_the_first_step_cancels_without_writing(tmp_path: Path) -> None:
     home = tmp_path / "kh"
     proc, master = spawn(tmp_path, home)

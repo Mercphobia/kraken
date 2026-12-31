@@ -730,6 +730,7 @@ def run(
             approval=answer["approval"],
             preset=answer["preset"],
             api_key=answer["api_key"],
+            overwrite_config=True,
         )
     except (ValueError, OSError) as error:
         sink.write(f"{error}\n")
@@ -806,6 +807,10 @@ def _print_report(report: dict[str, object], sink) -> None:
     raw_values = report.get("values")
     values: dict[str, object] = raw_values if isinstance(raw_values, dict) else {}
     lines: list[str] = [f"config:   {report['config']} {report['config_path']}"]
+    backup = str(report.get("backup") or "")
+    if backup:
+        lines.append(f"backup:   {backup}")
+        lines.append(f"          restore with: cp {backup} {report['config_path']}")
     raw_api = report.get("api_key")
     api: dict[str, object] = raw_api if isinstance(raw_api, dict) else {}
     if api.get("status") == "stored":
