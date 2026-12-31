@@ -96,6 +96,7 @@ export type UiEvent =
   | { t: "ui.cycle-approval" }
   | { t: "ui.dock-tab" }
   | { t: "ui.dock-decide"; approved: boolean }
+  | { t: "ui.queued"; text: string }
   | { t: "ui.tick"; now: number };
 
 export type ReduceOutcome = { state: UiState; send: WireRequest[] };
@@ -444,6 +445,23 @@ export function reduce(
       return {
         state: { ...state, dock: null },
         send: [{ t: "approval", intent: approved ? "approve" : "deny", call_id: state.dock.callId }],
+      };
+    }
+    case "ui.queued": {
+      // A prompt sent while a turn is running waits in the engine's inbox;
+      // the transcript says so instead of the message looking ignored. One
+      // line: the first line of the prompt, cut at 60 columns.
+      const { text } = event as Extract<UiEvent, { t: "ui.queued" }>;
+      const first = text.split("\n")[0].slice(0, 60);
+      return {
+        state: {
+          ...state,
+          transcript: {
+            ...state.transcript,
+            lines: pushLines(state.transcript, `queued: ${first}`, "dim"),
+          },
+        },
+        send: [],
       };
     }
     default:

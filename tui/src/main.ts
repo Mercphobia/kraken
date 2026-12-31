@@ -302,7 +302,14 @@ const dispatch = (event: UiEvent | WireEvent) => {
               ui = withEditor(ui, edited.state);
               if (edited.submitted !== null) {
                 const request = requestForLine(edited.submitted);
-                if (request !== null) engine.send(request);
+                if (request !== null) {
+                  // A prompt sent while a turn runs waits in the engine's
+                  // inbox; receipt it so it does not look ignored.
+                  if (request.t === "prompt" && ui.busy) {
+                    dispatch({ t: "ui.queued", text: request.text });
+                  }
+                  engine.send(request);
+                }
               }
               if (edited.exitRequested) {
                 exitRequested = true;

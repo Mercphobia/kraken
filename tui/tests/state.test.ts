@@ -214,6 +214,15 @@ test("a turn started before the clock arms its start on the first tick", () => {
   assert.equal(state.busySince, 2_000);
 });
 
+test("a prompt submitted while a turn runs is receipted as queued", () => {
+  let state = createUiState();
+  state = reduce(state, { t: "turn.start", turn: "t1", prompt: "first" }).state;
+  state = reduce(state, { t: "ui.queued", text: "second question\nwith a second line" }).state;
+  const last = state.transcript.lines.at(-1)!;
+  assert.equal(last.text, "queued: second question");
+  assert.equal(last.role, "dim");
+});
+
 test("@ opens the files picker pending, and its reply fills the list", () => {
   let outcome = reduce(createUiState(), { t: "ui.open-panel", panel: "files" });
   assert.equal(outcome.state.overlay, "files");
