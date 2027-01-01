@@ -146,6 +146,65 @@ def test_gateway_turns_a_blocking_approval_into_a_server_request(tmp_path: Path)
     assert target.read_text(encoding="utf-8") == "from gateway"
 
 
+def test_gateway_creates_and_activates_sessions_and_replays_events(tmp_path: Path) -> None:
+    gateway, out = _gateway(tmp_path)
+    lines = [
+        json.dumps({"id": "1", "method": "session.active"}),
+        json.dumps({"id": "2", "method": "session.create"}),
+        json.dumps({"id": "3", "method": "session.active"}),
+        json.dumps({"id": "4", "method": "session.activate", "params": {"session_id": "s1"}}),
+        json.dumps({"id": "5", "method": "session.active"}),
+        json.dumps({"id": "6", "method": "events.since", "params": {"seq": 0}}),
+        json.dumps({"id": "7", "method": "shutdown"}),
+    ]
+    assert gateway.serve(iter(lines)) == 0
+    responses = {
+        str(message["id"]): message
+        for message in _messages(out)
+        if "id" in message and "result" in message
+    }
+    assert responses["1"]["result"]["session_id"] == "s1"
+    created = responses["2"]["result"]["session_id"]
+    assert created != "s1"
+    assert responses["3"]["result"]["session_id"] == created
+    assert responses["4"]["result"]["session_id"] == "s1"
+    assert responses["5"]["result"]["session_id"] == "s1"
+    replay = responses["6"]["result"]
+    frames = replay["events"]
+    assert replay["seq"] >= 1 and len(frames) >= 2
+    names = [frame["event"] for frame in frames]
+    assert "session.switched" in names and "session.info" in names
+    seqs = [frame["seq"] for frame in frames]
+    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+
+
+def test_gateway_catalog_includes_installed_skills(tmp_path: Path) -> None:
+    home = config_home(tmp_path / "kh")
+    skill_dir = home / "skills" / "demo"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Does demo things\n---\nbody\n", encoding="utf-8"
+    )
+    out = io.StringIO()
+    store = SessionStore(home / "sessions", SystemClock())
+    gateway = Gateway(
+        session="s1",
+        store=store,
+        out=out,
+        version="0.1.0",
+        home=home,
+        provider=EchoProvider(),
+        config=load_config(home / "config.toml"),
+    )
+    lines = [
+        json.dumps({"id": "1", "method": "commands.catalog"}),
+        json.dumps({"id": "2", "method": "shutdown"}),
+    ]
+    assert gateway.serve(iter(lines)) == 0
+    catalog = next(message for message in _messages(out) if message.get("id") == "1")
+    assert ["skill:demo", "Does demo things"] in catalog["result"]["pairs"]
+
+
 def test_gateway_refuses_unknown_methods_and_bad_params(tmp_path: Path) -> None:
     gateway, out = _gateway(tmp_path)
     lines = [

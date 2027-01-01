@@ -27,6 +27,7 @@ Server -> client request (blocking): {"id": "srv-N", "method": "approval",
 
 from __future__ import annotations
 
+import collections
 import json
 import queue
 import sys
@@ -38,6 +39,9 @@ from kraken.config import Config
 from kraken.provider import Provider
 from kraken.server import StdioServer
 from kraken.session import SessionStore
+
+# How many recent notifications the gateway keeps for `events.since`.
+EVENT_BUFFER = 256
 
 # stdio wire event name -> gateway notification name (Hermes vocabulary)
 _EVENT_NAMES: dict[str, str] = {
@@ -130,9 +134,16 @@ class Gateway:
         config: Config | None = None,
     ) -> None:
         self._out = out
+        self._home = home
         self._write_lock = threading.Lock()
         self._inbox: queue.Queue[str | None] = queue.Queue()
         self._slash_waiters: queue.Queue[queue.Queue[dict[str, object]]] = queue.Queue()
+        # Notifications carry a sequence number and live in a bounded ring so a
+        # reconnecting client can ask for what it missed (`events.since`).
+        self._seq = 0
+        self._events: collections.deque[dict[str, object]] = collections.deque(
+            maxlen=EVENT_BUFFER
+        )
         self._ready: dict[str, object] | None = None
         self._ready_waiters: list[queue.Queue[dict[str, object]]] = []
         # server request id -> approval call_id (for the client's response)
@@ -219,7 +230,10 @@ class Gateway:
             self._out.flush()
 
     def _notify(self, name: str, payload: dict[str, object]) -> None:
-        self._write({"event": name, "payload": payload})
+        self._seq += 1
+        frame: dict[str, object] = {"seq": self._seq, "event": name, "payload": payload}
+        self._events.append(frame)
+        self._write(frame)
 
     def _reply(self, rid: object, result: dict[str, object]) -> None:
         self._write({"id": rid, "result": result})
@@ -239,6 +253,42 @@ class Gateway:
             if isinstance(raw, str) and raw in ("approve", "deny", "session", "always"):
                 intent = raw
         self._feed({"t": "approval", "call_id": call_id, "intent": intent})
+
+    def _run_slash(self, command: str, command_args: str) -> dict[str, object]:
+        """Run one slash through the engine and return its answer. The wire
+        server answers slashes in order, so the next slash.result is ours."""
+        waiter: queue.Queue[dict[str, object]] = queue.Queue()
+        self._slash_waiters.put(waiter)
+        self._feed({"t": "slash", "command": command, "args": command_args})
+        try:
+            event = waiter.get(timeout=30.0)
+        except queue.Empty:
+            return {
+                "ok": False,
+                "code": 1,
+                "stdout": "",
+                "stderr": f"slash {command!r} did not answer in time",
+            }
+        code = event.get("code")
+        return {
+            "ok": bool(event.get("ok")),
+            "code": code if isinstance(code, int) else 0,
+            "stdout": str(event.get("stdout") or ""),
+            "stderr": str(event.get("stderr") or ""),
+        }
+
+    def _skill_pairs(self) -> list[list[str]]:
+        """Installed skills join the catalog as `skill:<name>` pairs, the way
+        Hermes lists project and installed skills beside slash commands."""
+        if self._home is None:
+            return []
+        from kraken.skills import SkillError, SkillStore
+
+        try:
+            skills = SkillStore(self._home / "skills").list_skills()
+        except (SkillError, OSError, ValueError):
+            return []
+        return [[f"skill:{skill.name}", skill.description] for skill in skills]
 
     def _session_info(self) -> dict[str, object]:
         if self._ready is None:
@@ -266,7 +316,9 @@ class Gateway:
             self._reply(rid, {"sessions": [str(row.get("id")) for row in rows]})
             return
         if method == "commands.catalog":
-            self._reply(rid, {"pairs": [[name, description] for name, description in _COMMANDS]})
+            pairs: list[list[str]] = [[name, description] for name, description in _COMMANDS]
+            pairs.extend(self._skill_pairs())
+            self._reply(rid, {"pairs": pairs})
             return
         if method == "prompt.send":
             text = args.get("text")
@@ -286,24 +338,42 @@ class Gateway:
             if not isinstance(command, str) or command == "" or not isinstance(command_args, str):
                 self._fail(rid, -32602, "slash.exec: command and args (string) are required")
                 return
-            waiter: queue.Queue[dict[str, object]] = queue.Queue()
-            self._slash_waiters.put(waiter)
-            self._feed({"t": "slash", "command": command, "args": command_args})
-            try:
-                event = waiter.get(timeout=30.0)
-            except queue.Empty:
-                self._fail(rid, -32000, f"slash {command!r} did not answer in time")
+            self._reply(rid, self._run_slash(command, command_args))
+            return
+        if method == "session.create":
+            # A fresh session in place: the engine adopts it (/clear) and the
+            # answer names it.
+            result = self._run_slash("clear", "")
+            if not result["ok"]:
+                self._fail(rid, -32000, f"session.create: {result['stderr'] or result['stdout']}")
                 return
-            code = event.get("code")
-            self._reply(
-                rid,
-                {
-                    "ok": bool(event.get("ok")),
-                    "code": code if isinstance(code, int) else 0,
-                    "stdout": str(event.get("stdout") or ""),
-                    "stderr": str(event.get("stderr") or ""),
-                },
-            )
+            self._reply(rid, {"session_id": self.engine.session})
+            return
+        if method == "session.activate":
+            wanted = args.get("session_id")
+            if not isinstance(wanted, str) or wanted == "":
+                self._fail(rid, -32602, "session.activate: session_id is required")
+                return
+            result = self._run_slash("resume", wanted)
+            if not result["ok"]:
+                self._fail(rid, -32000, f"session.activate: {result['stderr'] or result['stdout']}")
+                return
+            self._reply(rid, {"session_id": self.engine.session})
+            return
+        if method == "session.active":
+            self._reply(rid, {"session_id": self.engine.session})
+            return
+        if method == "events.since":
+            since = args.get("seq", 0)
+            if not isinstance(since, int) or isinstance(since, bool):
+                self._fail(rid, -32602, "events.since: seq (integer) is required")
+                return
+            missed: list[dict[str, object]] = []
+            for frame in self._events:
+                seq = frame.get("seq")
+                if isinstance(seq, int) and seq > since:
+                    missed.append(frame)
+            self._reply(rid, {"events": missed, "seq": self._seq})
             return
         if method == "cancel":
             self._feed({"t": "cancel"})
