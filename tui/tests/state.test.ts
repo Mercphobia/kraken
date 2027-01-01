@@ -540,3 +540,10 @@ test("a settings event updates the thinking level drawn in the footer", () => {
   assert.equal(state.thinking, "high");
 });
 
+test("a ui.note appends a dim line to the transcript", () => {
+  const state = reduce(createUiState(), { t: "ui.note", text: "[image] shot.png" }).state;
+  const line = state.transcript.lines.find((entry) => entry.text.includes("shot.png"));
+  assert.ok(line !== undefined);
+  assert.equal(line.role, "dim");
+});
+

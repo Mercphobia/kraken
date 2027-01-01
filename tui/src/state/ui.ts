@@ -132,6 +132,7 @@ export type UiEvent =
   | { t: "ui.toggle-expand" }
   | { t: "ui.attach"; path: string }
   | { t: "ui.attachments-cleared" }
+  | { t: "ui.note"; text: string }
   | { t: "ui.scroll"; delta: number }
   | { t: "ui.tick"; now: number };
 
@@ -523,6 +524,13 @@ export function reduce(
     }
     case "ui.attachments-cleared":
       return { state: { ...state, attachments: [] }, send: [] };
+    case "ui.note": {
+      const { text } = event as Extract<UiEvent, { t: "ui.note" }>;
+      return {
+        state: { ...state, transcript: { ...state.transcript, lines: pushLines(state.transcript, text, "dim") } },
+        send: [],
+      };
+    }
     case "ui.toggle-expand":
       return { state: { ...state, expanded: !state.expanded }, send: [] };
     case "ui.question-answer": {

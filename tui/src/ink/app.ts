@@ -47,7 +47,13 @@ export type InkView = FrameInput & {
   attachments?: string[];
   // Half-block thumbnail of the first attachment (null: none or undecodable).
   preview?: PreviewRows | null;
+  // Which panel the overlay lines belong to: pi draws the quick pickers
+  // (/ commands, @ files, /model) as a dropdown above the editor, and the
+  // bigger panels (sessions, keys) as a box over the transcript.
+  overlayPanel?: string | null;
 };
+
+const DROPDOWN_PANELS = new Set(["commands", "files", "models"]);
 
 type TextProps = ComponentProps<typeof Text>;
 
@@ -628,14 +634,20 @@ export function App({ view }: { view: InkView }): ReactElement {
   // A bordered dock needs 3 rows (border, content, border) and the transcript
   // keeps at least one row; with less room the dock falls back to plain rows
   // and the overlay drops its box instead of painting an empty frame.
+  const overlayLines = view.overlayLines;
+  const dropdownWanted = overlayLines !== undefined && DROPDOWN_PANELS.has(view.overlayPanel ?? "");
+  const dropdownRows =
+    overlayLines !== undefined && dropdownWanted
+      ? Math.min(overlayLines.length + 2, 12, Math.max(3, available - 1))
+      : 0;
   const dockRows = dockWanted ? Math.min(dockLines.length + 2, Math.max(0, available - 1)) : 0;
-  const transcriptRows = Math.max(1, available - dockRows);
+  const transcriptRows = Math.max(1, available - dockRows - dropdownRows);
   const body: ReactElement[] = [];
 
-  if (view.overlayLines !== undefined) {
+  if (overlayLines !== undefined && !dropdownWanted) {
     if (transcriptRows >= 3) {
       const fitted = fitFramed(
-        view.overlayLines,
+        overlayLines,
         Math.max(8, width - 4),
         Math.max(1, transcriptRows - 2),
       );
@@ -655,7 +667,7 @@ export function App({ view }: { view: InkView }): ReactElement {
         ),
       );
     } else {
-      const plain = fitFramed(view.overlayLines, width, transcriptRows);
+      const plain = fitFramed(overlayLines, width, transcriptRows);
       body.push(
         h(
           Box,
@@ -744,6 +756,25 @@ export function App({ view }: { view: InkView }): ReactElement {
         ),
       );
     }
+  }
+
+  if (overlayLines !== undefined && dropdownWanted) {
+    const fitted = fitFramed(overlayLines, Math.max(8, width - 4), Math.max(1, dropdownRows - 2));
+    body.push(
+      h(
+        Box,
+        {
+          key: "dropdown",
+          flexDirection: "column",
+          height: dropdownRows,
+          borderStyle: "round",
+          borderColor: PI.borderAccent,
+          paddingX: 1,
+          overflow: "hidden",
+        },
+        ...fitted.map((line, at) => renderLine(line, `dd${at}`, unicode)),
+      ),
+    );
   }
 
   const children: ReactElement[] = [

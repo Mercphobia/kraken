@@ -275,6 +275,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         expanded: ui.expanded,
         attachments: ui.attachments,
         preview,
+        overlayPanel: ui.overlay,
         info: {
           cwd: process.cwd(),
           branch: branch,
@@ -532,6 +533,9 @@ const refreshPreview = () => {
                   // OSC 133: the prompt opens a zone; the turn's end closes it.
                   if (request.t === "prompt") process.stdout.write(zoneStart());
                   if (request.t === "prompt" && ui.attachments.length > 0) {
+                    // The transcript keeps a note of what rode the prompt:
+                    // the preview goes with the attachment list.
+                    dispatch({ t: "ui.note", text: `[image] ${ui.attachments.join(", ")}` });
                     engine.send({ ...request, images: [...ui.attachments] });
                     dispatch({ t: "ui.attachments-cleared" });
                   } else {

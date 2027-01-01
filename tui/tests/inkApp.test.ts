@@ -418,3 +418,46 @@ test("the footer shows the thinking level beside the model", async (t: TestConte
   assert.ok((high.lastFrame() ?? "").includes("deepseek-v4.1 \u2022 high"), high.lastFrame() ?? "");
   high.unmount();
 });
+
+test("quick pickers draw as a dropdown above the editor, not over the transcript", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 16,
+        glyphs: UNICODE_GLYPHS,
+        overlayPanel: "commands",
+        lines: [{ text: "visible transcript", role: "text" }],
+        overlayLines: [
+          { text: "Commands (2)", role: "section" },
+          { text: "/model  switch model", role: "selected" },
+          { text: "/theme  change theme", role: "text" },
+        ],
+      }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  assert.ok(frame.includes("visible transcript"), frame);
+  assert.ok(frame.includes("/model  switch model"), frame);
+  assert.ok(frame.includes("\u256d"), frame);
+  instance.unmount();
+
+  const panel = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 16,
+        glyphs: UNICODE_GLYPHS,
+        overlayPanel: "sessions",
+        lines: [{ text: "hidden transcript", role: "text" }],
+        overlayLines: [{ text: "Sessions", role: "section" }],
+      }),
+    }),
+  );
+  const panelFrame = panel.lastFrame() ?? "";
+  assert.ok(panelFrame.includes("Sessions"), panelFrame);
+  assert.ok(!panelFrame.includes("hidden transcript"), panelFrame);
+  panel.unmount();
+});
