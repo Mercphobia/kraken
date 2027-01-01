@@ -461,3 +461,26 @@ test("quick pickers draw as a dropdown above the editor, not over the transcript
   assert.ok(!panelFrame.includes("hidden transcript"), panelFrame);
   panel.unmount();
 });
+
+test("expanded startup help lists the loaded resources", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 80,
+        height: 24,
+        glyphs: UNICODE_GLYPHS,
+        info: PI_INFO,
+        expanded: true,
+        resources: { skills: ["demo", "other"], plugins: [], prompts: ["review"] },
+        lines: [{ text: "kraken v0.4.0", role: "title", hero: true }],
+      }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  assert.ok(frame.includes("skills (2): demo, other"), frame);
+  assert.ok(frame.includes("plugins (0)"), frame);
+  assert.ok(frame.includes("prompts (1): review"), frame);
+  instance.unmount();
+});

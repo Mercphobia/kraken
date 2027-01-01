@@ -19,6 +19,7 @@ import type { Line } from "../message.ts";
 import type { Caps } from "../platform.ts";
 import { highlightLine } from "../syntax.ts";
 import type { PreviewRows } from "../img.ts";
+import type { Resources } from "../resources.ts";
 import type { Role } from "../themes.ts";
 
 export type InkInfo = {
@@ -51,6 +52,9 @@ export type InkView = FrameInput & {
   // (/ commands, @ files, /model) as a dropdown above the editor, and the
   // bigger panels (sessions, keys) as a box over the transcript.
   overlayPanel?: string | null;
+  // Skills, plugins and prompt templates found on disk, listed when the
+  // startup help is expanded.
+  resources?: Resources;
 };
 
 const DROPDOWN_PANELS = new Set(["commands", "files", "models"]);
@@ -425,6 +429,24 @@ function headerRows(view: InkView, unicode: boolean, width: number): ReactElemen
           ` ${hint}`,
         ),
       );
+    }
+    const res = view.resources;
+    if (res !== undefined) {
+      const groups: Array<[string, string[]]> = [
+        ["skills", res.skills],
+        ["plugins", res.plugins],
+        ["prompts", res.prompts],
+      ];
+      rows.push(h(Text, { key: "res-blank" }, " "));
+      for (const [label, names] of groups) {
+        rows.push(
+          h(
+            Text,
+            { key: `res-${label}`, wrap: "truncate-end", color: PI.dim },
+            ` ${label} (${names.length})${names.length > 0 ? `: ${names.join(", ")}` : ""}`,
+          ),
+        );
+      }
     }
   } else {
     rows.push(h(Text, { key: "h1", wrap: "truncate-end", color: PI.muted }, hints));

@@ -26,6 +26,7 @@ import { renderDock } from "./dock.ts";
 import { renderQuestion } from "./question.ts";
 import { zoneEnd, zoneStart } from "./osc.ts";
 import { loadPreview, type PreviewRows } from "./img.ts";
+import { readResources } from "./resources.ts";
 import type { InkView } from "./ink/app.ts";
 import { inkRendererWanted } from "./renderer.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
@@ -219,6 +220,11 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   // submit puts the text back.
   let pastes: PasteSection[] = [];
   const branch = gitBranch(process.cwd());
+  const krakenHome =
+    process.env.KRAKEN_HOME !== undefined && process.env.KRAKEN_HOME !== ""
+      ? process.env.KRAKEN_HOME
+      : `${homedir()}/.config/kraken`;
+  const resources = readResources(krakenHome, process.cwd());
   // Renderer: React + Ink is the default (Hermes shape: Ink components over
   // the same pure state). KRAKEN_TUI_RENDERER=frame keeps the built-in cell
   // painter, and a missing ink install falls back to it.
@@ -276,6 +282,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         attachments: ui.attachments,
         preview,
         overlayPanel: ui.overlay,
+        resources,
         info: {
           cwd: process.cwd(),
           branch: branch,
