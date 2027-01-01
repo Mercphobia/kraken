@@ -40,8 +40,12 @@ fi
 
 # React + Ink is the default renderer and node_modules is not committed, so a
 # fresh `git pull` has the code but not the packages: install them once here
-# instead of silently falling back to the plain frame painter.
-if [ ! -f "$ROOT/tui/node_modules/ink/package.json" ]; then
+# instead of silently falling back to the plain frame painter. The image
+# preview decoders (pngjs, jpeg-js) are checked too, so a pull that only adds
+# previews still installs them.
+if [ ! -f "$ROOT/tui/node_modules/ink/package.json" ] || \
+   [ ! -f "$ROOT/tui/node_modules/pngjs/package.json" ] || \
+   [ ! -f "$ROOT/tui/node_modules/jpeg-js/package.json" ]; then
   if command -v npm >/dev/null 2>&1; then
     note "installing the TUI renderer packages (npm install in tui/)..."
     if ! (cd "$ROOT/tui" && npm install --no-audit --no-fund --silent); then
