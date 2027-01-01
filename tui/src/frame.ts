@@ -64,6 +64,9 @@ export type FrameInput = {
   // Glyph table; the default is the ASCII one so tests do not depend on a
   // locale (the client passes glyphsFor(caps)).
   glyphs?: Glyphs;
+  // pi-style footer rows (cwd line + stats line from footer.ts). When given
+  // they replace the single status line.
+  footer?: string[];
 };
 
 export type FrameLayout = {
@@ -82,8 +85,14 @@ function hasText(value: string | undefined): value is string {
 
 export function layoutFor(frame: FrameInput, caps: Caps): FrameLayout {
   const height = caps.height;
-  const footerRow = hasText(frame.status) ? height - 1 : -1;
-  const below = height - (footerRow >= 0 ? 1 : 0);
+  const footerLines =
+    frame.footer !== undefined && frame.footer.length > 0
+      ? frame.footer.slice(0, 2)
+      : hasText(frame.status)
+        ? [frame.status]
+        : [];
+  const footerRow = footerLines.length > 0 ? height - footerLines.length : -1;
+  const below = height - footerLines.length;
   // why: the box costs three rows; a terminal shorter than eight rows cannot
   // hold a box and any transcript, so the editor there is the single row.
   const boxed = height >= 8;
@@ -181,7 +190,17 @@ export function buildFrame(frame: FrameInput, caps: Caps): ScreenBuffer {
   drawEditor(screen, frame, layout, glyphs, caps);
 
   if (footerRow >= 0) {
-    drawFooter(screen, footerRow, frame.status ?? "", caps);
+    if (frame.footer !== undefined && frame.footer.length > 0) {
+      frame.footer.slice(0, 2).forEach((line, index) => {
+        const row = footerRow + index;
+        if (row >= caps.height) return;
+        const style = styleFor("dim", caps);
+        for (let x = 0; x < caps.width; x++) screen.writeText(x, row, " ", style);
+        screen.writeText(0, row, line.slice(0, caps.width), style);
+      });
+    } else {
+      drawFooter(screen, footerRow, frame.status ?? "", caps);
+    }
   }
   return screen;
 }

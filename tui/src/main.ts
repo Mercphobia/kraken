@@ -27,6 +27,7 @@ import { renderQuestion } from "./question.ts";
 import { zoneEnd, zoneStart } from "./osc.ts";
 import { loadPreview, type PreviewRows } from "./img.ts";
 import { readResources } from "./resources.ts";
+import { footerLines, type FooterFacts } from "./footer.ts";
 import type { InkView } from "./ink/app.ts";
 import { inkRendererWanted } from "./renderer.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
@@ -238,6 +239,21 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
     }
   }
 
+  const footerFacts = (): FooterFacts => ({
+    cwd: process.cwd(),
+    branch,
+    session: ui.session,
+    model: ui.model,
+    thinking: ui.thinking,
+    approval: ui.approval,
+    isolation: ui.isolation,
+    tokensLeft: ui.tokensLeft,
+    tokensLimit: ui.tokensLimit,
+    costIn: ui.costIn,
+    costOut: ui.costOut,
+    usage: ui.usage,
+    tainted: ui.tainted,
+  });
   const render = () => {
     if (stopped) return;
     const frameInput = {
@@ -261,6 +277,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
             ? renderQuestion(ui.question, glyphs)
             : undefined,
       status: statusLine(ui, glyphs.sep, caps.width),
+      footer: footerLines(footerFacts(), caps.width, homedir()),
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
       thinking: ui.transcript.thinking,
@@ -283,22 +300,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         preview,
         overlayPanel: ui.overlay,
         resources,
-        info: {
-          cwd: process.cwd(),
-          branch: branch,
-          version: ui.version,
-          session: ui.session,
-          model: ui.model,
-          thinking: ui.thinking,
-          approval: ui.approval,
-          isolation: ui.isolation,
-          tokensLeft: ui.tokensLeft,
-          tokensLimit: ui.tokensLimit,
-          costIn: ui.costIn,
-          costOut: ui.costOut,
-          usage: ui.usage,
-          tainted: ui.tainted,
-        },
+        info: { ...footerFacts(), version: ui.version },
       });
       return;
     }

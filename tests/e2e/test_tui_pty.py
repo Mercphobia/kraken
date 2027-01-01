@@ -92,14 +92,14 @@ def test_frame_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
         # the whole first frame is on the wire.
         opening = read_until(master, b"TAINTED", 15)
         if b"TAINTED" not in opening:
-            opening += read_until(master, b"isolation:", 5)
+            opening += read_until(master, b"isolation none", 5)
         assert b"kraken" in opening, opening[-2000:]
         # Frame mode, not line mode: cursor addressing and the hidden cursor are
         # on the wire from the first paint.
         assert b"\x1b[" in opening, "frame mode must address the screen"
         assert b"\x1b[?1049h" in opening, "the frame runs on the alternate screen"
-        assert b"approval:" in opening, "the status line is part of the frame"
-        assert b"isolation:" in opening
+        assert b"approval ask" in opening, "the footer is part of the frame"
+        assert b"isolation none" in opening
 
         # One write, many keys: a paste. The client has to split the chunk.
         os.write(master, b"hello from a pty\r")

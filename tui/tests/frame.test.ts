@@ -359,3 +359,12 @@ test("a narrow footer keeps its facts and drops the shortcut hint", () => {
   );
   assert.ok(!frame.line(9).includes("? for shortcuts"), frame.line(9));
 });
+
+test("two footer lines from footerLines replace the single status row", () => {
+  const frame = buildFrame(
+    { lines: lines("a"), input: "", cursor: 0, footer: ["~/proj (main)", "stats line"] },
+    caps,
+  );
+  assert.equal(frame.line(3).trimEnd(), "~/proj (main)");
+  assert.equal(frame.line(4).trimEnd(), "stats line");
+});

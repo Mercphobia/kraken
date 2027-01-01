@@ -20,6 +20,7 @@ import type { Caps } from "../platform.ts";
 import { highlightLine } from "../syntax.ts";
 import type { PreviewRows } from "../img.ts";
 import type { Resources } from "../resources.ts";
+import { footerLines } from "../footer.ts";
 import type { Role } from "../themes.ts";
 
 export type InkInfo = {
@@ -531,68 +532,21 @@ function editorRows(view: InkView, width: number): ReactElement[] {
   return rows;
 }
 
-// pi's formatTokens: 1200 -> 1.2k, 1500000 -> 1.5M.
-export function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
-  return String(value);
-}
-
-// pi's footer: a dim cwd line (with branch when it is in the cwd string) and
-// a dim stats line with the model right-aligned. Falls back to the frame
-// renderer's status string when the client did not pass info.
+// pi's footer: a dim cwd line and a dim stats line with the model right
+// aligned. The text comes from footer.ts so the frame painter draws the same
+// two lines. Falls back to the frame renderer's status string when the
+// client did not pass info.
 function footerRows(view: InkView, width: number): ReactElement[] {
   const info = view.info;
   if (info === undefined) {
     if (view.status === undefined || view.status === "") return [];
     return [h(Text, { key: "status", wrap: "truncate-end", color: PI.muted }, view.status)];
   }
-  const shorten = (path: string): string => {
-    const home = process.env.HOME ?? "";
-    if (home !== "" && path.startsWith(home)) return `~${path.slice(home.length)}`;
-    return path;
-  };
-  const where = info.branch !== "" ? `${shorten(info.cwd)} (${info.branch})` : shorten(info.cwd);
-  const cwdLine = info.session !== "" ? `${where} \u2022 session ${info.session}` : where;
-  const parts: string[] = [];
-  if (info.usage.prompt > 0) parts.push(`\u2191${formatTokens(info.usage.prompt)}`);
-  if (info.usage.completion > 0) parts.push(`\u2193${formatTokens(info.usage.completion)}`);
-  if (info.usage.cacheRead > 0) parts.push(`R${formatTokens(info.usage.cacheRead)}`);
-  if (info.usage.cacheWrite > 0) parts.push(`W${formatTokens(info.usage.cacheWrite)}`);
-  if (info.tokensLimit !== null && info.tokensLeft !== null && info.tokensLimit > 0) {
-    const used = Math.max(0, info.tokensLimit - info.tokensLeft);
-    const percent = ((used / info.tokensLimit) * 100).toFixed(1);
-    parts.push(`${percent}%/${formatTokens(info.tokensLimit)}`);
-  } else if (info.tokensLeft !== null) {
-    parts.push(`\u2193 ${info.tokensLeft} left`);
-  }
-  if (info.costIn > 0 || info.costOut > 0) {
-    const cost =
-      (info.usage.prompt / 1_000_000) * info.costIn +
-      (info.usage.completion / 1_000_000) * info.costOut;
-    parts.push(`$${cost.toFixed(3)}`);
-  }
-  if (info.approval !== "") parts.push(`approval ${info.approval}`);
-  if (info.isolation !== "") parts.push(`isolation ${info.isolation}`);
-  if (info.tainted) parts.push("TAINTED");
-  const left = parts.join(" \u00b7 ");
-  const model = info.model !== "" ? info.model : "no model";
-  // pi's right side: the model id plus "thinking off" or the level name.
-  const level = info.thinking !== "" ? info.thinking : "off";
-  const right = level === "off" ? `${model} \u2022 thinking off` : `${model} \u2022 ${level}`;
-  let stats: ReactElement;
-  if (left.length + right.length + 2 <= width) {
-    stats = h(
-      Text,
-      { key: "f1", wrap: "truncate-end", color: PI.dim },
-      left,
-      " ".repeat(Math.max(1, width - left.length - right.length)),
-      right,
-    );
-  } else {
-    stats = h(Text, { key: "f1", wrap: "truncate-end", color: PI.dim }, left !== "" ? left : right);
-  }
-  return [h(Text, { key: "f0", wrap: "truncate-end", color: PI.dim }, cwdLine), stats];
+  const [cwdLine, stats] = footerLines(info, width, process.env.HOME ?? "");
+  return [
+    h(Text, { key: "f0", wrap: "truncate-end", color: PI.dim }, cwdLine),
+    h(Text, { key: "f1", wrap: "truncate-end", color: PI.dim }, stats),
+  ];
 }
 
 export function App({ view }: { view: InkView }): ReactElement {
