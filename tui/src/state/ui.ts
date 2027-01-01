@@ -69,6 +69,8 @@ export type UiState = {
   session: string;
   model: string;
   version: string;
+  // pi's thinking level (/thinking): drawn in the footer beside the model.
+  thinking: string;
   // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
   // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
   scroll: number;
@@ -172,6 +174,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     session: "",
     model: "",
     version: "",
+    thinking: "off",
     scroll: 0,
     expanded: false,
     usage: { prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, toolCalls: 0 },
@@ -203,6 +206,7 @@ const WIRE_KINDS = new Set([
   "slash.result",
   "session.switched",
   "question.request",
+  "settings",
 ]);
 
 function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
@@ -285,6 +289,9 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
       send: [],
     };
   }
+  if (event.t === "settings") {
+    return { state: { ...state, transcript, thinking: event.thinking }, send: [] };
+  }
   if (event.t === "session.switched") {
     return {
       state: {
@@ -307,6 +314,9 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
         session: event.session,
         model: event.model,
         version: event.version,
+        ...(typeof event.thinking === "string" && event.thinking !== ""
+          ? { thinking: event.thinking }
+          : {}),
       },
       send: [],
     };

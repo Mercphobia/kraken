@@ -369,6 +369,8 @@ export function applyEvent(
         lines: pushLines(transcript, `? ${event.question}${choices}`, "dim"),
       };
     }
+    case "settings":
+      return transcript;
     case "approval.request":
       return {
         ...transcript,

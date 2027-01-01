@@ -17,7 +17,9 @@ export type WireEvent =
       approval?: string;
       isolation?: string;
       cwd?: string;
+      thinking?: string;
     }
+  | { t: "settings"; thinking: string }
   | { t: "session.switched"; session: string; model?: string; cleared?: boolean }
   | { t: "turn.start"; turn: string; prompt: string }
   | { t: "delta"; turn: string; text: string; channel?: string }
@@ -93,9 +95,11 @@ export function parseEvent(line: string): WireEvent | null {
   switch (parsed.t) {
     case "ready":
       return hasStrings(parsed, ["version", "model", "session"]) &&
-        optionalStrings(parsed, ["approval", "isolation", "cwd"])
+        optionalStrings(parsed, ["approval", "isolation", "cwd", "thinking"])
         ? (parsed as WireEvent)
         : null;
+    case "settings":
+      return hasStrings(parsed, ["thinking"]) ? (parsed as WireEvent) : null;
     case "session.switched":
       return hasStrings(parsed, ["session"]) &&
         optionalStrings(parsed, ["model"]) &&

@@ -155,6 +155,7 @@ const PI_INFO = {
   version: "0.4.0",
   session: "s1",
   model: "deepseek-v4.1",
+  thinking: "off",
   approval: "ask",
   isolation: "none",
   tokensLeft: 1200,
@@ -187,7 +188,7 @@ test("the ink app paints the pi-style header, editor rules and footer", async (t
   const body = ink.render(
     ink.createElement(ink.App, {
       view: view({
-        width: 60,
+        width: 100,
         height: 14,
         glyphs: UNICODE_GLYPHS,
         info: PI_INFO,
@@ -397,4 +398,23 @@ test("the footer shows pi token stats, context percent and the git branch", asyn
   assert.ok(frame.includes("20.0%/10.0k"), frame);
   assert.ok(frame.includes("deepseek-v4.1"), frame);
   instance.unmount();
+});
+
+test("the footer shows the thinking level beside the model", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const off = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 110, height: 10, glyphs: UNICODE_GLYPHS, info: PI_INFO }),
+    }),
+  );
+  assert.ok((off.lastFrame() ?? "").includes("thinking off"), off.lastFrame() ?? "");
+  off.unmount();
+  const high = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 110, height: 10, glyphs: UNICODE_GLYPHS, info: { ...PI_INFO, thinking: "high" } }),
+    }),
+  );
+  assert.ok((high.lastFrame() ?? "").includes("deepseek-v4.1 \u2022 high"), high.lastFrame() ?? "");
+  high.unmount();
 });

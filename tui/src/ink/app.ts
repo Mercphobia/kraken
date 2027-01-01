@@ -27,6 +27,7 @@ export type InkInfo = {
   version: string;
   session: string;
   model: string;
+  thinking: string;
   approval: string;
   isolation: string;
   tokensLeft: number | null;
@@ -540,17 +541,20 @@ function footerRows(view: InkView, width: number): ReactElement[] {
   if (info.tainted) parts.push("TAINTED");
   const left = parts.join(" \u00b7 ");
   const model = info.model !== "" ? info.model : "no model";
+  // pi's right side: the model id plus "thinking off" or the level name.
+  const level = info.thinking !== "" ? info.thinking : "off";
+  const right = level === "off" ? `${model} \u2022 thinking off` : `${model} \u2022 ${level}`;
   let stats: ReactElement;
-  if (left.length + model.length + 2 <= width) {
+  if (left.length + right.length + 2 <= width) {
     stats = h(
       Text,
       { key: "f1", wrap: "truncate-end", color: PI.dim },
       left,
-      " ".repeat(Math.max(1, width - left.length - model.length)),
-      model,
+      " ".repeat(Math.max(1, width - left.length - right.length)),
+      right,
     );
   } else {
-    stats = h(Text, { key: "f1", wrap: "truncate-end", color: PI.dim }, left !== "" ? left : model);
+    stats = h(Text, { key: "f1", wrap: "truncate-end", color: PI.dim }, left !== "" ? left : right);
   }
   return [h(Text, { key: "f0", wrap: "truncate-end", color: PI.dim }, cwdLine), stats];
 }

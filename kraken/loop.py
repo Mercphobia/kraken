@@ -126,6 +126,9 @@ class Loop:
     # Where streamed text fragments go. None means the provider answers in one
     # piece; the journal always gets the assembled answer from turn.end.
     delta_sink: Callable[[str], None] | None = None
+    # pi's thinking level, handed to the provider as reasoning effort ("" is
+    # the endpoint's default; the server sets it from /thinking).
+    reasoning_effort: str = ""
     # Where the model's reasoning fragments go, when the endpoint sends them.
     # Separate from delta_sink so a client can show the trace without mixing
     # it into the answer text.
@@ -280,7 +283,9 @@ class Loop:
                 history = self._maybe_compact(history, system, turn)
                 context = build_context(history, self.tools, system)
                 request = CompletionRequest(
-                    messages=context.as_messages(), tools=context.tools
+                    messages=context.as_messages(),
+                    tools=context.tools,
+                    reasoning_effort=self.reasoning_effort,
                 )
                 chain = [self.provider, *self.fallbacks]
                 index = 0

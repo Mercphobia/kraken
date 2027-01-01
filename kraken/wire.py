@@ -45,6 +45,7 @@ def ready(
     approval: str = "ask",
     isolation: str = "none",
     cwd: str = "",
+    thinking: str = "",
 ) -> Event:
     """`approval` and `isolation` are what the status line has to show (docs/08):
     a client cannot read the config, so the engine puts the mode on the wire."""
@@ -57,7 +58,14 @@ def ready(
     }
     if cwd:
         fields["cwd"] = cwd
+    if thinking:
+        fields["thinking"] = thinking
     return event("ready", **fields)
+
+
+def settings(thinking: str) -> Event:
+    """A setting the client draws in its chrome changed (pi's thinking level)."""
+    return event("settings", thinking=thinking)
 
 
 def session_switched(session: str, model: str, cleared: bool = False) -> Event:

@@ -74,6 +74,11 @@ class CompletionRequest:
 
     messages: list[dict[str, object]]
     tools: list[dict[str, object]] = field(default_factory=list)
+    # Reasoning effort for the request ("" = the endpoint's default). The
+    # OpenAI-compatible and Responses providers pass it through as
+    # `reasoning_effort` / `reasoning.effort`; pi's off/minimal/low/medium/
+    # high levels map onto it. Anthropic thinking budgets are not wired.
+    reasoning_effort: str = ""
 
 
 @dataclass(frozen=True)
@@ -450,6 +455,8 @@ class OpenAIProvider:
         }
         if req.tools:
             body["tools"] = req.tools
+        if req.reasoning_effort:
+            body["reasoning_effort"] = req.reasoning_effort
         encoded = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions",
@@ -1478,6 +1485,8 @@ class ResponsesProvider:
         }
         if req.tools:
             body["tools"] = _responses_tools(req.tools)
+        if req.reasoning_effort:
+            body["reasoning"] = {"effort": req.reasoning_effort}
         body.update(self.extra_body)
         encoded = json.dumps(body).encode("utf-8")
         request = urllib.request.Request(

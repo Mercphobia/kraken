@@ -1323,3 +1323,18 @@ def test_memory_saved_in_one_turn_reaches_the_prompt_of_the_next(tmp_path: Path)
     # the fact is on disk too: a fresh process sees it
     memory_file = home / "memory.json"
     assert "kopi tubruk" in memory_file.read_text(encoding="utf-8")
+
+
+def test_thinking_slash_sets_the_level_and_announces_it(tmp_path: Path) -> None:
+    slash = json.dumps({"t": "slash", "command": "thinking", "args": "high"})
+    bad = json.dumps({"t": "slash", "command": "thinking", "args": "loud"})
+    show = json.dumps({"t": "slash", "command": "thinking", "args": ""})
+    events, _ = serve(tmp_path, [slash, bad, show])
+    settings = [event for event in events if event["t"] == "settings"]
+    assert settings and settings[0]["thinking"] == "high"
+    results = [event for event in events if event["t"] == "slash.result"]
+    assert results[0]["stdout"] == "thinking: high"
+    assert results[1]["ok"] is False and "loud" in str(results[1]["stderr"])
+    assert "thinking: high" in str(results[2]["stdout"])
+    ready = next(event for event in events if event["t"] == "ready")
+    assert ready.get("thinking") == "off"

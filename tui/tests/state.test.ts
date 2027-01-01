@@ -535,3 +535,8 @@ test("/image attaches up to four distinct paths and clearing empties them", () =
   assert.deepEqual(cleared.state.attachments, []);
 });
 
+test("a settings event updates the thinking level drawn in the footer", () => {
+  const state = reduce(createUiState(), { t: "settings", thinking: "high" }).state;
+  assert.equal(state.thinking, "high");
+});
+

@@ -26,6 +26,9 @@ from pathlib import Path
 from typing import IO, Iterable
 
 from kraken import wire
+
+# pi's thinking levels, in cycle order; "off" sends no reasoning effort.
+THINKING_LEVELS = ("off", "minimal", "low", "medium", "high")
 from kraken.clock import SystemClock
 from kraken import preview
 from kraken.config import Config, ConfigError, config_home, load_config
@@ -198,6 +201,9 @@ class StdioServer:
         self._history_seeded = False
         # The two modes `ready` carries for the status line (docs/08).
         self._approval_mode = "ask"
+        # pi's thinking level (/thinking): "off" or one of THINKING_LEVELS;
+        # handed to the provider as reasoning effort on every request.
+        self._thinking = "off"
         self._isolation = "none"
         self._question_seq = 0
         # Approvals answered "session" (or "always"): the exact call signature
@@ -254,6 +260,7 @@ class StdioServer:
                 fallbacks=fallbacks,
                 asker=self._question,
             )
+            self._apply_thinking()
         except Exception as error:  # noqa: BLE001 - reported, never swallowed
             # A broken identity, config or session journal blocks the turn; it
             # must not take the whole wire session down before `ready` is even
@@ -317,6 +324,7 @@ class StdioServer:
             fallbacks=fallbacks,
             asker=self._question,
         )
+        self._apply_thinking()
         self.session = session.id
         self._session = session
         self._loop = loop
@@ -470,6 +478,13 @@ class StdioServer:
             return
         if self._loop is not None:
             setattr(self._loop.execute, "allow", (*current, cmd))
+
+    def _apply_thinking(self) -> None:
+        """Hand the pi thinking level to the loop as reasoning effort ("off"
+        means the endpoint's default, so the request carries none)."""
+        if self._loop is None:
+            return
+        self._loop.reasoning_effort = "" if self._thinking == "off" else self._thinking
 
     def _question(
         self,
@@ -862,6 +877,34 @@ class StdioServer:
                     lines.append(f"anchor: ok (count {anchor.count})")
             self.emit(wire.slash_result(True, 0, stdout="\n".join(lines)))
             return
+        if command == "thinking":
+            level = args.strip().lower()
+            if level == "":
+                self.emit(
+                    wire.slash_result(
+                        True,
+                        0,
+                        stdout=f"thinking: {self._thinking} "
+                        f"(levels: {', '.join(THINKING_LEVELS)})",
+                    )
+                )
+                return
+            if level not in THINKING_LEVELS:
+                self.emit(
+                    wire.slash_result(
+                        False,
+                        2,
+                        stderr=f"thinking: unknown level {level!r}; "
+                        f"try {', '.join(THINKING_LEVELS)}",
+                    )
+                )
+                return
+            self._thinking = level
+            self._apply_thinking()
+            self.emit(wire.settings(level))
+            self.emit(wire.slash_result(True, 0, stdout=f"thinking: {level}"))
+            return
+
         if command == "usage":
             positionals, flags = _flags(args, ("session",))
             target = flags.get("session") or (positionals[0] if positionals else self.session)
@@ -2001,6 +2044,7 @@ class StdioServer:
                 approval=self._approval_mode,
                 isolation=self._isolation,
                 cwd=os.getcwd(),
+                thinking=self._thinking,
             )
         )
         if self._config_error:
