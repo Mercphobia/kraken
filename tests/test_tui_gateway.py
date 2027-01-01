@@ -302,3 +302,20 @@ def test_gateway_prompt_with_a_bad_image_reports_it(tmp_path: Path) -> None:
     assert gateway.serve(iter(lines)) == 0
     errors = [m for m in _messages(out) if m.get("event") == "error"]
     assert any("nope.png" in str(m["payload"]) for m in errors), errors
+
+
+def test_gateway_catalog_lists_workspace_prompt_templates(
+    tmp_path: Path, monkeypatch
+) -> None:
+    commands = tmp_path / ".kraken" / "commands"
+    commands.mkdir(parents=True)
+    (commands / "review.md").write_text("review the diff", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    gateway, out = _gateway(tmp_path)
+    lines = [
+        json.dumps({"id": "1", "method": "commands.catalog"}),
+        json.dumps({"id": "2", "method": "shutdown"}),
+    ]
+    assert gateway.serve(iter(lines)) == 0
+    catalog = next(message for message in _messages(out) if message.get("id") == "1")
+    assert ["review", "prompt template"] in catalog["result"]["pairs"]

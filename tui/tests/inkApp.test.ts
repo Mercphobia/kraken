@@ -160,6 +160,8 @@ const PI_INFO = {
   isolation: "none",
   tokensLeft: 1200,
   tokensLimit: null as number | null,
+  costIn: 0,
+  costOut: 0,
   usage: { prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, toolCalls: 0 },
   tainted: false,
 };
@@ -482,5 +484,25 @@ test("expanded startup help lists the loaded resources", async (t: TestContext) 
   assert.ok(frame.includes("skills (2): demo, other"), frame);
   assert.ok(frame.includes("plugins (0)"), frame);
   assert.ok(frame.includes("prompts (1): review"), frame);
+  instance.unmount();
+});
+
+test("the footer shows $cost when the engine sent token prices", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const info = {
+    ...PI_INFO,
+    costIn: 3,
+    costOut: 15,
+    usage: { prompt: 1_000_000, completion: 100_000, cacheRead: 0, cacheWrite: 0, toolCalls: 1 },
+  };
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 120, height: 10, glyphs: UNICODE_GLYPHS, info }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  // 1M input at $3 + 0.1M output at $15 = $4.500
+  assert.ok(frame.includes("$4.500"), frame);
   instance.unmount();
 });

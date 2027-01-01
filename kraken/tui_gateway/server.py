@@ -296,6 +296,17 @@ class Gateway:
             "stderr": str(event.get("stderr") or ""),
         }
 
+    def _template_pairs(self) -> list[list[str]]:
+        """Prompt templates from `.kraken/commands/<name>.md` in the workspace
+        join the catalog beside the built-in slashes (server.py dispatches
+        them the same way)."""
+        folder = Path.cwd() / ".kraken" / "commands"
+        try:
+            names = sorted(path.stem for path in folder.glob("*.md"))
+        except OSError:
+            return []
+        return [[name, "prompt template"] for name in names]
+
     def _skill_pairs(self) -> list[list[str]]:
         """Installed skills join the catalog as `skill:<name>` pairs, the way
         Hermes lists project and installed skills beside slash commands."""
@@ -337,6 +348,7 @@ class Gateway:
         if method == "commands.catalog":
             pairs: list[list[str]] = [[name, description] for name, description in _COMMANDS]
             pairs.extend(self._skill_pairs())
+            pairs.extend(self._template_pairs())
             self._reply(rid, {"pairs": pairs})
             return
         if method == "prompt.send":

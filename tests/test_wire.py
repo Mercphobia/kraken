@@ -192,3 +192,11 @@ def test_turn_end_reports_usage_only_when_there_is_some() -> None:
     assert rich.fields["cache_read_tokens"] == 4
     assert rich.fields["cache_write_tokens"] == 1
     assert rich.fields["tool_calls"] == 2
+
+
+def test_ready_carries_cost_rates_only_when_set() -> None:
+    plain = wire.ready("1.0", "m", "s1")
+    assert "cost_input_per_m" not in plain.fields
+    priced = wire.ready("1.0", "m", "s1", cost_input_per_m=3.0, cost_output_per_m=15.0)
+    assert priced.fields["cost_input_per_m"] == 3.0
+    assert priced.fields["cost_output_per_m"] == 15.0

@@ -71,6 +71,9 @@ export type UiState = {
   version: string;
   // pi's thinking level (/thinking): drawn in the footer beside the model.
   thinking: string;
+  // USD per million tokens from the engine (0: unset, no money drawn).
+  costIn: number;
+  costOut: number;
   // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
   // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
   scroll: number;
@@ -176,6 +179,8 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     model: "",
     version: "",
     thinking: "off",
+    costIn: 0,
+    costOut: 0,
     scroll: 0,
     expanded: false,
     usage: { prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, toolCalls: 0 },
@@ -318,6 +323,9 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
         ...(typeof event.thinking === "string" && event.thinking !== ""
           ? { thinking: event.thinking }
           : {}),
+        costIn: typeof event.cost_input_per_m === "number" ? event.cost_input_per_m : state.costIn,
+        costOut:
+          typeof event.cost_output_per_m === "number" ? event.cost_output_per_m : state.costOut,
       },
       send: [],
     };

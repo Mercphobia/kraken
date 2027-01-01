@@ -18,6 +18,8 @@ export type WireEvent =
       isolation?: string;
       cwd?: string;
       thinking?: string;
+      cost_input_per_m?: number;
+      cost_output_per_m?: number;
     }
   | { t: "settings"; thinking: string }
   | { t: "session.switched"; session: string; model?: string; cleared?: boolean }

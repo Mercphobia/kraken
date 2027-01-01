@@ -547,3 +547,16 @@ test("a ui.note appends a dim line to the transcript", () => {
   assert.equal(line.role, "dim");
 });
 
+test("ready carries the token prices for the footer cost", () => {
+  const state = reduce(createUiState(), {
+    t: "ready",
+    version: "1.0",
+    model: "m",
+    session: "s1",
+    cost_input_per_m: 3,
+    cost_output_per_m: 15,
+  }).state;
+  assert.equal(state.costIn, 3);
+  assert.equal(state.costOut, 15);
+});
+

@@ -46,10 +46,12 @@ def ready(
     isolation: str = "none",
     cwd: str = "",
     thinking: str = "",
+    cost_input_per_m: float = 0.0,
+    cost_output_per_m: float = 0.0,
 ) -> Event:
     """`approval` and `isolation` are what the status line has to show (docs/08):
     a client cannot read the config, so the engine puts the mode on the wire."""
-    fields: dict[str, str] = {
+    fields: dict[str, JSONValue] = {
         "version": version,
         "model": model,
         "session": session,
@@ -60,6 +62,10 @@ def ready(
         fields["cwd"] = cwd
     if thinking:
         fields["thinking"] = thinking
+    if cost_input_per_m > 0:
+        fields["cost_input_per_m"] = cost_input_per_m
+    if cost_output_per_m > 0:
+        fields["cost_output_per_m"] = cost_output_per_m
     return event("ready", **fields)
 
 

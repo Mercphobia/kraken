@@ -33,6 +33,8 @@ export type InkInfo = {
   isolation: string;
   tokensLeft: number | null;
   tokensLimit: number | null;
+  costIn: number;
+  costOut: number;
   usage: { prompt: number; completion: number; cacheRead: number; cacheWrite: number; toolCalls: number };
   tainted: boolean;
 };
@@ -563,6 +565,12 @@ function footerRows(view: InkView, width: number): ReactElement[] {
     parts.push(`${percent}%/${formatTokens(info.tokensLimit)}`);
   } else if (info.tokensLeft !== null) {
     parts.push(`\u2193 ${info.tokensLeft} left`);
+  }
+  if (info.costIn > 0 || info.costOut > 0) {
+    const cost =
+      (info.usage.prompt / 1_000_000) * info.costIn +
+      (info.usage.completion / 1_000_000) * info.costOut;
+    parts.push(`$${cost.toFixed(3)}`);
   }
   if (info.approval !== "") parts.push(`approval ${info.approval}`);
   if (info.isolation !== "") parts.push(`isolation ${info.isolation}`);

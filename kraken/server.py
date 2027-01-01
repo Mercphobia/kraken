@@ -479,6 +479,16 @@ class StdioServer:
         if self._loop is not None:
             setattr(self._loop.execute, "allow", (*current, cmd))
 
+    def _cost_rate(self, key: str) -> float:
+        """USD per million tokens from the config (`cost.input_per_m`,
+        `cost.output_per_m`); 0 when unset, so the footer shows no money."""
+        if self.config is None:
+            return 0.0
+        value = self.config.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return float(value)
+        return 0.0
+
     def _apply_thinking(self) -> None:
         """Hand the pi thinking level to the loop as reasoning effort ("off"
         means the endpoint's default, so the request carries none)."""
@@ -2045,6 +2055,8 @@ class StdioServer:
                 isolation=self._isolation,
                 cwd=os.getcwd(),
                 thinking=self._thinking,
+                cost_input_per_m=self._cost_rate("cost.input_per_m"),
+                cost_output_per_m=self._cost_rate("cost.output_per_m"),
             )
         )
         if self._config_error:

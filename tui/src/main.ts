@@ -294,6 +294,8 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
           isolation: ui.isolation,
           tokensLeft: ui.tokensLeft,
           tokensLimit: ui.tokensLimit,
+          costIn: ui.costIn,
+          costOut: ui.costOut,
           usage: ui.usage,
           tainted: ui.tainted,
         },
