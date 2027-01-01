@@ -25,6 +25,7 @@ import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels
 import { renderDock } from "./dock.ts";
 import { renderQuestion } from "./question.ts";
 import type { InkView } from "./ink/app.ts";
+import { inkRendererWanted } from "./renderer.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
 import { gatewayEngine } from "./engineGateway.ts";
 import { hasInterpolation, interpolateShell } from "./interp.ts";
@@ -215,10 +216,11 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   // Pasted blocks this session folded: the draft shows the placeholder, the
   // submit puts the text back.
   let pastes: PasteSection[] = [];
-  // Renderer: the built-in cell painter, or React + Ink when the env asks
-  // for it (Hermes shape: Ink components over the same pure state).
+  // Renderer: React + Ink is the default (Hermes shape: Ink components over
+  // the same pure state). KRAKEN_TUI_RENDERER=frame keeps the built-in cell
+  // painter, and a missing ink install falls back to it.
   let inkPainter: { paint: (view: InkView) => void; stop: () => void } | null = null;
-  if (process.env.KRAKEN_TUI_RENDERER === "ink") {
+  if (inkRendererWanted({ KRAKEN_TUI_RENDERER: process.env.KRAKEN_TUI_RENDERER })) {
     try {
       const { createInkPainter } = await import("./ink/render.ts");
       inkPainter = createInkPainter(process.stdout);

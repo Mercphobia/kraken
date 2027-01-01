@@ -39,5 +39,7 @@ if [ -z "$engine" ] || [ ! -x "$engine" ]; then
 fi
 
 # The caller's directory is the workspace: only the TUI script path is fixed.
-# The client speaks JSON-RPC to the gateway (Hermes shape: client <-> gateway).
+# The client speaks JSON-RPC to the gateway (Hermes shape: client <-> gateway)
+# and renders with React + Ink by default; KRAKEN_TUI_RENDERER=frame keeps the
+# built-in frame painter.
 exec node ${flags[@]+"${flags[@]}"} "$ROOT/tui/src/main.ts" -- "$engine" gateway "$@"
