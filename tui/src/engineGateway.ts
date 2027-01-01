@@ -153,48 +153,118 @@ export function wireEventFromGateway(name: string, payload: GatewayPayload): Wir
 
 export type GatewayClientFactory = (options: GatewayOptions) => GatewayTransport;
 
-export function gatewayEngine(argv: string[], makeClient?: GatewayClientFactory): EngineLike {
+// why: Hermes' recovery budget -- three respawns inside a minute, then the
+// client gives up and reports the close instead of looping forever.
+export type RecoveryOptions = { attempts?: number; windowMs?: number; delayMs?: number };
+
+const DEFAULT_RECOVERY = { attempts: 3, windowMs: 60_000, delayMs: 250 };
+
+export function gatewayEngine(
+  argv: string[],
+  makeClient?: GatewayClientFactory,
+  recovery: RecoveryOptions = {},
+): EngineLike {
+  const maxAttempts = recovery.attempts ?? DEFAULT_RECOVERY.attempts;
+  const windowMs = recovery.windowMs ?? DEFAULT_RECOVERY.windowMs;
+  const delayMs = recovery.delayMs ?? DEFAULT_RECOVERY.delayMs;
   const eventCbs: Array<(event: WireEvent) => void> = [];
   const closeCbs: Array<(code: number | null) => void> = [];
   const errorCbs: Array<(error: Error) => void> = [];
   // approval call_id -> resolver of the server->client request waiting on it
   const approvalResolvers = new Map<string, (result: unknown) => void>();
+  let transport: GatewayTransport | null = null;
+  let finished = false;
+  let lastSeq = 0;
+  let failureTimes: number[] = [];
+
   const emit = (event: WireEvent) => {
     for (const cb of eventCbs) cb(event);
   };
-  const options: GatewayOptions = {
-    onEvent: (name, payload) => {
-      const event = wireEventFromGateway(name, payload);
-      if (event !== null) emit(event);
-    },
-    onRequest: (_id, method, params) => {
-      if (method !== "approval") {
-        throw new Error(`gateway: unknown request ${method}`);
-      }
-      const callId = text(params.call_id);
-      const event = wireEventFromGateway("approval.request", params);
-      if (event === null) throw new Error("gateway: approval without a call id");
-      return new Promise((resolve) => {
-        approvalResolvers.set(callId, resolve);
-        emit(event);
-      });
-    },
-    onClose: (code) => {
-      for (const cb of closeCbs) cb(code);
-    },
-    onError: (error) => {
-      for (const cb of errorCbs) cb(error);
-    },
+  const emitNotification = (name: string, payload: GatewayPayload, seq: number) => {
+    if (seq > lastSeq) lastSeq = seq;
+    const event = wireEventFromGateway(name, payload);
+    if (event !== null) emit(event);
   };
-  const transport = makeClient !== undefined ? makeClient(options) : new GatewayClient(argv, options);
+
+  // After a respawn: ask the gateway for every notification past the last
+  // sequence the client saw, so nothing is lost across the dead pipe.
+  const replayMissed = (active: GatewayTransport): void => {
+    void active
+      .request("events.since", { seq: lastSeq })
+      .then((result) => {
+        const answer = record(result);
+        const frames = Array.isArray(answer.events) ? answer.events : [];
+        for (const raw of frames) {
+          const frame = record(raw);
+          const seq = count(frame.seq);
+          if (seq <= lastSeq) continue;
+          const name = text(frame.event);
+          if (name === "") continue;
+          lastSeq = seq;
+          const event = wireEventFromGateway(name, record(frame.payload));
+          if (event !== null) emit(event);
+        }
+      })
+      .catch(() => {});
+  };
+
+  let connect: () => void = () => {};
+  const dropConnection = (code: number | null): void => {
+    const now = Date.now();
+    failureTimes = failureTimes.filter((stamp) => now - stamp < windowMs);
+    if (failureTimes.length >= maxAttempts) {
+      for (const cb of closeCbs) cb(code);
+      return;
+    }
+    failureTimes.push(now);
+    setTimeout(() => {
+      if (finished) return;
+      connect();
+      if (transport !== null) replayMissed(transport);
+    }, delayMs);
+  };
+
+  connect = () => {
+    let mine: GatewayTransport | null = null;
+    const options: GatewayOptions = {
+      onEvent: emitNotification,
+      onRequest: (_id, method, params) => {
+        if (method !== "approval") {
+          throw new Error(`gateway: unknown request ${method}`);
+        }
+        const callId = text(params.call_id);
+        const event = wireEventFromGateway("approval.request", params);
+        if (event === null) throw new Error("gateway: approval without a call id");
+        return new Promise((resolve) => {
+          approvalResolvers.set(callId, resolve);
+          emit(event);
+        });
+      },
+      onClose: (code) => {
+        // A close from a transport that was already replaced (or after a
+        // deliberate shutdown) is not a failure to recover from.
+        if (finished || mine === null || transport !== mine) return;
+        dropConnection(code);
+      },
+      onError: (error) => {
+        for (const cb of errorCbs) cb(error);
+      },
+    };
+    mine = makeClient !== undefined ? makeClient(options) : new GatewayClient(argv, options);
+    transport = mine;
+  };
+
+  connect();
   return {
     send: (request) => {
+      if (transport === null) return;
+      const active = transport;
       if (request.t === "prompt") {
-        void transport.request("prompt.send", { text: request.text }).catch(() => {});
+        void active.request("prompt.send", { text: request.text }).catch(() => {});
         return;
       }
       if (request.t === "slash") {
-        void transport
+        void active
           .request("slash.exec", { command: request.command, args: request.args })
           .then((result) => {
             const answer = record(result);
@@ -224,14 +294,15 @@ export function gatewayEngine(argv: string[], makeClient?: GatewayClientFactory)
         return;
       }
       if (request.t === "cancel") {
-        void transport.request("cancel").catch(() => {});
+        void active.request("cancel").catch(() => {});
         return;
       }
       if (request.t === "shutdown") {
-        void transport
+        finished = true;
+        void active
           .request("shutdown")
           .catch(() => {})
-          .finally(() => transport.close());
+          .finally(() => active.close());
       }
     },
     onEvent: (cb) => {
@@ -244,7 +315,8 @@ export function gatewayEngine(argv: string[], makeClient?: GatewayClientFactory)
       errorCbs.push(cb);
     },
     finish: () => {
-      transport.close();
+      finished = true;
+      transport?.close();
     },
   };
 }

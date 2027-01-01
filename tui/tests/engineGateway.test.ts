@@ -150,3 +150,77 @@ test("the approval answer resolves the waiting server request", async () => {
   engine.send({ t: "approval", intent: "session", call_id: "c1" });
   assert.deepEqual(await pending, { intent: "session" });
 });
+
+type RecoverableGateway = {
+  make: (options: GatewayOptions) => GatewayTransport;
+  clients: Array<{ options: GatewayOptions; transport: GatewayTransport }>;
+};
+
+function recoverableGateway(): RecoverableGateway {
+  const clients: Array<{ options: GatewayOptions; transport: GatewayTransport }> = [];
+  const make = (options: GatewayOptions): GatewayTransport => {
+    const transport: GatewayTransport = {
+      request: (method) => {
+        if (method === "events.since") {
+          return Promise.resolve({
+            events: [
+              { seq: 6, event: "message.delta", payload: { turn: "t1", text: "missed" } },
+            ],
+            seq: 6,
+          });
+        }
+        return Promise.resolve({ ok: true, code: 0, stdout: "", stderr: "" });
+      },
+      close: () => {},
+    };
+    clients.push({ options, transport });
+    return transport;
+  };
+  return { make, clients };
+}
+
+test("a dead gateway is respawned and the missed notifications are replayed", async () => {
+  const fake = recoverableGateway();
+  const engine = gatewayEngine(["kraken", "gateway"], fake.make, {
+    attempts: 3,
+    windowMs: 1000,
+    delayMs: 5,
+  });
+  const events: WireEvent[] = [];
+  const closes: Array<number | null> = [];
+  engine.onEvent((event) => events.push(event));
+  engine.onClose((code) => closes.push(code));
+  const first = fake.clients[0];
+  assert.ok(first !== undefined);
+  first.options.onEvent("message.delta", { turn: "t1", text: "seen" }, 5);
+  first.options.onClose(1);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(fake.clients.length, 2, "the engine respawned the gateway");
+  assert.equal(closes.length, 0, "a recoverable close is not reported as fatal");
+  const texts = events
+    .filter((event): event is Extract<WireEvent, { t: "delta" }> => event.t === "delta")
+    .map((event) => event.text);
+  assert.deepEqual(texts, ["seen", "missed"]);
+});
+
+test("after the recovery budget is spent the close reaches the client", async () => {
+  const fake = recoverableGateway();
+  const engine = gatewayEngine(["kraken", "gateway"], fake.make, {
+    attempts: 2,
+    windowMs: 1000,
+    delayMs: 2,
+  });
+  const closes: Array<number | null> = [];
+  engine.onClose((code) => closes.push(code));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
+  fake.clients[0]?.options.onClose(1);
+  await settle();
+  assert.equal(fake.clients.length, 2);
+  fake.clients[1]?.options.onClose(2);
+  await settle();
+  assert.equal(fake.clients.length, 3);
+  fake.clients[2]?.options.onClose(3);
+  await settle();
+  assert.equal(fake.clients.length, 3, "no respawn past the budget");
+  assert.deepEqual(closes, [3]);
+});

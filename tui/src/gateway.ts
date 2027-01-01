@@ -18,7 +18,8 @@ export type GatewayRequestHandler = (
 ) => Promise<unknown> | unknown;
 
 export type GatewayOptions = {
-  onEvent: (name: string, payload: GatewayPayload) => void;
+  // `seq` is the gateway's notification sequence (0 when the frame had none).
+  onEvent: (name: string, payload: GatewayPayload, seq: number) => void;
   onRequest: GatewayRequestHandler;
   onClose: (code: number | null) => void;
   onError: (error: Error) => void;
@@ -27,6 +28,7 @@ export type GatewayOptions = {
 export type GatewayTransport = {
   request: (method: string, params?: GatewayPayload) => Promise<unknown>;
   close: () => void;
+  seq?: () => number;
 };
 
 function record(value: unknown): GatewayPayload {
@@ -39,6 +41,7 @@ function record(value: unknown): GatewayPayload {
 export class GatewayClient implements GatewayTransport {
   private nextId = 0;
   private dead = false;
+  private lastSeq = 0;
   private readonly pending = new Map<
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
@@ -79,6 +82,10 @@ export class GatewayClient implements GatewayTransport {
     });
   }
 
+  seq(): number {
+    return this.lastSeq;
+  }
+
   close(): void {
     try {
       this.child.stdin.end();
@@ -102,7 +109,9 @@ export class GatewayClient implements GatewayTransport {
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
     const message = parsed as Record<string, unknown>;
     if (typeof message.event === "string") {
-      this.options.onEvent(message.event, record(message.payload));
+      const seq = typeof message.seq === "number" ? message.seq : 0;
+      if (seq > this.lastSeq) this.lastSeq = seq;
+      this.options.onEvent(message.event, record(message.payload), seq);
       return;
     }
     if (typeof message.method === "string") {
