@@ -152,10 +152,16 @@ export function toBasic16(index: number): number {
   return Math.max(r, g, b) >= 4 ? 8 + bits : bits;
 }
 
-export function styleFor(role: Role, caps: Caps, theme: ThemeName = currentTheme): Style {
+// Resolve a role for a color depth without needing a full Caps (the Ink
+// renderer resolves by cap.colors alone).
+export function styleForColors(
+  role: Role,
+  colors: number,
+  theme: ThemeName = currentTheme,
+): Style {
   const base = paletteFor(theme)[role];
-  if (caps.colors === 0) return { ...base, fg: undefined, bg: undefined };
-  if (caps.colors === 16) {
+  if (colors === 0) return { ...base, fg: undefined, bg: undefined };
+  if (colors === 16) {
     return {
       ...base,
       fg: base.fg === undefined ? undefined : toBasic16(base.fg),
@@ -163,4 +169,8 @@ export function styleFor(role: Role, caps: Caps, theme: ThemeName = currentTheme
     };
   }
   return { ...base };
+}
+
+export function styleFor(role: Role, caps: Caps, theme: ThemeName = currentTheme): Style {
+  return styleForColors(role, caps.colors, theme);
 }

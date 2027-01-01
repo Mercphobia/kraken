@@ -101,3 +101,48 @@ test("the ink app shows dock lines and swaps the transcript for an overlay", asy
   assert.ok(!overlayFrame.includes("hidden transcript"), overlayFrame);
   overlay.unmount();
 });
+
+test("the ink app frames overlays and docks in rounded borders", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const dock = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        dockLines: [{ text: "approval: run the tests?", role: "warn" }],
+      }),
+    }),
+  );
+  const dockFrame = dock.lastFrame() ?? "";
+  assert.ok(dockFrame.includes("approval: run the tests?"), dockFrame);
+  assert.ok(dockFrame.includes("\u256d"), dockFrame);
+  assert.ok(dockFrame.includes("\u2570"), dockFrame);
+  dock.unmount();
+
+  const overlay = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ overlayLines: [{ text: "Sessions", role: "section" }] }),
+    }),
+  );
+  const overlayFrame = overlay.lastFrame() ?? "";
+  assert.ok(overlayFrame.includes("Sessions"), overlayFrame);
+  assert.ok(overlayFrame.includes("\u256d"), overlayFrame);
+  overlay.unmount();
+});
+
+test("the ink app wraps long transcript lines to the view width", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const long = "word ".repeat(30).trim();
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 24, height: 8, lines: [{ text: long, role: "text" }] }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  const rows = frame.split("\n").filter((row) => row.includes("word"));
+  assert.ok(rows.length >= 2, frame);
+  for (const row of rows) {
+    assert.ok(row.length <= 24, `row wider than the view: ${row}`);
+  }
+  instance.unmount();
+});

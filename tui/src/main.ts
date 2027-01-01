@@ -264,7 +264,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       glyphs,
     };
     if (inkPainter !== null) {
-      inkPainter.paint({ ...frameInput, width: caps.width, height: caps.height });
+      inkPainter.paint({ ...frameInput, width: caps.width, height: caps.height, caps });
       return;
     }
     const frame = buildFrame(frameInput, caps);

@@ -65,6 +65,9 @@ def test_frame_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
         "KRAKEN_HOME": str(home),
         "KRAKEN_PROVIDER": "echo",
         "KRAKEN_TEST_KEY": "test-key",
+        # These tests pin the built-in frame painter on a real tty; Ink is the
+        # default and has its own pty test below.
+        "KRAKEN_TUI_RENDERER": "frame",
     }
     proc = subprocess.Popen(
         [
@@ -132,6 +135,9 @@ def test_a_resize_clears_and_repaints_the_frame(tmp_path: Path) -> None:
         "KRAKEN_HOME": str(home),
         "KRAKEN_PROVIDER": "echo",
         "KRAKEN_TEST_KEY": "test-key",
+        # These tests pin the built-in frame painter on a real tty; Ink is the
+        # default and has its own pty test below.
+        "KRAKEN_TUI_RENDERER": "frame",
     }
     def give_ctty() -> None:
         # A real controlling terminal: the kernel sends SIGWINCH to the
@@ -168,6 +174,60 @@ def test_a_resize_clears_and_repaints_the_frame(tmp_path: Path) -> None:
         assert b"\x1b[2J" in repaint, repaint[-2000:]
         os.write(master, b"\x03")
         assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        os.close(master)
+
+
+def test_ink_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
+    """Ink is the default renderer (KRAKEN_TUI_RENDERER unset): the client
+    enters the alternate screen, paints its Ink tree, takes a pasted prompt
+    and leaves cleanly on Ctrl+C."""
+    home = config_home(tmp_path / "kh")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    env = {
+        **os.environ,
+        "TERM": "xterm-256color",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "KRAKEN_HOME": str(home),
+        "KRAKEN_PROVIDER": "echo",
+        "KRAKEN_TEST_KEY": "test-key",
+    }
+    env.pop("KRAKEN_TUI_RENDERER", None)
+    proc = subprocess.Popen(
+        [
+            "node",
+            str(REPO / "tui" / "src" / "main.ts"),
+            "--",
+            sys.executable,
+            "-m",
+            "kraken.cli",
+            "--stdio",
+        ],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=env,
+        cwd=str(tmp_path),
+        close_fds=True,
+    )
+    os.close(slave)
+    try:
+        opening = read_until(master, b"kraken", 15)
+        assert b"kraken" in opening, opening[-2000:]
+        assert b"\x1b[?1049h" in opening, "the frame runs on the alternate screen"
+        os.write(master, b"hello from ink\r")
+        answered = read_until(master, b"hello from ink", 15)
+        assert b"hello from ink" in answered, answered[-2000:]
+        os.write(master, b"\x03")
+        code = proc.wait(timeout=10)
+        assert code == 0
+        tail = read_until(master, b"\x1b[?1049l", 3)
+        assert b"\x1b[?1049l" in tail, tail[-400:]
     finally:
         if proc.poll() is None:
             proc.kill()
