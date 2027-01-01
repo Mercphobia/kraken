@@ -24,6 +24,7 @@ import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { renderQuestion } from "./question.ts";
+import type { InkView } from "./ink/app.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
 import { gatewayEngine } from "./engineGateway.ts";
 import { hasInterpolation, interpolateShell } from "./interp.ts";
@@ -214,6 +215,17 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   // Pasted blocks this session folded: the draft shows the placeholder, the
   // submit puts the text back.
   let pastes: PasteSection[] = [];
+  // Renderer: the built-in cell painter, or React + Ink when the env asks
+  // for it (Hermes shape: Ink components over the same pure state).
+  let inkPainter: { paint: (view: InkView) => void; stop: () => void } | null = null;
+  if (process.env.KRAKEN_TUI_RENDERER === "ink") {
+    try {
+      const { createInkPainter } = await import("./ink/render.ts");
+      inkPainter = createInkPainter(process.stdout);
+    } catch {
+      inkPainter = null;
+    }
+  }
 
   const render = () => {
     if (stopped) return;
@@ -249,6 +261,10 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       placeholder: placeholderFor(caps.width, glyphs),
       glyphs,
     };
+    if (inkPainter !== null) {
+      inkPainter.paint({ ...frameInput, width: caps.width, height: caps.height });
+      return;
+    }
     const frame = buildFrame(frameInput, caps);
     const pos = cursorPosition(frameInput, caps);
     process.stdout.write(paintFull(frame, caps) + `\x1b[${pos.y + 1};${pos.x + 1}H`);
@@ -464,6 +480,7 @@ const dispatch = (event: UiEvent | WireEvent) => {
     ]);
   } finally {
     stopped = true;
+    inkPainter?.stop();
     process.stdout.off("resize", onResize);
     clearInterval(ticker);
     raw.setRaw(false);
