@@ -229,3 +229,47 @@ test("a tool call and its result render as one block under a bold title", async 
   assert.ok(frame.includes("done"), frame);
   instance.unmount();
 });
+
+test("a long tool result folds to ten lines with a ctrl+o hint until expanded", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const G = UNICODE_GLYPHS;
+  const rows: Array<{ text: string; role: string; prefix?: string }> = [
+    { text: "read src/big.ts", role: "tool", prefix: G.blockMark },
+  ];
+  for (let at = 0; at < 15; at++) {
+    rows.push({
+      text: `line ${at + 1}`,
+      role: "dim",
+      prefix: at === 0 ? G.resultMark : " ".repeat(G.resultMark.length),
+    });
+  }
+  const collapsed = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 60, height: 24, glyphs: G, info: PI_INFO, lines: rows as never }),
+    }),
+  );
+  const folded = collapsed.lastFrame() ?? "";
+  assert.ok(folded.includes("line 10"), folded);
+  assert.ok(!folded.includes("line 15"), folded);
+  assert.ok(folded.includes("5 more lines, ctrl+o to expand"), folded);
+  collapsed.unmount();
+
+  const expanded = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 24,
+        glyphs: G,
+        info: PI_INFO,
+        expanded: true,
+        lines: rows as never,
+      }),
+    }),
+  );
+  const open = expanded.lastFrame() ?? "";
+  assert.ok(open.includes("line 15"), open);
+  assert.ok(!open.includes("ctrl+o to expand"), open);
+  expanded.unmount();
+});
+

@@ -72,6 +72,9 @@ export type UiState = {
   // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
   // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
   scroll: number;
+  // pi's app.tools.expand: tool output and thinking show a short summary
+  // until this is true (Ctrl+O).
+  expanded: boolean;
   // An open question from the clarify tool: the dock shows it and the
   // editor's next submit answers it instead of sending a prompt.
   question: { id: string; question: string; choices: string[]; secret: boolean } | null;
@@ -115,6 +118,7 @@ export type UiEvent =
   | { t: "ui.dock-pick"; intent: "approve" | "deny" | "session" | "always" }
   | { t: "ui.queued"; text: string }
   | { t: "ui.question-answer"; text: string }
+  | { t: "ui.toggle-expand" }
   | { t: "ui.scroll"; delta: number }
   | { t: "ui.tick"; now: number };
 
@@ -158,6 +162,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     model: "",
     version: "",
     scroll: 0,
+    expanded: false,
     question: null,
     busy: false,
     busySince: null,
@@ -473,6 +478,8 @@ export function reduce(
       }
       return { state, send: [] };
     }
+    case "ui.toggle-expand":
+      return { state: { ...state, expanded: !state.expanded }, send: [] };
     case "ui.question-answer": {
       if (state.question === null) return { state, send: [] };
       const { text } = event as Extract<UiEvent, { t: "ui.question-answer" }>;

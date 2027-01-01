@@ -269,6 +269,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         width: caps.width,
         height: caps.height,
         caps,
+        expanded: ui.expanded,
         info: {
           cwd: process.cwd(),
           version: ui.version,
@@ -355,6 +356,9 @@ const dispatch = (event: UiEvent | WireEvent) => {
           switch (action.type) {
             case "open-panel":
               dispatch({ t: "ui.open-panel", panel: action.panel });
+              return;
+            case "toggle-expand":
+              dispatch({ t: "ui.toggle-expand" });
               return;
             case "close-panel":
               dispatch({ t: "ui.close-panel" });

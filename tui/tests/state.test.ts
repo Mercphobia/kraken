@@ -518,3 +518,10 @@ test("a reply before the deadline clears it, so a later tick is quiet", () => {
   state = reduce(state, { t: "ui.tick", now: 99_000 }).state;
   assert.equal(state.panels.sessions.error, null);
 });
+test("ui.toggle-expand folds and unfolds tool output and thinking", () => {
+  const first = reduce(createUiState(), { t: "ui.toggle-expand" });
+  assert.equal(first.state.expanded, true);
+  const second = reduce(first.state, { t: "ui.toggle-expand" });
+  assert.equal(second.state.expanded, false);
+});
+

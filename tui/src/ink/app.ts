@@ -36,9 +36,15 @@ export type InkView = FrameInput & {
   height: number;
   caps?: Caps;
   info?: InkInfo;
+  // pi's app.tools.expand (Ctrl+O): false folds tool output and thinking.
+  expanded?: boolean;
 };
 
 type TextProps = ComponentProps<typeof Text>;
+
+// pi's collapsed tool blocks (read 10, grep 15, ls 20) and thinking trace.
+const TOOL_COLLAPSED_LINES = 10;
+const THINKING_COLLAPSED_LINES = 3;
 
 // pi coding-agent's dark theme (theme/dark.json).
 const PI = {
@@ -165,9 +171,17 @@ function renderLine(line: Line, key: string, unicode: boolean): ReactElement {
 function transcriptLines(view: InkView): Line[] {
   const rows: Line[] = [...view.lines];
   if (view.thinking !== undefined && view.thinking !== "") {
-    view.thinking.split("\n").forEach((part, index) => {
+    const parts = view.thinking.split("\n");
+    const shown = view.expanded === true ? parts : parts.slice(0, THINKING_COLLAPSED_LINES);
+    shown.forEach((part, index) => {
       rows.push({ text: `${index === 0 ? "~ " : "  "}${part}`, role: "dim" });
     });
+    if (shown.length < parts.length) {
+      rows.push({
+        text: `  \u2026 (${parts.length - shown.length} more thinking lines, ctrl+o to expand)`,
+        role: "dim",
+      });
+    }
   }
   if (view.streaming !== undefined && view.streaming !== "") {
     const parts = view.streaming.split("\n");
@@ -217,6 +231,7 @@ function toolChunk(
   width: number,
   unicode: boolean,
   keyBase: string,
+  expanded: boolean,
 ): Chunk {
   const bg = failed ? PI.toolErrorBg : PI.toolSuccessBg;
   const inner = Math.max(1, width - 2);
@@ -226,7 +241,8 @@ function toolChunk(
     role: line.role === "toolError" ? "error" : "text",
     prefix: undefined,
   }));
-  const body = wrapped(bodyLines, inner).map((row) => displayText(row, unicode));
+  const full = wrapped(bodyLines, inner).map((row) => displayText(row, unicode));
+  const body = expanded || full.length <= TOOL_COLLAPSED_LINES ? full : full.slice(0, TOOL_COLLAPSED_LINES);
   const rows: ReactElement[] = [
     h(Box, { key: `${keyBase}-top`, height: 1, width, backgroundColor: bg }, h(Text, {}, " ")),
     h(
@@ -244,6 +260,19 @@ function toolChunk(
       ),
     );
   });
+  if (body.length < full.length) {
+    rows.push(
+      h(
+        Box,
+        { key: `${keyBase}-more`, width, backgroundColor: bg, paddingX: 1 },
+        h(
+          Text,
+          { wrap: "truncate-end", color: PI.dim },
+          `\u2026 (${full.length - body.length} more lines, ctrl+o to expand)`,
+        ),
+      ),
+    );
+  }
   rows.push(h(Box, { key: `${keyBase}-bot`, height: 1, width, backgroundColor: bg }, h(Text, {}, " ")));
   return { rows };
 }
@@ -291,7 +320,9 @@ function transcriptChunks(view: InkView, width: number, unicode: boolean): Chunk
         outputs.push(next);
         index += 1;
       }
-      chunks.push(toolChunk(call, outputs, failed, width, unicode, `t${chunks.length}`));
+      chunks.push(
+        toolChunk(call, outputs, failed, width, unicode, `t${chunks.length}`, view.expanded === true),
+      );
       continue;
     }
     plain.push(line);
@@ -307,7 +338,14 @@ function headerRows(view: InkView, unicode: boolean, width: number): ReactElemen
   const info = view.info;
   const version = info !== undefined && info.version !== "" ? ` v${info.version}` : "";
   const sep = unicode ? " \u00b7 " : " | ";
-  const hints = ["/ commands", "@ files", "! bash", "ctrl+p keys", "esc cancels"].join(sep);
+  const hints = [
+    "/ commands",
+    "@ files",
+    "! bash",
+    "ctrl+o expand",
+    "ctrl+p keys",
+    "esc cancels",
+  ].join(sep);
   return [
     h(
       Text,

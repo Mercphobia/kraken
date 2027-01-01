@@ -114,6 +114,7 @@ export type UiAction =
   | { type: "files"; raw: string }
   | { type: "commands"; raw: string }
   | { type: "models"; raw: string }
+  | { type: "toggle-expand" }
   | { type: "scroll"; delta: number }
   | { type: "editor"; raw: string }
   | { type: "none" };
@@ -136,6 +137,8 @@ export function routeKey(ctx: RouteContext, key: KeyEvent): UiAction {
   if (key.ctrl && key.name === "i") return { type: "open-panel", panel: "identity" };
   if (key.ctrl && key.name === "t") return { type: "open-panel", panel: "todo" };
   if (key.ctrl && key.name === "g") return { type: "open-panel", panel: "agents" };
+  // pi's app.tools.expand: one chord unfolds tool output and thinking.
+  if (key.ctrl && key.name === "o") return { type: "toggle-expand" };
   if (key.raw === "\x1b[Z" && ctx.overlay === null && !ctx.dockOpen) {
     return { type: "cycle-approval" };
   }
@@ -223,6 +226,7 @@ export const HINT_BINDINGS: Array<{
   { hint: "Ctrl+G agents", raw: "\x07", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
   { hint: "Shift+Tab mode", raw: "\x1b[Z", ctx: { overlay: null, dockOpen: false }, expect: "cycle-approval" },
   { hint: "Ctrl+P keys", raw: "\x10", ctx: { overlay: null, dockOpen: false }, expect: "open-panel" },
+  { hint: "Ctrl+O expand", raw: "\x0f", ctx: { overlay: null, dockOpen: false }, expect: "toggle-expand" },
   { hint: "? shortcuts", raw: "?", ctx: { overlay: null, dockOpen: false, draftEmpty: true }, expect: "open-panel" },
   { hint: "Tab full diff", raw: "\t", ctx: { overlay: null, dockOpen: true }, expect: "dock-tab" },
   { hint: "Alt+Y approve", raw: "\x1by", ctx: { overlay: null, dockOpen: true }, expect: "dock-decide" },
