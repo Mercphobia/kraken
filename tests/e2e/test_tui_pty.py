@@ -105,6 +105,8 @@ def test_frame_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
         os.write(master, b"hello from a pty\r")
         answered = read_until(master, b"hello from a pty", 15)
         assert b"hello from a pty" in answered, answered[-2000:]
+        zoned = answered + read_until(master, b"\x1b]133;A\x07", 10)
+        assert b"\x1b]133;A\x07" in zoned, "the prompt opens an OSC 133 zone"
 
         # Ctrl+C on an empty draft is the exit chord, and the client leaves
         # the alternate screen so the shell prompt is clean again.
@@ -223,6 +225,8 @@ def test_ink_mode_runs_on_a_pseudo_terminal(tmp_path: Path) -> None:
         os.write(master, b"hello from ink\r")
         answered = read_until(master, b"hello from ink", 15)
         assert b"hello from ink" in answered, answered[-2000:]
+        zoned = answered + read_until(master, b"\x1b]133;A\x07", 10)
+        assert b"\x1b]133;A\x07" in zoned, "the prompt opens an OSC 133 zone"
         os.write(master, b"\x03")
         code = proc.wait(timeout=10)
         assert code == 0

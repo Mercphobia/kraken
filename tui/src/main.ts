@@ -24,6 +24,7 @@ import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
 import { renderQuestion } from "./question.ts";
+import { zoneEnd, zoneStart } from "./osc.ts";
 import type { InkView } from "./ink/app.ts";
 import { inkRendererWanted } from "./renderer.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
@@ -322,7 +323,13 @@ function spinnerAt(now: number, fallback: string): string {
 const dispatch = (event: UiEvent | WireEvent) => {
     const next = reduce(ui, event);
     ui = next.state;
-    for (const request of next.send) engine.send(request);
+    for (const request of next.send) {
+      // OSC 133: A opens the prompt zone when a prompt goes out; B+C close
+      // it when the turn ends (see osc.ts).
+      if (request.t === "prompt") process.stdout.write(zoneStart());
+      engine.send(request);
+    }
+    if ("t" in event && event.t === "turn.end") process.stdout.write(zoneEnd());
     render();
   };
   engine.onEvent((event) => dispatch(event));
@@ -451,6 +458,8 @@ const dispatch = (event: UiEvent | WireEvent) => {
                   if (request.t === "prompt" && ui.busy) {
                     dispatch({ t: "ui.queued", text: request.text });
                   }
+                  // OSC 133: the prompt opens a zone; the turn's end closes it.
+                  if (request.t === "prompt") process.stdout.write(zoneStart());
                   engine.send(request);
                 }
               }
