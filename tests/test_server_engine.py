@@ -1264,6 +1264,7 @@ def test_rewind_slash_forks_the_session_and_adopts_it(tmp_path: Path) -> None:
     assert "session.switched" in kinds_
     assert kinds_.index("session.switched") < kinds_.index("slash.result")
     assert events[kinds_.index("session.switched")]["session"] != "s1"
+    assert events[kinds_.index("session.switched")].get("cleared") is True
 
     store = SessionStore(home / "sessions", SystemClock())
     forked = [

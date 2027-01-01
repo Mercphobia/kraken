@@ -487,13 +487,13 @@ export function reduce(
       if (raw === "\r" || raw === "\n") {
         const chosen = filtered[Math.min(state.models.index, Math.max(0, filtered.length - 1))];
         if (chosen === undefined) return { state, send: [] };
-        // The pick becomes the whole command in the draft, so Enter runs the
-        // same `/model <name>` path a typed switch takes.
-        const text = `/model ${chosen}`;
-        const editor = { ...state.editor, text, cursor: Array.from(text).length };
+        // The pick runs the same `/model <name>` slash a typed switch takes,
+        // right away: pi's selectors act on Enter instead of filling the
+        // editor for a second Enter.
+        const editor = { ...state.editor, text: "", cursor: 0 };
         return {
           state: { ...withEditor(state, editor), overlay: null, models: null },
-          send: [],
+          send: [{ t: "slash", command: "model", args: chosen }],
         };
       }
       if (!raw.startsWith("\x1b") && !/[\x00-\x1f]/.test(raw)) {

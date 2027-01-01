@@ -386,7 +386,7 @@ test("picking /model in the palette opens the model picker instead of a draft", 
   assert.deepEqual(outcome.send, [{ t: "slash", command: "model", args: "--json" }]);
 });
 
-test("the model picker filters, moves, and fills the draft with /model <name>", () => {
+test("the model picker filters, moves, and switches on Enter", () => {
   let state = reduce(createUiState(), { t: "ui.open-panel", panel: "models" }).state;
   state = reduce(state, {
     t: "slash.result",
@@ -401,8 +401,8 @@ test("the model picker filters, moves, and fills the draft with /model <name>", 
   const outcome = reduce(state, { t: "ui.models-key", raw: "\r" });
   assert.equal(outcome.state.overlay, null);
   assert.equal(outcome.state.models, null);
-  assert.equal(outcome.state.editor.text, "/model third-model");
-  assert.deepEqual(outcome.send, []);
+  assert.equal(outcome.state.editor.text, "");
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "model", args: "third-model" }]);
 });
 
 test("typing in the model picker filters the rows", () => {
@@ -419,7 +419,7 @@ test("typing in the model picker filters the rows", () => {
   }
   assert.equal(state.models?.query, "oth");
   const outcome = reduce(state, { t: "ui.models-key", raw: "\r" });
-  assert.equal(outcome.state.editor.text, "/model other-model");
+  assert.deepEqual(outcome.send, [{ t: "slash", command: "model", args: "other-model" }]);
 });
 
 test("backspace on an empty palette filter closes it and removes the slash", () => {

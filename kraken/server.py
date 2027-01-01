@@ -1747,7 +1747,9 @@ class StdioServer:
                 self.emit(wire.slash_result(False, 1, stderr=f"rewind: {error}"))
                 return
             self._adopt_session(forked)
-            self.emit(wire.session_switched(self.session, self.model))
+            # The fork keeps only a prefix of the turns: the client resets its
+            # transcript so rows from the dropped turns do not linger.
+            self.emit(wire.session_switched(self.session, self.model, cleared=True))
             self.emit(
                 wire.slash_result(
                     True, 0, stdout=f"rewind: {source} -> {self.session} (kept {keep} turn(s))"
