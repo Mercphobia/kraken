@@ -1,11 +1,14 @@
-// React + Ink view of the TUI state (Hermes shape: components render a pure
-// state, the client owns transitions).
+// React + Ink view of the TUI state: a pi coding-agent look, branded Kraken.
+//
+// Layout follows pi's interactive mode: a text header (name + version and
+// key hints), user messages on a full-width tinted band, tool executions as
+// tinted blocks (success / error) with a bold title and muted output, plain
+// markdown replies, a loader row while a turn runs, an editor framed by rule
+// lines, and a two-line dim footer (cwd line + stats with the model right
+// aligned). Colours are pi's dark palette as hex, which Ink takes directly.
 //
 // Written with createElement instead of JSX so Node's type stripping runs
-// it with no build step. Styling comes from the same role palette the frame
-// renderer uses (themes.ts), converted to hex for Ink, so both renderers
-// read the same: themed accents, diff colours, syntax highlighting, a
-// bordered overlay and dock, and a status bar.
+// it with no build step.
 
 import { createElement as h, type ComponentProps, type ReactElement } from "react";
 import { Box, Text } from "ink";
@@ -14,58 +17,110 @@ import { ASCII_GLYPHS } from "../glyphs.ts";
 import { fitFramed, wrapped, type FrameInput } from "../frame.ts";
 import type { Line } from "../message.ts";
 import type { Caps } from "../platform.ts";
-import type { Style } from "../screen.ts";
 import { highlightLine } from "../syntax.ts";
-import { styleForColors, type Role } from "../themes.ts";
+import type { Role } from "../themes.ts";
 
-export type InkView = FrameInput & { width: number; height: number; caps?: Caps };
+export type InkInfo = {
+  cwd: string;
+  version: string;
+  session: string;
+  model: string;
+  approval: string;
+  isolation: string;
+  tokensLeft: number | null;
+  tainted: boolean;
+};
+
+export type InkView = FrameInput & {
+  width: number;
+  height: number;
+  caps?: Caps;
+  info?: InkInfo;
+};
 
 type TextProps = ComponentProps<typeof Text>;
 
-const BASE16 = [
-  "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0",
-  "#808080", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff",
-];
+// pi coding-agent's dark theme (theme/dark.json).
+const PI = {
+  accent: "#8abeb7",
+  border: "#5f87ff",
+  borderAccent: "#00d7ff",
+  success: "#b5bd68",
+  error: "#cc6666",
+  warning: "#ffff00",
+  muted: "#808080",
+  dim: "#666666",
+  userBg: "#343541",
+  toolSuccessBg: "#283228",
+  toolErrorBg: "#3c2828",
+  toolOutput: "#808080",
+  mdHeading: "#f0c674",
+  syntaxComment: "#6a9955",
+  syntaxKeyword: "#569cd6",
+  syntaxFunction: "#dcdcaa",
+  syntaxString: "#ce9178",
+  syntaxNumber: "#b5cea8",
+  syntaxType: "#4ec9b0",
+  syntaxOperator: "#d4d4d4",
+} as const;
 
-// The xterm-256 palette as hex, so a theme role's index can colour Ink text
-// (Ink's color prop takes a hex/name string through chalk).
-export function xterm256Hex(index: number): string {
-  if (index < 16) return BASE16[index] ?? "#ffffff";
-  if (index >= 232) {
-    const level = 8 + (index - 232) * 10;
-    const hex = level.toString(16).padStart(2, "0");
-    return `#${hex}${hex}${hex}`;
+function roleColor(role: Role): string | undefined {
+  switch (role) {
+    case "dim":
+    case "working":
+    case "toolError":
+      return role === "toolError" ? PI.error : PI.muted;
+    case "accent":
+      return PI.accent;
+    case "error":
+      return PI.error;
+    case "ok":
+      return PI.success;
+    case "warn":
+      return PI.warning;
+    case "title":
+    case "prompt":
+    case "tool":
+      return PI.accent;
+    case "section":
+      return PI.mdHeading;
+    case "code":
+      return PI.success;
+    case "border":
+      return PI.border;
+    case "selected":
+      return PI.accent;
+    case "syntaxKeyword":
+      return PI.syntaxKeyword;
+    case "syntaxString":
+      return PI.syntaxString;
+    case "syntaxNumber":
+      return PI.syntaxNumber;
+    case "syntaxComment":
+      return PI.syntaxComment;
+    case "syntaxFunction":
+      return PI.syntaxFunction;
+    case "syntaxType":
+      return PI.syntaxType;
+    case "syntaxOperator":
+      return PI.syntaxOperator;
+    default:
+      return undefined;
   }
-  const v = index - 16;
-  const steps = [0, 95, 135, 175, 215, 255];
-  const part = (channel: number): string => steps[channel].toString(16).padStart(2, "0");
-  return `#${part(Math.floor(v / 36))}${part(Math.floor((v % 36) / 6))}${part(v % 6)}`;
 }
 
-function styleProps(style: Style): TextProps {
-  return {
-    ...(style.fg !== undefined ? { color: xterm256Hex(style.fg) } : {}),
-    ...(style.bg !== undefined ? { backgroundColor: xterm256Hex(style.bg) } : {}),
-    ...(style.bold === true ? { bold: true } : {}),
-    ...(style.dim === true ? { dimColor: true } : {}),
-    ...(style.italic === true ? { italic: true } : {}),
-    ...(style.underline === true ? { underline: true } : {}),
-  };
+function colorProps(role: Role): TextProps {
+  const color = roleColor(role);
+  return color !== undefined ? { color } : {};
 }
 
-function roleProps(role: Role, colors: number): TextProps {
-  return styleProps(styleForColors(role, colors));
-}
-
-// The same prefix role the frame renderer puts on the marker column.
 const PREFIX_ROLE: Partial<Record<Role, Role>> = {
   userLine: "prompt",
   text: "accent",
   section: "accent",
-  tool: "section",
+  tool: "accent",
 };
 
-// The same cleanup the frame renderer applies to a plain transcript line.
 function displayText(line: Line, unicode: boolean): string {
   let text = line.text;
   if (line.role === "section") {
@@ -80,33 +135,30 @@ function displayText(line: Line, unicode: boolean): string {
   return text;
 }
 
-function renderLine(line: Line, index: number, colors: number, unicode: boolean): ReactElement {
-  const body = displayText(line, unicode);
+function renderLine(line: Line, key: string, unicode: boolean): ReactElement {
   if (line.code !== undefined) {
-    // Fenced code keeps its tinted block; each syntax segment is coloured.
-    const code = styleForColors("code", colors);
-    const block: TextProps = styleProps(code);
     const segments = highlightLine(line.text, line.code);
-    const codeBg = code.bg !== undefined ? { backgroundColor: xterm256Hex(code.bg) } : {};
-    const spans = segments.map((segment, at) =>
-      h(
-        Text,
-        { key: `s${at}`, ...roleProps(segment.role, colors), ...codeBg },
-        segment.text,
+    return h(
+      Text,
+      { key, wrap: "truncate-end" },
+      ...segments.map((segment, at) =>
+        h(Text, { key: `s${at}`, ...colorProps(segment.role as Role) }, segment.text),
       ),
-    );
-    const prefix = line.prefix ?? "";
-    return h(Text, { key: `l${index}`, wrap: "truncate-end", ...block },
-      prefix !== "" ? h(Text, { key: "p", ...roleProps("accent", colors) }, prefix) : null,
-      ...spans,
     );
   }
   const prefix = line.prefix ?? "";
-  return h(Text, { key: `l${index}`, wrap: "truncate-end" },
+  const dim = line.role === "dim" || line.role === "working";
+  return h(
+    Text,
+    { key, wrap: "truncate-end" },
     prefix !== ""
-      ? h(Text, { key: "p", ...roleProps(PREFIX_ROLE[line.role] ?? line.role, colors) }, prefix)
+      ? h(Text, { key: "p", ...colorProps(PREFIX_ROLE[line.role] ?? line.role) }, prefix)
       : null,
-    h(Text, { key: "t", ...roleProps(line.role, colors) }, body),
+    h(
+      Text,
+      { key: "t", ...colorProps(line.role), ...(dim ? { dimColor: true } : {}) },
+      displayText(line, unicode),
+    ),
   );
 }
 
@@ -130,94 +182,347 @@ function transcriptLines(view: InkView): Line[] {
   return rows;
 }
 
-function editorRow(view: InkView, colors: number): ReactElement {
+type Chunk = { rows: ReactElement[] };
+
+// User message: a full-width band (paddingX 1, one blank band row above and
+// below) -- pi's UserMessageComponent.
+function userChunk(line: Line, width: number, unicode: boolean, keyBase: string): Chunk {
+  const inner = Math.max(1, width - 2);
+  const text: Line = { ...line, role: "text", prefix: undefined };
+  const wrappedLines = wrapped([text], inner);
+  const rows: ReactElement[] = [
+    h(Box, { key: `${keyBase}-top`, height: 1, width, backgroundColor: PI.userBg }, h(Text, {}, " ")),
+  ];
+  wrappedLines.forEach((row, index) => {
+    rows.push(
+      h(
+        Box,
+        { key: `${keyBase}-${index}`, width, backgroundColor: PI.userBg, paddingX: 1 },
+        h(Text, { wrap: "truncate-end" }, displayText(row, unicode)),
+      ),
+    );
+  });
+  rows.push(
+    h(Box, { key: `${keyBase}-bot`, height: 1, width, backgroundColor: PI.userBg }, h(Text, {}, " ")),
+  );
+  return { rows };
+}
+
+// Tool execution: pi tints the block by outcome, bolds the call as the
+// title and shows the result in toolOutput below it.
+function toolChunk(
+  call: Line,
+  outputs: Line[],
+  failed: boolean,
+  width: number,
+  unicode: boolean,
+  keyBase: string,
+): Chunk {
+  const bg = failed ? PI.toolErrorBg : PI.toolSuccessBg;
+  const inner = Math.max(1, width - 2);
+  const title = `${call.prefix ?? ""}${call.text}`.trim();
+  const bodyLines: Line[] = outputs.map((line) => ({
+    ...line,
+    role: line.role === "toolError" ? "error" : "text",
+    prefix: undefined,
+  }));
+  const body = wrapped(bodyLines, inner).map((row) => displayText(row, unicode));
+  const rows: ReactElement[] = [
+    h(Box, { key: `${keyBase}-top`, height: 1, width, backgroundColor: bg }, h(Text, {}, " ")),
+    h(
+      Box,
+      { key: `${keyBase}-title`, width, backgroundColor: bg, paddingX: 1 },
+      h(Text, { bold: true, color: PI.accent, wrap: "truncate-end" }, title),
+    ),
+  ];
+  body.forEach((row, index) => {
+    rows.push(
+      h(
+        Box,
+        { key: `${keyBase}-o${index}`, width, backgroundColor: bg, paddingX: 1 },
+        h(Text, { wrap: "truncate-end", color: failed ? PI.error : PI.toolOutput }, row),
+      ),
+    );
+  });
+  rows.push(h(Box, { key: `${keyBase}-bot`, height: 1, width, backgroundColor: bg }, h(Text, {}, " ")));
+  return { rows };
+}
+
+function isResultHang(prefix: string | undefined, mark: string): boolean {
+  if (prefix === undefined) return false;
+  return prefix === mark || prefix === " ".repeat(mark.length);
+}
+
+function transcriptChunks(view: InkView, width: number, unicode: boolean): Chunk[] {
   const glyphs = view.glyphs ?? ASCII_GLYPHS;
-  const prompt = `${view.prompt ?? glyphs.prompt} `;
-  const promptSpan = h(Text, { key: "prompt", ...roleProps("prompt", colors) }, prompt);
+  const rows = transcriptLines(view);
+  const chunks: Chunk[] = [];
+  let plain: Line[] = [];
+  let index = 0;
+  const flushPlain = (): void => {
+    if (plain.length === 0) return;
+    const wrappedRows = wrapped(plain, width);
+    chunks.push({
+      rows: wrappedRows.map((line, at) => renderLine(line, `p${chunks.length}-${at}`, unicode)),
+    });
+    plain = [];
+  };
+  while (index < rows.length) {
+    const line = rows[index];
+    if (line.role === "userLine") {
+      flushPlain();
+      chunks.push(userChunk(line, width, unicode, `u${chunks.length}`));
+      index += 1;
+      continue;
+    }
+    if (line.role === "tool") {
+      flushPlain();
+      const call = line;
+      const outputs: Line[] = [];
+      let failed = false;
+      index += 1;
+      while (index < rows.length) {
+        const next = rows[index];
+        const isResult =
+          (next.role === "dim" || next.role === "toolError") &&
+          isResultHang(next.prefix, glyphs.resultMark);
+        if (!isResult) break;
+        if (next.role === "toolError") failed = true;
+        outputs.push(next);
+        index += 1;
+      }
+      chunks.push(toolChunk(call, outputs, failed, width, unicode, `t${chunks.length}`));
+      continue;
+    }
+    plain.push(line);
+    index += 1;
+  }
+  flushPlain();
+  return chunks;
+}
+
+// pi's built-in header, branded kraken: name + version, a compact hint line
+// with middots, the "press ... for every key" line and the onboarding line.
+function headerRows(view: InkView, unicode: boolean, width: number): ReactElement[] {
+  const info = view.info;
+  const version = info !== undefined && info.version !== "" ? ` v${info.version}` : "";
+  const sep = unicode ? " \u00b7 " : " | ";
+  const hints = ["/ commands", "@ files", "! bash", "ctrl+p keys", "esc cancels"].join(sep);
+  return [
+    h(
+      Text,
+      { key: "h0", wrap: "truncate-end" },
+      h(Text, { bold: true, color: PI.accent }, "kraken"),
+      h(Text, { color: PI.dim }, version),
+    ),
+    h(Text, { key: "h1", wrap: "truncate-end", color: PI.muted }, hints),
+    h(
+      Text,
+      { key: "h2", wrap: "truncate-end", color: PI.dim },
+      "Press ctrl+p to show every key and loaded resources.",
+    ),
+    h(Text, { key: "h3" }, " "),
+    h(
+      Text,
+      { key: "h4", wrap: "truncate-end", color: PI.dim },
+      `Kraken can explain its own features and look up its docs.${width > 0 ? "" : ""}`,
+    ),
+  ];
+}
+
+// pi's editor: a rule above and below, no side borders, one column of
+// padding, draft wrapped to the inner width with the cursor block.
+function editorRows(view: InkView, width: number): ReactElement[] {
+  const rows: ReactElement[] = [
+    h(Text, { key: "rule-top", color: PI.border }, "\u2500".repeat(width)),
+  ];
+  const inner = Math.max(1, width - 2);
   const chars = Array.from(view.input);
   const cursor = Math.min(Math.max(view.cursor, 0), chars.length);
   if (chars.length === 0 && view.placeholder !== undefined) {
-    return h(
-      Text,
-      { wrap: "truncate-end" },
-      promptSpan,
-      h(Text, { key: "ph", ...roleProps("dim", colors) }, view.placeholder),
-      h(Text, { key: "cur", inverse: true }, " "),
+    rows.push(
+      h(
+        Box,
+        { key: "ed-ph", width, paddingX: 1 },
+        h(
+          Text,
+          { wrap: "truncate-end" },
+          h(Text, { color: PI.dim }, view.placeholder),
+          h(Text, { inverse: true }, " "),
+        ),
+      ),
     );
+  } else {
+    const lines: Array<{ text: string; cursorAt: number | null }> = [];
+    let lineChars: string[] = [];
+    let cursorAt: number | null = null;
+    for (let at = 0; at <= chars.length; at++) {
+      if (at === cursor) cursorAt = lineChars.length;
+      if (at === chars.length) break;
+      if (lineChars.length >= inner || chars[at] === "\n") {
+        lines.push({ text: lineChars.join(""), cursorAt });
+        lineChars = [];
+        cursorAt = null;
+        if (chars[at] === "\n") continue;
+      }
+      lineChars.push(chars[at]);
+    }
+    lines.push({ text: lineChars.join(""), cursorAt });
+    lines.forEach((row, index) => {
+      const rowChars = Array.from(row.text);
+      let content: ReactElement[];
+      if (row.cursorAt !== null) {
+        content = [
+          h(Text, { key: "b" }, rowChars.slice(0, row.cursorAt).join("")),
+          h(Text, { key: "c", inverse: true }, rowChars[row.cursorAt] ?? " "),
+          h(Text, { key: "a" }, rowChars.slice(row.cursorAt + 1).join("")),
+        ];
+      } else {
+        content = [h(Text, { key: "t" }, row.text)];
+      }
+      rows.push(
+        h(Box, { key: `ed${index}`, width, paddingX: 1 }, h(Text, { wrap: "truncate-end" }, content)),
+      );
+    });
   }
-  const before = chars.slice(0, cursor).join("");
-  const at = chars[cursor] ?? " ";
-  const after = chars.slice(cursor + 1).join("");
-  return h(
-    Text,
-    { wrap: "truncate-end" },
-    promptSpan,
-    before,
-    h(Text, { key: "cur", inverse: true }, at),
-    after,
-  );
+  rows.push(h(Text, { key: "rule-bot", color: PI.border }, "\u2500".repeat(width)));
+  return rows;
+}
+
+// pi's footer: a dim cwd line (with branch when it is in the cwd string) and
+// a dim stats line with the model right-aligned. Falls back to the frame
+// renderer's status string when the client did not pass info.
+function footerRows(view: InkView, width: number): ReactElement[] {
+  const info = view.info;
+  if (info === undefined) {
+    if (view.status === undefined || view.status === "") return [];
+    return [h(Text, { key: "status", wrap: "truncate-end", color: PI.muted }, view.status)];
+  }
+  const shorten = (path: string): string => {
+    const home = process.env.HOME ?? "";
+    if (home !== "" && path.startsWith(home)) return `~${path.slice(home.length)}`;
+    return path;
+  };
+  const cwdLine =
+    info.session !== "" ? `${shorten(info.cwd)} \u2022 session ${info.session}` : shorten(info.cwd);
+  const parts: string[] = [];
+  if (info.approval !== "") parts.push(`approval ${info.approval}`);
+  if (info.isolation !== "") parts.push(`isolation ${info.isolation}`);
+  if (info.tokensLeft !== null) parts.push(`\u2193 ${info.tokensLeft} left`);
+  if (info.tainted) parts.push("TAINTED");
+  const left = parts.join(" \u00b7 ");
+  const model = info.model !== "" ? info.model : "no model";
+  let stats: ReactElement;
+  if (left.length + model.length + 2 <= width) {
+    stats = h(
+      Text,
+      { key: "f1", wrap: "truncate-end", color: PI.dim },
+      left,
+      " ".repeat(Math.max(1, width - left.length - model.length)),
+      model,
+    );
+  } else {
+    stats = h(Text, { key: "f1", wrap: "truncate-end", color: PI.dim }, left !== "" ? left : model);
+  }
+  return [h(Text, { key: "f0", wrap: "truncate-end", color: PI.dim }, cwdLine), stats];
 }
 
 export function App({ view }: { view: InkView }): ReactElement {
-  const colors = view.caps?.colors ?? 256;
   const glyphs = view.glyphs ?? ASCII_GLYPHS;
   const unicode = view.caps?.unicode ?? glyphs !== ASCII_GLYPHS;
   const width = Math.max(10, view.width);
-  const height = Math.max(3, view.height);
+  const height = Math.max(4, view.height);
   const dockLines = view.dockLines ?? [];
-  const statusRows = view.status !== undefined && view.status !== "" ? 1 : 0;
-  const workingRows = view.working !== undefined && view.working !== "" ? 1 : 0;
-  const available = Math.max(1, height - 1 - statusRows - workingRows);
+  const footer = footerRows(view, width);
+  const editor = editorRows(view, width);
+  const workingWanted = view.working !== undefined && view.working !== "";
+  const workingRow: ReactElement | null = workingWanted
+    ? h(
+        Text,
+        { key: "working", wrap: "truncate-end" },
+        h(Text, { color: PI.borderAccent }, `${view.spinner ?? glyphs.spinner} `),
+        h(Text, { color: PI.muted }, view.working ?? ""),
+      )
+    : null;
+  const fixedRows = editor.length + footer.length + (workingRow !== null ? 1 : 0);
+  const available = Math.max(1, height - fixedRows);
   const dockWanted = dockLines.length > 0;
-  const dockRows = dockWanted
-    ? Math.min(dockLines.length + 2, Math.max(4, Math.floor(available / 2)))
-    : 0;
+  // A bordered dock needs 3 rows (border, content, border) and the transcript
+  // keeps at least one row; with less room the dock falls back to plain rows
+  // and the overlay drops its box instead of painting an empty frame.
+  const dockRows = dockWanted ? Math.min(dockLines.length + 2, Math.max(0, available - 1)) : 0;
   const transcriptRows = Math.max(1, available - dockRows);
-  const borderColor = xterm256Hex(styleForColors("border", colors).fg ?? 240);
-  const dockColor = xterm256Hex(styleForColors("warn", colors).fg ?? 214);
-
-  const children: ReactElement[] = [];
+  const body: ReactElement[] = [];
 
   if (view.overlayLines !== undefined) {
-    const fitted = fitFramed(view.overlayLines, Math.max(8, width - 4), Math.max(1, transcriptRows - 2));
-    children.push(
-      h(
-        Box,
-        {
-          key: "overlay",
-          flexDirection: "column",
-          height: transcriptRows,
-          borderStyle: "round",
-          borderColor,
-          paddingX: 1,
-          overflow: "hidden",
-        },
-        ...fitted.map((line, at) => renderLine(line, at, colors, unicode)),
-      ),
-    );
+    if (transcriptRows >= 3) {
+      const fitted = fitFramed(
+        view.overlayLines,
+        Math.max(8, width - 4),
+        Math.max(1, transcriptRows - 2),
+      );
+      body.push(
+        h(
+          Box,
+          {
+            key: "overlay",
+            flexDirection: "column",
+            height: transcriptRows,
+            borderStyle: "round",
+            borderColor: PI.borderAccent,
+            paddingX: 1,
+            overflow: "hidden",
+          },
+          ...fitted.map((line, at) => renderLine(line, `ov${at}`, unicode)),
+        ),
+      );
+    } else {
+      const plain = fitFramed(view.overlayLines, width, transcriptRows);
+      body.push(
+        h(
+          Box,
+          { key: "overlay", flexDirection: "column", height: transcriptRows, overflow: "hidden" },
+          ...plain.map((line, at) => renderLine(line, `ov${at}`, unicode)),
+        ),
+      );
+    }
   } else {
     const streaming = view.streaming !== undefined && view.streaming !== "";
     const heroOnly =
       view.lines.length > 0 && view.lines.every((line) => line.hero === true) && !streaming;
     if (heroOnly && !dockWanted) {
-      children.push(
+      body.push(
         h(
           Box,
           {
-            key: "hero",
+            key: "header",
             flexDirection: "column",
             height: transcriptRows,
-            alignItems: "center",
-            justifyContent: "center",
+            paddingX: 1,
             overflow: "hidden",
           },
-          ...view.lines.map((line, at) => renderLine(line, at, colors, unicode)),
+          ...headerRows(view, unicode, width),
         ),
       );
     } else {
-      const rows = wrapped(transcriptLines(view), width);
-      const visible = rows.slice(-transcriptRows);
-      children.push(
+      const chunks = transcriptChunks(view, width, unicode);
+      const kept: Chunk[] = [];
+      let used = 0;
+      for (let at = chunks.length - 1; at >= 0; at--) {
+        const chunk = chunks[at];
+        if (used + chunk.rows.length <= transcriptRows) {
+          kept.unshift(chunk);
+          used += chunk.rows.length;
+        } else {
+          const room = transcriptRows - used;
+          if (room > 0) {
+            kept.unshift({ rows: chunk.rows.slice(-room) });
+            used += room;
+          }
+          break;
+        }
+      }
+      body.push(
         h(
           Box,
           {
@@ -227,56 +532,47 @@ export function App({ view }: { view: InkView }): ReactElement {
             justifyContent: "flex-end",
             overflow: "hidden",
           },
-          ...visible.map((line, at) => renderLine(line, at, colors, unicode)),
+          ...kept.flatMap((chunk) => chunk.rows),
         ),
       );
     }
   }
 
   if (dockWanted) {
-    const fitted = fitFramed(dockLines, Math.max(8, width - 4), Math.max(1, dockRows - 2));
-    children.push(
-      h(
-        Box,
-        {
-          key: "dock",
-          flexDirection: "column",
-          height: dockRows,
-          borderStyle: "round",
-          borderColor: dockColor,
-          paddingX: 1,
-          overflow: "hidden",
-        },
-        ...fitted.map((line, at) => renderLine(line, at, colors, unicode)),
-      ),
-    );
+    if (dockRows >= 3) {
+      const fitted = fitFramed(dockLines, Math.max(8, width - 4), Math.max(1, dockRows - 2));
+      body.push(
+        h(
+          Box,
+          {
+            key: "dock",
+            flexDirection: "column",
+            height: dockRows,
+            borderStyle: "round",
+            borderColor: PI.borderAccent,
+            paddingX: 1,
+            overflow: "hidden",
+          },
+          ...fitted.map((line, at) => renderLine(line, `dk${at}`, unicode)),
+        ),
+      );
+    } else {
+      const plain = fitFramed(dockLines, width, Math.max(1, dockRows));
+      body.push(
+        h(
+          Box,
+          { key: "dock", flexDirection: "column", height: Math.max(1, dockRows), overflow: "hidden" },
+          ...plain.map((line, at) => renderLine(line, `dk${at}`, unicode)),
+        ),
+      );
+    }
   }
 
-  if (view.working !== undefined && view.working !== "") {
-    children.push(
-      h(
-        Text,
-        { key: "working", wrap: "truncate-end" },
-        h(Text, { ...roleProps("prompt", colors) }, `${view.spinner ?? glyphs.spinner} `),
-        h(Text, { ...roleProps("working", colors) }, view.working),
-      ),
-    );
-  }
-
-  children.push(h(Box, { key: "editor", height: 1 }, editorRow(view, colors)));
-
-  if (view.status !== undefined && view.status !== "") {
-    const bar = styleForColors("statusBar", colors);
-    const fg = bar.fg !== undefined ? { color: xterm256Hex(bar.fg) } : {};
-    const bg = bar.bg !== undefined ? { backgroundColor: xterm256Hex(bar.bg) } : {};
-    children.push(
-      h(
-        Box,
-        { key: "status", width, height: 1, ...bg },
-        h(Text, { wrap: "truncate-end", ...fg, ...bg }, ` ${view.status}`),
-      ),
-    );
-  }
-
+  const children: ReactElement[] = [
+    ...body,
+    ...(workingRow !== null ? [workingRow] : []),
+    h(Box, { key: "editor", flexDirection: "column" }, ...editor),
+    ...footer,
+  ];
   return h(Box, { flexDirection: "column", width, height }, ...children);
 }

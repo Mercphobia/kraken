@@ -8,7 +8,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 
-import { ASCII_GLYPHS } from "../src/glyphs.ts";
+import { ASCII_GLYPHS, UNICODE_GLYPHS } from "../src/glyphs.ts";
 import type { InkView } from "../src/ink/app.ts";
 
 type InkModules = {
@@ -108,6 +108,7 @@ test("the ink app frames overlays and docks in rounded borders", async (t: TestC
   const dock = ink.render(
     ink.createElement(ink.App, {
       view: view({
+        height: 10,
         dockLines: [{ text: "approval: run the tests?", role: "warn" }],
       }),
     }),
@@ -120,7 +121,7 @@ test("the ink app frames overlays and docks in rounded borders", async (t: TestC
 
   const overlay = ink.render(
     ink.createElement(ink.App, {
-      view: view({ overlayLines: [{ text: "Sessions", role: "section" }] }),
+      view: view({ height: 10, overlayLines: [{ text: "Sessions", role: "section" }] }),
     }),
   );
   const overlayFrame = overlay.lastFrame() ?? "";
@@ -144,5 +145,87 @@ test("the ink app wraps long transcript lines to the view width", async (t: Test
   for (const row of rows) {
     assert.ok(row.length <= 24, `row wider than the view: ${row}`);
   }
+  instance.unmount();
+});
+
+const PI_INFO = {
+  cwd: "/home/u/proj",
+  version: "0.4.0",
+  session: "s1",
+  model: "deepseek-v4.1",
+  approval: "ask",
+  isolation: "none",
+  tokensLeft: 1200,
+  tainted: false,
+};
+
+test("the ink app paints the pi-style header, editor rules and footer", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const header = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 12,
+        glyphs: UNICODE_GLYPHS,
+        info: PI_INFO,
+        lines: [{ text: "kraken v0.4.0", role: "title", hero: true }],
+      }),
+    }),
+  );
+  const headerFrame = header.lastFrame() ?? "";
+  assert.ok(headerFrame.includes("kraken"), headerFrame);
+  assert.ok(headerFrame.includes("v0.4.0"), headerFrame);
+  assert.ok(headerFrame.includes("/ commands"), headerFrame);
+  assert.ok(headerFrame.includes("ctrl+p"), headerFrame);
+  header.unmount();
+
+  const body = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 14,
+        glyphs: UNICODE_GLYPHS,
+        info: PI_INFO,
+        lines: [{ text: "hello", role: "text" }],
+      }),
+    }),
+  );
+  const frame = body.lastFrame() ?? "";
+  assert.ok(frame.includes("\u2500".repeat(20)), "the editor is framed by rules");
+  assert.ok(frame.includes("/home/u/proj"), frame);
+  assert.ok(frame.includes("approval ask"), frame);
+  assert.ok(frame.includes("deepseek-v4.1"), frame);
+  body.unmount();
+});
+
+test("a tool call and its result render as one block under a bold title", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const G = UNICODE_GLYPHS;
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 16,
+        glyphs: G,
+        info: PI_INFO,
+        lines: [
+          { text: "refactor the parser", role: "userLine", prefix: G.userMark },
+          { text: "read src/parser.ts", role: "tool", prefix: G.blockMark },
+          { text: "export function parse() {", role: "dim", prefix: G.resultMark },
+          { text: "  return tokens;", role: "dim", prefix: " ".repeat(G.resultMark.length) },
+          { text: "done", role: "text" },
+        ],
+      }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  const rows = frame.split("\n");
+  const titleRow = rows.findIndex((row) => row.includes("read src/parser.ts"));
+  assert.ok(titleRow >= 0, frame);
+  assert.ok(rows[titleRow].includes(G.blockMark.trim()), frame);
+  assert.ok(rows[titleRow + 1].includes("export function parse() {"), frame);
+  assert.ok(frame.includes("done"), frame);
   instance.unmount();
 });

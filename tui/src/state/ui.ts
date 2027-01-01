@@ -64,9 +64,11 @@ export type UiState = {
   approval: string;
   isolation: string;
   tokensLeft: number | null;
-  // Header facts: which session and which model this client is attached to.
+  // Header facts: which session and which model this client is attached to,
+  // and the engine version the ready event named.
   session: string;
   model: string;
+  version: string;
   // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
   // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
   scroll: number;
@@ -154,6 +156,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     tokensLeft: null,
     session: "",
     model: "",
+    version: "",
     scroll: 0,
     question: null,
     busy: false,
@@ -276,6 +279,7 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
         isolation: event.isolation ?? "",
         session: event.session,
         model: event.model,
+        version: event.version,
       },
       send: [],
     };

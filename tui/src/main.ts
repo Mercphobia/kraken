@@ -264,7 +264,22 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
       glyphs,
     };
     if (inkPainter !== null) {
-      inkPainter.paint({ ...frameInput, width: caps.width, height: caps.height, caps });
+      inkPainter.paint({
+        ...frameInput,
+        width: caps.width,
+        height: caps.height,
+        caps,
+        info: {
+          cwd: process.cwd(),
+          version: ui.version,
+          session: ui.session,
+          model: ui.model,
+          approval: ui.approval,
+          isolation: ui.isolation,
+          tokensLeft: ui.tokensLeft,
+          tainted: ui.tainted,
+        },
+      });
       return;
     }
     const frame = buildFrame(frameInput, caps);
