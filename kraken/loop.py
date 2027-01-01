@@ -40,6 +40,7 @@ from kraken.provider import (
     TextDelta,
     ThinkingDelta,
     ToolCall,
+    Usage,
     collect,
 )
 
@@ -108,6 +109,9 @@ class TurnResult:
     # can hand them back as `messages=` on the next run (docs/05: one session,
     # one conversation). After a compaction this is the compacted form.
     history: list[dict[str, object]] = field(default_factory=list)
+    # Token usage summed over every model call in the turn: the prompt /
+    # completion / cache split the footer reports (pi's up/down/read/write).
+    usage: Usage = field(default_factory=Usage)
 
 
 @dataclass
@@ -217,6 +221,7 @@ class Loop:
         """
         started_ms = self.clock.now_ms()
         self.budget.start(started_ms)
+        usage = Usage()
         turn = turn or new_id(started_ms)
         interrupted = recover_interrupted(self.journal)
         history: list[dict[str, object]] = [dict(message) for message in (messages or [])]
@@ -363,6 +368,12 @@ class Loop:
                     break
 
                 self.budget.tokens += reply.usage.total_tokens
+                usage = Usage(
+                    prompt_tokens=usage.prompt_tokens + reply.usage.prompt_tokens,
+                    completion_tokens=usage.completion_tokens + reply.usage.completion_tokens,
+                    cache_read_tokens=usage.cache_read_tokens + reply.usage.cache_read_tokens,
+                    cache_write_tokens=usage.cache_write_tokens + reply.usage.cache_write_tokens,
+                )
                 # A cancel that arrived while the model was answering is
                 # still honoured before the answer becomes history or a tool
                 # runs: the person asked to stop, not to stop after the next
@@ -475,6 +486,10 @@ class Loop:
                 "ms": elapsed,
                 "tokens": self.budget.tokens,
                 "tool_calls": self.budget.tool_calls,
+                "prompt_tokens": usage.prompt_tokens,
+                "completion_tokens": usage.completion_tokens,
+                "cache_read_tokens": usage.cache_read_tokens,
+                "cache_write_tokens": usage.cache_write_tokens,
             },
         )
         stop_event = (
@@ -502,6 +517,7 @@ class Loop:
             tokens=self.budget.tokens,
             budget_kind=budget_kind,
             history=[dict(message) for message in history],
+            usage=usage,
         )
         if self.post_turn is not None:
             self.post_turn(result)

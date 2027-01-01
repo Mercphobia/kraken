@@ -766,7 +766,19 @@ class StdioServer:
                 # The status line's "tokens left": the engine says what it spent
                 # and what the ceiling was, and the client only draws it.
                 self.emit(wire.budget("tokens", result.tokens, self._loop.budget.max_tokens))
-            self.emit(wire.turn_end(turn, result.answer, elapsed, reason=result.reason))
+            self.emit(
+                wire.turn_end(
+                    turn,
+                    result.answer,
+                    elapsed,
+                    reason=result.reason,
+                    prompt_tokens=result.usage.prompt_tokens,
+                    completion_tokens=result.usage.completion_tokens,
+                    cache_read_tokens=result.usage.cache_read_tokens,
+                    cache_write_tokens=result.usage.cache_write_tokens,
+                    tool_calls=result.tool_calls,
+                )
+            )
         finally:
             if self._loop is not None:
                 self._loop.delta_sink = None

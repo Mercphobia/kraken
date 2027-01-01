@@ -151,12 +151,15 @@ test("the ink app wraps long transcript lines to the view width", async (t: Test
 
 const PI_INFO = {
   cwd: "/home/u/proj",
+  branch: "main",
   version: "0.4.0",
   session: "s1",
   model: "deepseek-v4.1",
   approval: "ask",
   isolation: "none",
   tokensLeft: 1200,
+  tokensLimit: null as number | null,
+  usage: { prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, toolCalls: 0 },
   tainted: false,
 };
 
@@ -368,5 +371,30 @@ test("an attached image preview draws half-block pixels above the editor", async
   const frame = instance.lastFrame() ?? "";
   assert.ok(frame.includes("\u2580\u2580"), JSON.stringify(frame));
   assert.ok(frame.includes("[img] 1 attached"), frame);
+  instance.unmount();
+});
+
+test("the footer shows pi token stats, context percent and the git branch", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const info = {
+    ...PI_INFO,
+    tokensLeft: 8000,
+    tokensLimit: 10000,
+    usage: { prompt: 1200, completion: 340, cacheRead: 5000, cacheWrite: 100, toolCalls: 3 },
+  };
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 110, height: 12, glyphs: UNICODE_GLYPHS, info, lines: [{ text: "x", role: "text" }] }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  assert.ok(frame.includes("(main)"), frame);
+  assert.ok(frame.includes("\u21911.2k"), frame);
+  assert.ok(frame.includes("\u2193340"), frame);
+  assert.ok(frame.includes("R5.0k"), frame);
+  assert.ok(frame.includes("W100"), frame);
+  assert.ok(frame.includes("20.0%/10.0k"), frame);
+  assert.ok(frame.includes("deepseek-v4.1"), frame);
   instance.unmount();
 });

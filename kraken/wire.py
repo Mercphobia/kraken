@@ -95,14 +95,36 @@ def tool_result(call_id: str, ok: bool, text: str, ms: int) -> Event:
     return event("tool.result", call_id=call_id, ok=ok, text=text, ms=ms)
 
 
-def turn_end(turn: str, answer: str, ms: int, reason: str = "stop") -> Event:
+def turn_end(
+    turn: str,
+    answer: str,
+    ms: int,
+    reason: str = "stop",
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+    tool_calls: int = 0,
+) -> Event:
     """`reason` distinguishes a finished turn from a cancelled or failed one.
 
     A client that keeps streamed text would otherwise show a cancelled turn's
     half-sentence as the answer. Old clients ignore the extra field, which is
-    why it is optional on the reading side.
+    why it is optional on the reading side. The usage fields ride along only
+    when there is something to report, so old expectations stay exact.
     """
-    return event("turn.end", turn=turn, answer=answer, ms=ms, reason=reason)
+    fields: dict[str, JSONValue] = {"turn": turn, "answer": answer, "ms": ms, "reason": reason}
+    if prompt_tokens:
+        fields["prompt_tokens"] = prompt_tokens
+    if completion_tokens:
+        fields["completion_tokens"] = completion_tokens
+    if cache_read_tokens:
+        fields["cache_read_tokens"] = cache_read_tokens
+    if cache_write_tokens:
+        fields["cache_write_tokens"] = cache_write_tokens
+    if tool_calls:
+        fields["tool_calls"] = tool_calls
+    return event("turn.end", **fields)
 
 
 def error(where: str, message: str, detail: str = "", fatal: bool = False) -> Event:

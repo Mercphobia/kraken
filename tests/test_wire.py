@@ -172,3 +172,23 @@ def test_an_approval_request_names_the_timeout_the_engine_enforces() -> None:
     assert event.fields["timeout_s"] == 300
     without = wire.approval_request("c1", "write x", "outside_workspace")
     assert "timeout_s" not in without.fields
+
+
+def test_turn_end_reports_usage_only_when_there_is_some() -> None:
+    plain = wire.turn_end("t1", "hi", 5)
+    assert plain.fields == {"turn": "t1", "answer": "hi", "ms": 5, "reason": "stop"}
+    rich = wire.turn_end(
+        "t1",
+        "hi",
+        5,
+        prompt_tokens=10,
+        completion_tokens=3,
+        cache_read_tokens=4,
+        cache_write_tokens=1,
+        tool_calls=2,
+    )
+    assert rich.fields["prompt_tokens"] == 10
+    assert rich.fields["completion_tokens"] == 3
+    assert rich.fields["cache_read_tokens"] == 4
+    assert rich.fields["cache_write_tokens"] == 1
+    assert rich.fields["tool_calls"] == 2

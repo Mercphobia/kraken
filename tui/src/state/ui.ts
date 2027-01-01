@@ -72,6 +72,12 @@ export type UiState = {
   // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
   // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
   scroll: number;
+  // Token usage summed over the session from turn.end events: the pi footer's
+  // up (prompt) / down (completion) / R (cache read) / W (cache write) and
+  // tool call count.
+  usage: { prompt: number; completion: number; cacheRead: number; cacheWrite: number; toolCalls: number };
+  // The token budget ceiling from the last token budget event (0: unknown).
+  tokensLimit: number | null;
   // pi's app.tools.expand: tool output and thinking show a short summary
   // until this is true (Ctrl+O).
   expanded: boolean;
@@ -168,6 +174,8 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     version: "",
     scroll: 0,
     expanded: false,
+    usage: { prompt: 0, completion: 0, cacheRead: 0, cacheWrite: 0, toolCalls: 0 },
+    tokensLimit: null,
     attachments: [],
     question: null,
     busy: false,
@@ -251,7 +259,15 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
     };
   }
   if (event.t === "turn.end") {
-    return { state: { ...state, transcript, busy: false, busySince: null }, send: [] };
+    const add = (value: number | undefined): number => (typeof value === "number" ? value : 0);
+    const usage = {
+      prompt: state.usage.prompt + add(event.prompt_tokens),
+      completion: state.usage.completion + add(event.completion_tokens),
+      cacheRead: state.usage.cacheRead + add(event.cache_read_tokens),
+      cacheWrite: state.usage.cacheWrite + add(event.cache_write_tokens),
+      toolCalls: state.usage.toolCalls + add(event.tool_calls),
+    };
+    return { state: { ...state, transcript, busy: false, busySince: null, usage }, send: [] };
   }
   if (event.t === "question.request") {
     const choices = event.choices !== undefined ? event.choices : [];
@@ -302,7 +318,11 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
       event.kind === "tokens" && typeof event.remaining === "number"
         ? event.remaining
         : state.tokensLeft;
-    return { state: { ...state, transcript, tokensLeft }, send: [] };
+    const tokensLimit =
+      event.kind === "tokens" && typeof event.limit === "number" && event.limit > 0
+        ? event.limit
+        : state.tokensLimit;
+    return { state: { ...state, transcript, tokensLeft, tokensLimit }, send: [] };
   }
   return { state: { ...state, transcript }, send: [] };
 }

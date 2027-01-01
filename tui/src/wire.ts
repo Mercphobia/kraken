@@ -40,7 +40,18 @@ export type WireEvent =
       diff?: string[];
       timeout_s?: number;
     }
-  | { t: "turn.end"; turn: string; answer: string; ms: number; reason?: string }
+  | {
+      t: "turn.end";
+      turn: string;
+      answer: string;
+      ms: number;
+      reason?: string;
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      cache_read_tokens?: number;
+      cache_write_tokens?: number;
+      tool_calls?: number;
+    }
   | { t: "error"; where: string; message: string; detail?: string; fatal: boolean }
   | { t: "budget"; kind: string; count: number; limit: number; remaining?: number }
   | { t: "taint"; on: boolean; tool: string; call_id: string }

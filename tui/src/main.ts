@@ -10,7 +10,7 @@
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -218,6 +218,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
   // Pasted blocks this session folded: the draft shows the placeholder, the
   // submit puts the text back.
   let pastes: PasteSection[] = [];
+  const branch = gitBranch(process.cwd());
   // Renderer: React + Ink is the default (Hermes shape: Ink components over
   // the same pure state). KRAKEN_TUI_RENDERER=frame keeps the built-in cell
   // painter, and a missing ink install falls back to it.
@@ -276,12 +277,15 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         preview,
         info: {
           cwd: process.cwd(),
+          branch: branch,
           version: ui.version,
           session: ui.session,
           model: ui.model,
           approval: ui.approval,
           isolation: ui.isolation,
           tokensLeft: ui.tokensLeft,
+          tokensLimit: ui.tokensLimit,
+          usage: ui.usage,
           tainted: ui.tainted,
         },
       });
@@ -321,6 +325,26 @@ const SPINNER_ASCII = ["|", "/", "-", "\\"];
 function spinnerAt(now: number, fallback: string): string {
   const frames = fallback === "*" ? SPINNER_ASCII : SPINNER_BRAILLE;
   return frames[Math.floor(now / 120) % frames.length];
+}
+
+// The git branch of the workspace (pi puts it in the footer next to the cwd):
+// walk up from the cwd to the first .git/HEAD and read its ref.
+function gitBranch(start: string): string {
+  let dir = start;
+  for (let depth = 0; depth < 12; depth++) {
+    try {
+      const head = readFileSync(join(dir, ".git", "HEAD"), "utf8").trim();
+      const match = /^ref:\s*refs\/heads\/(.+)$/.exec(head);
+      if (match !== null) return match[1];
+      if (/^[0-9a-f]{7,40}$/.test(head)) return head.slice(0, 7);
+      return "";
+    } catch {
+      const parent = dirname(dir);
+      if (parent === dir) return "";
+      dir = parent;
+    }
+  }
+  return "";
 }
 
 // Thumbnail of the first attached image: decoded off the keystroke path and

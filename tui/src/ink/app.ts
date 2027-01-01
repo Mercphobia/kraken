@@ -23,12 +23,15 @@ import type { Role } from "../themes.ts";
 
 export type InkInfo = {
   cwd: string;
+  branch: string;
   version: string;
   session: string;
   model: string;
   approval: string;
   isolation: string;
   tokensLeft: number | null;
+  tokensLimit: number | null;
+  usage: { prompt: number; completion: number; cacheRead: number; cacheWrite: number; toolCalls: number };
   tainted: boolean;
 };
 
@@ -497,6 +500,13 @@ function editorRows(view: InkView, width: number): ReactElement[] {
   return rows;
 }
 
+// pi's formatTokens: 1200 -> 1.2k, 1500000 -> 1.5M.
+export function formatTokens(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(value);
+}
+
 // pi's footer: a dim cwd line (with branch when it is in the cwd string) and
 // a dim stats line with the model right-aligned. Falls back to the frame
 // renderer's status string when the client did not pass info.
@@ -511,12 +521,22 @@ function footerRows(view: InkView, width: number): ReactElement[] {
     if (home !== "" && path.startsWith(home)) return `~${path.slice(home.length)}`;
     return path;
   };
-  const cwdLine =
-    info.session !== "" ? `${shorten(info.cwd)} \u2022 session ${info.session}` : shorten(info.cwd);
+  const where = info.branch !== "" ? `${shorten(info.cwd)} (${info.branch})` : shorten(info.cwd);
+  const cwdLine = info.session !== "" ? `${where} \u2022 session ${info.session}` : where;
   const parts: string[] = [];
+  if (info.usage.prompt > 0) parts.push(`\u2191${formatTokens(info.usage.prompt)}`);
+  if (info.usage.completion > 0) parts.push(`\u2193${formatTokens(info.usage.completion)}`);
+  if (info.usage.cacheRead > 0) parts.push(`R${formatTokens(info.usage.cacheRead)}`);
+  if (info.usage.cacheWrite > 0) parts.push(`W${formatTokens(info.usage.cacheWrite)}`);
+  if (info.tokensLimit !== null && info.tokensLeft !== null && info.tokensLimit > 0) {
+    const used = Math.max(0, info.tokensLimit - info.tokensLeft);
+    const percent = ((used / info.tokensLimit) * 100).toFixed(1);
+    parts.push(`${percent}%/${formatTokens(info.tokensLimit)}`);
+  } else if (info.tokensLeft !== null) {
+    parts.push(`\u2193 ${info.tokensLeft} left`);
+  }
   if (info.approval !== "") parts.push(`approval ${info.approval}`);
   if (info.isolation !== "") parts.push(`isolation ${info.isolation}`);
-  if (info.tokensLeft !== null) parts.push(`\u2193 ${info.tokensLeft} left`);
   if (info.tainted) parts.push("TAINTED");
   const left = parts.join(" \u00b7 ");
   const model = info.model !== "" ? info.model : "no model";

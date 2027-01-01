@@ -297,9 +297,17 @@ def test_usage_is_accumulated_across_iterations(tmp_path: Path) -> None:
         ),
         Reply(text="done", usage=Usage(prompt_tokens=20, completion_tokens=7)),
     ]
-    loop, _journal, _provider, _executed = make_loop(tmp_path, script)
+    loop, _journal, provider, _executed = make_loop(tmp_path, script)
     result = loop.run("hi")
     assert result.tokens == 42
+    # The usage split rides on the result and the journal's turn.end.
+    assert result.usage.prompt_tokens == 30
+    assert result.usage.completion_tokens == 12
+    end = next(
+        record for record in loop.journal.read_all() if record.kind == "turn.end"
+    )
+    assert end.payload["prompt_tokens"] == 30
+    assert end.payload["completion_tokens"] == 12
 
 
 def test_wall_clock_budget_is_measured_from_the_clock(tmp_path: Path) -> None:

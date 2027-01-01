@@ -41,6 +41,14 @@ function record(value: unknown): GatewayPayload {
   return {};
 }
 
+type WireTurnEndNumbers = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  tool_calls: number;
+};
+
 // Pure: one gateway notification (name, payload) -> the wire event the
 // transcript reducer knows, or null for a notification this client ignores.
 export function wireEventFromGateway(name: string, payload: GatewayPayload): WireEvent | null {
@@ -93,12 +101,24 @@ export function wireEventFromGateway(name: string, payload: GatewayPayload): Wir
       };
     case "message.complete": {
       const reason = payload.reason;
+      const numbers: Array<keyof WireTurnEndNumbers> = [
+        "prompt_tokens",
+        "completion_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "tool_calls",
+      ];
+      const usage: Partial<WireTurnEndNumbers> = {};
+      for (const name of numbers) {
+        if (typeof payload[name] === "number") usage[name] = payload[name] as number;
+      }
       return {
         t: "turn.end",
         turn: text(payload.turn),
         answer: text(payload.answer),
         ms: count(payload.ms),
         ...(typeof reason === "string" ? { reason } : {}),
+        ...usage,
       };
     }
     case "question.request": {
