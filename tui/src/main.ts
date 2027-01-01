@@ -25,6 +25,7 @@ import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels
 import { renderDock } from "./dock.ts";
 import { renderQuestion } from "./question.ts";
 import { zoneEnd, zoneStart } from "./osc.ts";
+import { loadPreview, type PreviewRows } from "./img.ts";
 import type { InkView } from "./ink/app.ts";
 import { inkRendererWanted } from "./renderer.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
@@ -272,6 +273,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         caps,
         expanded: ui.expanded,
         attachments: ui.attachments,
+        preview,
         info: {
           cwd: process.cwd(),
           version: ui.version,
@@ -321,9 +323,26 @@ function spinnerAt(now: number, fallback: string): string {
   return frames[Math.floor(now / 120) % frames.length];
 }
 
-const dispatch = (event: UiEvent | WireEvent) => {
+// Thumbnail of the first attached image: decoded off the keystroke path and
+// rebuilt only when the attachment list changes.
+let previewFor: string | null = null;
+let preview: PreviewRows | null = null;
+const refreshPreview = () => {
+    const first = ui.attachments[0] ?? null;
+    if (first === previewFor) return;
+    previewFor = first;
+    preview = null;
+    if (first === null) return;
+    void loadPreview(first).then((rows) => {
+      if (previewFor !== first) return;
+      preview = rows;
+      render();
+    });
+  };
+  const dispatch = (event: UiEvent | WireEvent) => {
     const next = reduce(ui, event);
     ui = next.state;
+    refreshPreview();
     for (const request of next.send) {
       // OSC 133: A opens the prompt zone when a prompt goes out; B+C close
       // it when the turn ends (see osc.ts).

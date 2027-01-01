@@ -18,6 +18,7 @@ import { fitFramed, wrapped, type FrameInput } from "../frame.ts";
 import type { Line } from "../message.ts";
 import type { Caps } from "../platform.ts";
 import { highlightLine } from "../syntax.ts";
+import type { PreviewRows } from "../img.ts";
 import type { Role } from "../themes.ts";
 
 export type InkInfo = {
@@ -40,6 +41,8 @@ export type InkView = FrameInput & {
   expanded?: boolean;
   // /image paths waiting to ride the next prompt.
   attachments?: string[];
+  // Half-block thumbnail of the first attachment (null: none or undecodable).
+  preview?: PreviewRows | null;
 };
 
 type TextProps = ComponentProps<typeof Text>;
@@ -570,8 +573,32 @@ export function App({ view }: { view: InkView }): ReactElement {
           h(Text, { color: PI.dim }, `${attachments.join(", ")} \u00b7 /image clears`),
         )
       : null;
+  // Thumbnail: each half-block cell carries a top pixel colour and a bottom
+  // background colour, drawn one Text per cell inside a row Text.
+  const preview = view.preview ?? null;
+  const previewRows: ReactElement[] =
+    preview === null
+      ? []
+      : preview.map((row, index) =>
+          h(
+            Text,
+            { key: `pv${index}`, wrap: "truncate-end" },
+            " ",
+            ...row.map((cell, at) =>
+              h(
+                Text,
+                { key: `pv${index}-${at}`, color: cell.fg, backgroundColor: cell.bg },
+                cell.ch,
+              ),
+            ),
+          ),
+        );
   const fixedRows =
-    editor.length + footer.length + loaderRows.length + (attachRow !== null ? 1 : 0);
+    editor.length +
+    footer.length +
+    loaderRows.length +
+    previewRows.length +
+    (attachRow !== null ? 1 : 0);
   const available = Math.max(1, height - fixedRows);
   const dockWanted = dockLines.length > 0;
   // A bordered dock needs 3 rows (border, content, border) and the transcript
@@ -698,6 +725,7 @@ export function App({ view }: { view: InkView }): ReactElement {
   const children: ReactElement[] = [
     ...body,
     ...loaderRows,
+    ...previewRows,
     ...(attachRow !== null ? [attachRow] : []),
     h(Box, { key: "editor", flexDirection: "column" }, ...editor),
     ...footer,

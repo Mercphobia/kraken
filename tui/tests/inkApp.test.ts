@@ -345,3 +345,28 @@ test("attached images show above the editor until sent", async (t: TestContext) 
   assert.ok(frame.includes("/image clears"), frame);
   instance.unmount();
 });
+test("an attached image preview draws half-block pixels above the editor", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 14,
+        glyphs: UNICODE_GLYPHS,
+        info: PI_INFO,
+        attachments: ["shot.png"],
+        preview: [
+          [
+            { ch: "\u2580", fg: "#ff0000", bg: "#0000ff" },
+            { ch: "\u2580", fg: "#00ff00", bg: "#000000" },
+          ],
+        ],
+      }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  assert.ok(frame.includes("\u2580\u2580"), JSON.stringify(frame));
+  assert.ok(frame.includes("[img] 1 attached"), frame);
+  instance.unmount();
+});
