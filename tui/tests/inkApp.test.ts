@@ -307,3 +307,27 @@ test("diff rows pick pi toolDiff colours", async (t: TestContext) => {
   assert.equal(diffRowColor("@@ hunk @@"), "#f0c674");
   assert.equal(diffRowColor(" context"), "#808080");
 });
+
+test("ctrl+o expands the header hints into the full startup list", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const headerView = (expanded: boolean) =>
+    view({
+      width: 70,
+      height: 18,
+      glyphs: UNICODE_GLYPHS,
+      info: PI_INFO,
+      expanded,
+      lines: [{ text: "kraken v0.4.0", role: "title", hero: true }],
+    });
+  const compact = ink.render(ink.createElement(ink.App, { view: headerView(false) }));
+  const compactFrame = compact.lastFrame() ?? "";
+  assert.ok(compactFrame.includes("ctrl+o to show full startup help"), compactFrame);
+  compact.unmount();
+
+  const full = ink.render(ink.createElement(ink.App, { view: headerView(true) }));
+  const fullFrame = full.lastFrame() ?? "";
+  assert.ok(fullFrame.includes("ctrl+r sessions"), fullFrame);
+  assert.ok(fullFrame.includes("shift+tab approval mode"), fullFrame);
+  full.unmount();
+});

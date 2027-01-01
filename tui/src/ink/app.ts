@@ -361,40 +361,76 @@ function transcriptChunks(view: InkView, width: number, unicode: boolean): Chunk
   return chunks;
 }
 
-// pi's built-in header, branded kraken: name + version, a compact hint line
-// with middots, the "press ... for every key" line and the onboarding line.
+// pi's built-in header, branded kraken: name + version, a compact hint
+// line with middots, the "press ctrl+o for help" line and the onboarding
+// line. Ctrl+O (pi's ExpandableText) swaps the compact hints for the full
+// instruction list.
+const FULL_HINTS = [
+  "ctrl+c interrupt",
+  "ctrl+d exit (empty draft)",
+  "ctrl+o fold/unfold tools",
+  "ctrl+p keys",
+  "ctrl+r sessions",
+  "ctrl+m memory",
+  "ctrl+i identity",
+  "ctrl+t tasks",
+  "ctrl+g agents",
+  "shift+tab approval mode",
+  "/ commands",
+  "@ files",
+  "! bash",
+  "esc cancel",
+];
+
 function headerRows(view: InkView, unicode: boolean, width: number): ReactElement[] {
   const info = view.info;
   const version = info !== undefined && info.version !== "" ? ` v${info.version}` : "";
   const sep = unicode ? " \u00b7 " : " | ";
-  const hints = [
-    "/ commands",
-    "@ files",
-    "! bash",
-    "ctrl+o expand",
-    "ctrl+p keys",
-    "esc cancels",
-  ].join(sep);
-  return [
+  const expanded = view.expanded === true;
+  const hints = (
+    expanded
+      ? FULL_HINTS
+      : ["/ commands", "@ files", "! bash", "ctrl+o expand", "ctrl+p keys", "esc cancels"]
+  ).join(sep);
+  const rows: ReactElement[] = [
     h(
       Text,
       { key: "h0", wrap: "truncate-end" },
       h(Text, { bold: true, color: PI.accent }, "kraken"),
       h(Text, { color: PI.dim }, version),
     ),
-    h(Text, { key: "h1", wrap: "truncate-end", color: PI.muted }, hints),
-    h(
-      Text,
-      { key: "h2", wrap: "truncate-end", color: PI.dim },
-      "Press ctrl+p to show every key and loaded resources.",
-    ),
-    h(Text, { key: "h3" }, " "),
+  ];
+  if (expanded) {
+    // One hint per line when the terminal is narrow enough to read them all.
+    for (const [index, hint] of FULL_HINTS.entries()) {
+      rows.push(
+        h(
+          Text,
+          { key: `hint-${index}`, wrap: "truncate-end", color: PI.muted },
+          ` ${hint}`,
+        ),
+      );
+    }
+  } else {
+    rows.push(h(Text, { key: "h1", wrap: "truncate-end", color: PI.muted }, hints));
+    rows.push(
+      h(
+        Text,
+        { key: "h2", wrap: "truncate-end", color: PI.dim },
+        "Press ctrl+o to show full startup help and loaded resources.",
+      ),
+    );
+  }
+  rows.push(h(Text, { key: "h3" }, " "));
+  rows.push(
     h(
       Text,
       { key: "h4", wrap: "truncate-end", color: PI.dim },
-      `Kraken can explain its own features and look up its docs.${width > 0 ? "" : ""}`,
+      "Kraken can explain its own features and look up its docs. Ask it how to use or extend Kraken.",
     ),
-  ];
+  );
+  void width;
+  return rows;
 }
 
 // pi's editor: a rule above and below, no side borders, one column of
