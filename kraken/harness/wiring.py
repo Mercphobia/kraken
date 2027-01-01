@@ -53,6 +53,7 @@ class _FinishArguments(TypedDict):
     timeout_s: int
     home: Path | None
     delegate_fn: Callable[[str], str] | None
+    ask_fn: Callable[..., str | None] | None
     taint_state: taint.TaintState | None
     taint_enabled: bool
 
@@ -162,6 +163,9 @@ class AuditedTools:
         # executes through this same callable, so neither can be built
         # fully before the other exists.
         self.delegator: Callable[[str], str] | None = None
+        # The asker answers the clarify tool (question -> answer). Set after
+        # construction like the delegator: the wire server owns it.
+        self.asker: Callable[..., str | None] | None = None
         self.executed: list[Executed] = []
         if isolation != "none":
             from kraken.harness import isolation as isolation_mod
@@ -225,6 +229,7 @@ class AuditedTools:
             timeout_s=self.timeout_s,
             home=self.home,
             delegate_fn=self.delegator,
+            ask_fn=self.asker,
             binary=self.binary,
             prefix=self.prefix,
             cwd=self.workspace,
@@ -341,6 +346,7 @@ class AuditedTools:
             "timeout_s": self.timeout_s,
             "home": self.home,
             "delegate_fn": self.delegator,
+            "ask_fn": self.asker,
             "taint_state": self.taint_state,
             "taint_enabled": self.taint_enabled,
         }

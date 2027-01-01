@@ -579,7 +579,26 @@ def run_python_tool(
     home: Path,
     delegate_fn: Callable[..., str] | None = None,
     cwd: Path | None = None,
+    ask_fn: Callable[..., str | None] | None = None,
 ) -> ToolResult:
+    if name == "clarify":
+        if ask_fn is None:
+            raise ToolNotWired(
+                "clarify: no asker is wired into this engine; "
+                "questions run through the wire server, not the tool adapter"
+            )
+        question = str(arguments.get("question", "")).strip()
+        if question == "":
+            return fail(name, ValueError("clarify: question is required"))
+        raw_choices = arguments.get("choices")
+        choices = (
+            [str(item) for item in raw_choices if isinstance(item, str)]
+            if isinstance(raw_choices, list)
+            else []
+        )
+        secret = arguments.get("secret") is True
+        answer = ask_fn(question, choices=choices, secret=secret)
+        return ok(answer if answer else "(the person gave no answer)")
     if name == "delegate":
         if delegate_fn is None:
             raise ToolNotWired(

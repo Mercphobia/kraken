@@ -332,6 +332,27 @@ test("the dock moves between four choices and picks one with its intent", () => 
   ]);
 });
 
+test("a question.request opens the question bar and the answer sends it back", () => {
+  let state = reduce(createUiState(), {
+    t: "question.request",
+    id: "q1",
+    question: "Which env?",
+    choices: ["dev", "prod"],
+    secret: false,
+  }).state;
+  assert.deepEqual(state.question, {
+    id: "q1",
+    question: "Which env?",
+    choices: ["dev", "prod"],
+    secret: false,
+  });
+  const outcome = reduce(state, { t: "ui.question-answer", text: "prod" });
+  assert.equal(outcome.state.question, null);
+  assert.deepEqual(outcome.send, [{ t: "question", id: "q1", answer: "prod" }]);
+  const empty = reduce(createUiState(), { t: "ui.question-answer", text: "x" });
+  assert.deepEqual(empty.send, [], "no question open means nothing is sent");
+});
+
 test("ui.scroll moves the view back and clamps at the tail", () => {
   let state = reduce(createUiState(), { t: "ui.scroll", delta: -1 }).state;
   assert.equal(state.scroll, 8);

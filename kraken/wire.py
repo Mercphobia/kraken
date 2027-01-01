@@ -155,6 +155,27 @@ def approval_request(
     return event("approval.request", **fields)
 
 
+def question_request(
+    qid: str,
+    question: str,
+    choices: Sequence[str] = (),
+    secret: bool = False,
+    timeout_s: int = 0,
+) -> Event:
+    """A tool wants an answer from the person (the clarify tool). The client
+    answers with a `question` request carrying the same id."""
+    fields: dict[str, JSONValue] = {
+        "id": qid,
+        "question": question,
+        "secret": secret,
+    }
+    if choices:
+        fields["choices"] = list(choices)
+    if timeout_s > 0:
+        fields["timeout_s"] = timeout_s
+    return event("question.request", **fields)
+
+
 def taint(on: bool, tool: str = "", call_id: str = "") -> Event:
     """The session's taint flag changed. `on` false is the user's untaint."""
     return event("taint", on=on, tool=tool, call_id=call_id)
@@ -169,7 +190,7 @@ def slash_result(ok: bool, code: int, stdout: str = "", stderr: str = "") -> Eve
     return event("slash.result", ok=ok, code=code, stdout=stdout, stderr=stderr)
 
 
-CLIENT_KINDS = frozenset({"prompt", "slash", "approval", "cancel", "shutdown"})
+CLIENT_KINDS = frozenset({"prompt", "slash", "approval", "question", "cancel", "shutdown"})
 
 
 @dataclass(frozen=True)

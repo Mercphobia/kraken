@@ -356,6 +356,21 @@ RECALL_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
+CLARIFY_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "question": {"type": "string", "description": "The question for the person"},
+        "choices": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Optional choices; empty asks for free text",
+        },
+        "secret": {"type": "boolean", "description": "Mask the typed answer"},
+    },
+    "required": ["question"],
+    "additionalProperties": False,
+}
+
 DELEGATE_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {
@@ -759,6 +774,16 @@ CATALOG: tuple[ToolSpec, ...] = (
         risk="read",
         reversible=True,
         schema=RECALL_SCHEMA,
+        impl="python",
+        tags=("tier3",),
+    ),
+    ToolSpec(
+        name="clarify",
+        description="Ask the person a question and wait for the answer.",
+        effects=frozenset({"read"}),
+        risk="read",
+        reversible=True,
+        schema=CLARIFY_SCHEMA,
         impl="python",
         tags=("tier3",),
     ),

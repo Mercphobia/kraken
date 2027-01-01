@@ -24,6 +24,14 @@ export type WireEvent =
   | { t: "tool.call"; call_id: string; name: string; summary: string; risk: string }
   | { t: "tool.result"; call_id: string; ok: boolean; text: string; ms: number }
   | {
+      t: "question.request";
+      id: string;
+      question: string;
+      choices?: string[];
+      secret?: boolean;
+      timeout_s?: number;
+    }
+  | {
       t: "approval.request";
       call_id: string;
       summary: string;
@@ -42,6 +50,7 @@ export type WireRequest =
   | { t: "prompt"; text: string }
   | { t: "slash"; command: string; args: string }
   | { t: "approval"; intent: "approve" | "deny" | "session" | "always"; call_id: string }
+  | { t: "question"; id: string; answer: string }
   | { t: "cancel" }
   | { t: "shutdown" };
 
@@ -96,6 +105,19 @@ export function parseEvent(line: string): WireEvent | null {
         hasNumbers(parsed, ["ms"])
         ? (parsed as WireEvent)
         : null;
+    case "question.request": {
+      if (!hasStrings(parsed, ["id", "question"])) return null;
+      const choices = parsed.choices;
+      if (
+        choices !== undefined &&
+        !(Array.isArray(choices) && choices.every((item) => typeof item === "string"))
+      ) {
+        return null;
+      }
+      if (parsed.secret !== undefined && typeof parsed.secret !== "boolean") return null;
+      if (parsed.timeout_s !== undefined && typeof parsed.timeout_s !== "number") return null;
+      return parsed as WireEvent;
+    }
     case "approval.request": {
       if (!hasStrings(parsed, ["call_id", "summary", "reason"])) return null;
       const diff = parsed.diff;

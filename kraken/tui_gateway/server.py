@@ -148,6 +148,8 @@ class Gateway:
         self._ready_waiters: list[queue.Queue[dict[str, object]]] = []
         # server request id -> approval call_id (for the client's response)
         self._approvals: dict[str, str] = {}
+        # server request id -> question id (clarify, answered by the client)
+        self._questions: dict[str, str] = {}
         self._next_request = 0
         self._closed = False
         self._started = False
@@ -205,6 +207,15 @@ class Gateway:
                 return
             waiter.put(event)
             return
+        if kind == "question.request":
+            # A tool question becomes a server->client request; the client
+            # answers with {answer} and the engine keeps waiting on its inbox.
+            self._next_request += 1
+            rid = f"srv-{self._next_request}"
+            qid = event.get("id")
+            self._questions[rid] = qid if isinstance(qid, str) else ""
+            self._write({"id": rid, "method": "clarify", "params": _without_t(event)})
+            return
         if kind == "approval.request":
             # A blocking prompt becomes a server->client request the client
             # answers by id; the engine keeps waiting on its own inbox.
@@ -243,16 +254,24 @@ class Gateway:
 
     def _on_client_response(self, message: dict[str, object]) -> None:
         rid = str(message.get("id") or "")
-        call_id = self._approvals.pop(rid, None)
-        if call_id is None:
-            return
         result = message.get("result")
-        intent = "deny"
-        if isinstance(result, dict):
-            raw = result.get("intent")
-            if isinstance(raw, str) and raw in ("approve", "deny", "session", "always"):
-                intent = raw
-        self._feed({"t": "approval", "call_id": call_id, "intent": intent})
+        call_id = self._approvals.pop(rid, None)
+        if call_id is not None:
+            intent = "deny"
+            if isinstance(result, dict):
+                raw = result.get("intent")
+                if isinstance(raw, str) and raw in ("approve", "deny", "session", "always"):
+                    intent = raw
+            self._feed({"t": "approval", "call_id": call_id, "intent": intent})
+            return
+        qid = self._questions.pop(rid, None)
+        if qid is not None:
+            answer = ""
+            if isinstance(result, dict):
+                raw_answer = result.get("answer")
+                if isinstance(raw_answer, str):
+                    answer = raw_answer
+            self._feed({"t": "question", "id": qid, "answer": answer})
 
     def _run_slash(self, command: str, command_args: str) -> dict[str, object]:
         """Run one slash through the engine and return its answer. The wire

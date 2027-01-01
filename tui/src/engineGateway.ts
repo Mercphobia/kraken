@@ -101,6 +101,19 @@ export function wireEventFromGateway(name: string, payload: GatewayPayload): Wir
         ...(typeof reason === "string" ? { reason } : {}),
       };
     }
+    case "question.request": {
+      const choices = Array.isArray(payload.choices)
+        ? payload.choices.filter((item): item is string => typeof item === "string")
+        : [];
+      return {
+        t: "question.request",
+        id: text(payload.id),
+        question: text(payload.question),
+        ...(choices.length > 0 ? { choices } : {}),
+        ...(typeof payload.secret === "boolean" ? { secret: payload.secret } : {}),
+        ...(typeof payload.timeout_s === "number" ? { timeout_s: payload.timeout_s } : {}),
+      };
+    }
     case "approval.request": {
       const diff = Array.isArray(payload.diff)
         ? payload.diff.filter((line): line is string => typeof line === "string")
@@ -172,6 +185,8 @@ export function gatewayEngine(
   const errorCbs: Array<(error: Error) => void> = [];
   // approval call_id -> resolver of the server->client request waiting on it
   const approvalResolvers = new Map<string, (result: unknown) => void>();
+  // question id -> resolver of the clarify server request waiting on it
+  const questionResolvers = new Map<string, (result: unknown) => void>();
   let transport: GatewayTransport | null = null;
   let finished = false;
   let lastSeq = 0;
@@ -229,6 +244,17 @@ export function gatewayEngine(
     const options: GatewayOptions = {
       onEvent: emitNotification,
       onRequest: (_id, method, params) => {
+        if (method === "clarify") {
+          const qid = text(params.id);
+          const event = wireEventFromGateway("question.request", params);
+          if (event === null || qid === "") {
+            throw new Error("gateway: clarify without a question id");
+          }
+          return new Promise((resolve) => {
+            questionResolvers.set(qid, resolve);
+            emit(event);
+          });
+        }
         if (method !== "approval") {
           throw new Error(`gateway: unknown request ${method}`);
         }
@@ -291,6 +317,12 @@ export function gatewayEngine(
         const resolve = approvalResolvers.get(request.call_id);
         approvalResolvers.delete(request.call_id);
         if (resolve !== undefined) resolve({ intent: request.intent });
+        return;
+      }
+      if (request.t === "question") {
+        const resolve = questionResolvers.get(request.id);
+        questionResolvers.delete(request.id);
+        if (resolve !== undefined) resolve({ answer: request.answer });
         return;
       }
       if (request.t === "cancel") {

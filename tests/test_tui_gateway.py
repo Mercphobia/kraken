@@ -205,6 +205,42 @@ def test_gateway_catalog_includes_installed_skills(tmp_path: Path) -> None:
     assert ["skill:demo", "Does demo things"] in catalog["result"]["pairs"]
 
 
+def test_gateway_turns_a_clarify_question_into_a_server_request(tmp_path: Path) -> None:
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c9",
+                    name="clarify",
+                    arguments={"question": "Which env?", "choices": ["dev", "prod"]},
+                )
+            ],
+        ),
+        Reply(text="done"),
+    ]
+    gateway, out = _gateway(tmp_path, script)
+    inbox: "queue.Queue[str | None]" = queue.Queue()
+    thread = threading.Thread(target=gateway.serve, args=(_iter_lines(inbox),), daemon=True)
+    thread.start()
+    inbox.put(json.dumps({"id": "1", "method": "prompt.send", "params": {"text": "deploy"}}))
+    request = _wait_for(out, lambda message: message.get("method") == "clarify")
+    params = request.get("params")
+    assert isinstance(params, dict)
+    assert params["question"] == "Which env?"
+    assert params["choices"] == ["dev", "prod"]
+    inbox.put(json.dumps({"id": request["id"], "result": {"answer": "prod"}}))
+    completed = _wait_for(out, lambda message: message.get("event") == "message.complete")
+    assert completed["payload"]["reason"] in ("stop", "budget")
+    tools = [
+        message for message in _messages(out) if message.get("event") == "tool.complete"
+    ]
+    assert tools and "prod" in str(tools[0]["payload"]["text"])
+    inbox.put(json.dumps({"id": "2", "method": "shutdown"}))
+    inbox.put(None)
+    thread.join(timeout=10)
+
+
 def test_gateway_refuses_unknown_methods_and_bad_params(tmp_path: Path) -> None:
     gateway, out = _gateway(tmp_path)
     lines = [

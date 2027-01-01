@@ -70,6 +70,9 @@ export type UiState = {
   // Rows scrolled back from the transcript tail (PageUp/PageDown, Shift+
   // Up/Down). 0 follows the tail; reset by scrolling back to the bottom.
   scroll: number;
+  // An open question from the clarify tool: the dock shows it and the
+  // editor's next submit answers it instead of sending a prompt.
+  question: { id: string; question: string; choices: string[]; secret: boolean } | null;
   // A turn is running: the frame draws a working line and Escape cancels.
   busy: boolean;
   // When the running turn started, on the reducer's clock -- the working
@@ -109,6 +112,7 @@ export type UiEvent =
   | { t: "ui.dock-move"; delta: number }
   | { t: "ui.dock-pick"; intent: "approve" | "deny" | "session" | "always" }
   | { t: "ui.queued"; text: string }
+  | { t: "ui.question-answer"; text: string }
   | { t: "ui.scroll"; delta: number }
   | { t: "ui.tick"; now: number };
 
@@ -151,6 +155,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     session: "",
     model: "",
     scroll: 0,
+    question: null,
     busy: false,
     busySince: null,
     glyphs,
@@ -175,6 +180,7 @@ const WIRE_KINDS = new Set([
   "taint",
   "slash.result",
   "session.switched",
+  "question.request",
 ]);
 
 function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
@@ -232,6 +238,22 @@ function reduceWire(state: UiState, event: WireEvent): ReduceOutcome {
   }
   if (event.t === "turn.end") {
     return { state: { ...state, transcript, busy: false, busySince: null }, send: [] };
+  }
+  if (event.t === "question.request") {
+    const choices = event.choices !== undefined ? event.choices : [];
+    return {
+      state: {
+        ...state,
+        transcript,
+        question: {
+          id: event.id,
+          question: event.question,
+          choices,
+          secret: event.secret === true,
+        },
+      },
+      send: [],
+    };
   }
   if (event.t === "session.switched") {
     return {
@@ -446,6 +468,15 @@ export function reduce(
         };
       }
       return { state, send: [] };
+    }
+    case "ui.question-answer": {
+      if (state.question === null) return { state, send: [] };
+      const { text } = event as Extract<UiEvent, { t: "ui.question-answer" }>;
+      const question = state.question;
+      return {
+        state: { ...state, question: null },
+        send: [{ t: "question", id: question.id, answer: text }],
+      };
     }
     case "ui.scroll": {
       const { delta } = event as Extract<UiEvent, { t: "ui.scroll" }>;

@@ -133,6 +133,7 @@ def finish_tool(
     timeout_s: int = 120,
     home: Path | None = None,
     delegate_fn=None,  # Callable[[str], str] | None, forwarded to the tool runner
+    ask_fn=None,  # Callable[..., str | None] | None, forwarded to the tool runner
     env: dict[str, str] | None = None,
     taint_state: taint.TaintState | None = None,
     taint_enabled: bool = True,
@@ -177,6 +178,7 @@ def finish_tool(
             timeout_s=timeout_s,
             home=home,
             delegate_fn=delegate_fn,
+            ask_fn=ask_fn,
             env=env,
             prefix=prefix,
             cwd=cwd,
@@ -212,6 +214,7 @@ def execute_tool(
     inside_workspace: bool = True,
     home: Path | None = None,
     delegate_fn=None,  # Callable[[str], str] | None, forwarded to the tool runner
+    ask_fn=None,  # Callable[..., str | None] | None, forwarded to the tool runner
     guard: Callable[[Call], str | None] | None = None,
     env: dict[str, str] | None = None,
     allow: tuple[str, ...] = (),
@@ -249,6 +252,7 @@ def execute_tool(
         timeout_s=timeout_s,
         home=home,
         delegate_fn=delegate_fn,
+        ask_fn=ask_fn,
         env=env,
         taint_state=taint_state,
         taint_enabled=taint_enabled,

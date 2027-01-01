@@ -220,6 +220,7 @@ def build_loop(
     env: dict[str, str] | None = None,
     session=None,
     fallbacks=None,
+    asker=None,
 ) -> tuple[Loop, Journal]:
     """Wire one loop for a single prompt. Every detail is injected.
 
@@ -381,6 +382,9 @@ def build_loop(
     wire_tools += [spec.wire() for spec in mcp_specs.values()]
     window_tokens = _limit(config, "context.window_tokens", DEFAULT_WINDOW)
     retries = _limit(config, "provider.retries", 0)
+    # The asker answers the clarify tool: the wire server owns the question,
+    # the tool only waits on it.
+    tools.asker = asker
     # The delegator executes through the same audited tool path the loop
     # uses, so a delegated turn's tool calls are journaled like any other.
     tools.delegator = Delegator(

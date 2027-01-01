@@ -23,6 +23,7 @@ import { createUiState, reduce, withEditor, type UiEvent } from "./state/ui.ts";
 import { parseKey, routeKey, splitKeys } from "./input/keymap.ts";
 import { renderCommands, renderFiles, renderModels, renderPanel } from "./panels.ts";
 import { renderDock } from "./dock.ts";
+import { renderQuestion } from "./question.ts";
 import { expandPastes, foldPaste, looksLikePaste, type PasteSection } from "./paste.ts";
 import { gatewayEngine } from "./engineGateway.ts";
 import { hasInterpolation, interpolateShell } from "./interp.ts";
@@ -230,7 +231,12 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
               : ui.overlay !== null
                 ? renderPanel(ui.panels[ui.overlay])
                 : undefined,
-      dockLines: ui.dock !== null ? renderDock(ui.dock, glyphs) : undefined,
+      dockLines:
+        ui.dock !== null
+          ? renderDock(ui.dock, glyphs)
+          : ui.question !== null
+            ? renderQuestion(ui.question, glyphs)
+            : undefined,
       status: statusLine(ui, glyphs.sep, caps.width),
       prompt: glyphs.prompt,
       streaming: ui.transcript.streaming,
@@ -361,6 +367,12 @@ const dispatch = (event: UiEvent | WireEvent) => {
               const edited = applyKey(ui.editor, action.raw);
               ui = withEditor(ui, edited.state);
               if (edited.submitted !== null) {
+                // While a clarify question is open the editor is its answer
+                // box: the submit answers the question, not a new prompt.
+                if (ui.question !== null) {
+                  dispatch({ t: "ui.question-answer", text: edited.submitted });
+                  return;
+                }
                 const expanded = expandPastes(edited.submitted, pastes);
                 const submitted =
                   hasInterpolation(expanded) &&

@@ -224,3 +224,26 @@ test("after the recovery budget is spent the close reaches the client", async ()
   assert.equal(fake.clients.length, 3, "no respawn past the budget");
   assert.deepEqual(closes, [3]);
 });
+test("a clarify request emits a question event and the answer resolves it", async () => {
+  const fake = fakeGateway();
+  const engine = gatewayEngine(["kraken", "gateway"], fake.make);
+  const events: WireEvent[] = [];
+  engine.onEvent((event) => events.push(event));
+  const options = fake.options();
+  assert.ok(options !== null);
+  const pending = options.onRequest("srv-7", "clarify", {
+    id: "q1",
+    question: "Which env?",
+    choices: ["dev", "prod"],
+  });
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0], {
+    t: "question.request",
+    id: "q1",
+    question: "Which env?",
+    choices: ["dev", "prod"],
+  });
+  engine.send({ t: "question", id: "q1", answer: "prod" });
+  assert.deepEqual(await pending, { answer: "prod" });
+});
+

@@ -125,6 +125,19 @@ test("reasoning deltas stream into a thinking block above the answer", () => {
   assert.ok(at < texts.indexOf("final"), "thinking sits above the answer");
 });
 
+test("a question.request logs the question and its choices", () => {
+  const t = applyEvent(createTranscript(), {
+    t: "question.request",
+    id: "q1",
+    question: "Which env?",
+    choices: ["dev", "prod"],
+  });
+  const line = t.lines.find((entry) => entry.text.includes("Which env?"));
+  assert.ok(line !== undefined, t.lines.map((entry) => entry.text).join("|"));
+  assert.equal(line.role, "dim");
+  assert.ok(line.text.includes("dev / prod"), line.text);
+});
+
 test("a cleared session.switched resets the transcript", () => {
   let t = createTranscript();
   t = applyEvent(t, { t: "turn.start", turn: "t1", prompt: "q" });

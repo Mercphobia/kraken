@@ -199,6 +199,7 @@ class StdioServer:
         # The two modes `ready` carries for the status line (docs/08).
         self._approval_mode = "ask"
         self._isolation = "none"
+        self._question_seq = 0
         # Approvals answered "session" (or "always"): the exact call signature
         # this server answers itself for the rest of the session.
         self._session_allows: set[str] = set()
@@ -251,6 +252,7 @@ class StdioServer:
                 env=dict(os.environ),
                 session=self._session,
                 fallbacks=fallbacks,
+                asker=self._question,
             )
         except Exception as error:  # noqa: BLE001 - reported, never swallowed
             # A broken identity, config or session journal blocks the turn; it
@@ -313,6 +315,7 @@ class StdioServer:
             env=dict(os.environ),
             session=session,
             fallbacks=fallbacks,
+            asker=self._question,
         )
         self.session = session.id
         self._session = session
@@ -467,6 +470,80 @@ class StdioServer:
             return
         if self._loop is not None:
             setattr(self._loop.execute, "allow", (*current, cmd))
+
+    def _question(
+        self,
+        question: str,
+        choices: list[str] | None = None,
+        secret: bool = False,
+    ) -> str | None:
+        """Ask the client one question and wait for its answer (the clarify
+        tool). EOF, shutdown, cancel or the timeout is `None`: no answer, not
+        an empty one."""
+        if not self._serving:
+            return None
+        self._question_seq += 1
+        qid = f"q{self._question_seq}"
+        with self._state_lock:
+            self._approval_pending = True
+        try:
+            if self._cancel.is_set():
+                return None
+            self.emit(
+                wire.question_request(
+                    qid,
+                    question,
+                    list(choices or []),
+                    secret,
+                    timeout_s=int(self._approval_timeout()),
+                )
+            )
+            deadline = time.monotonic() + self._approval_timeout()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                try:
+                    item = self._inbox.get(timeout=remaining)
+                except queue.Empty:
+                    return None
+                if item is _EOF:
+                    self._inbox.put(_EOF)
+                    return None
+                if item is _CANCEL:
+                    return None
+                if self.stopped:
+                    return None
+                if not isinstance(item, wire.Request):
+                    continue
+                if item.t == "shutdown":
+                    self.stopped = True
+                    return None
+                if item.t == "cancel":
+                    self._cancel.set()
+                    return None
+                if item.t == "question":
+                    if item.fields.get("id") != qid:
+                        self.emit(
+                            wire.error(
+                                "harness",
+                                "question answer does not match the pending question",
+                                f"pending id={qid}",
+                            )
+                        )
+                        continue
+                    answer = item.fields.get("answer")
+                    return answer if isinstance(answer, str) else ""
+                self.emit(
+                    wire.error(
+                        "harness",
+                        "a question is pending",
+                        f"answer id={qid} before sending {item.t}",
+                    )
+                )
+        finally:
+            with self._state_lock:
+                self._approval_pending = False
 
     def _pump(self, lines: Iterable[str]) -> None:
         """Read stdin on a thread, so cancel is seen while a turn is running.

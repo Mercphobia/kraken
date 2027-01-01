@@ -34,6 +34,7 @@ def run_tool(
     *,
     home: Path | None = None,
     delegate_fn=None,  # Callable[[str], str] | None: the loop's delegator, when wired
+    ask_fn=None,  # Callable[..., str | None] | None: the clarify asker, when wired
     env: dict[str, str] | None = None,
     prefix: list[str] | None = None,
     cwd: Path | None = None,
@@ -54,7 +55,8 @@ def run_tool(
             )
         try:
             return pytools.run_python_tool(
-                spec.name, arguments, Path(home), delegate_fn=delegate_fn, cwd=cwd
+                spec.name, arguments, Path(home), delegate_fn=delegate_fn, cwd=cwd,
+                ask_fn=ask_fn,
             )
         except pytools.ToolNotWired as error:
             # Nothing ran: the harness records this as a skip with a reason,

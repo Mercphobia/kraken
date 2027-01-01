@@ -149,6 +149,30 @@ def test_a_denied_write_does_not_reach_the_disk(tmp_path: Path) -> None:
     assert "tool.skipped" in recorded
 
 
+def test_clarify_asks_the_client_and_returns_the_answer(tmp_path: Path) -> None:
+    script = [
+        Reply(
+            text="",
+            tool_calls=[
+                ToolCall(
+                    id="c9",
+                    name="clarify",
+                    arguments={"question": "Which env?", "choices": ["dev", "prod"]},
+                )
+            ],
+        ),
+        Reply(text="done"),
+    ]
+    question = json.dumps({"t": "question", "id": "q1", "answer": "prod"})
+    events, _ = serve(tmp_path, [prompt("deploy"), question], script)
+    request = next(event for event in events if event["t"] == "question.request")
+    assert request["question"] == "Which env?"
+    assert request["choices"] == ["dev", "prod"]
+    result = next(event for event in events if event["t"] == "tool.result")
+    assert result["ok"] is True
+    assert "prod" in str(result["text"])
+
+
 def test_a_session_approval_answers_the_same_call_without_asking_again(
     tmp_path: Path,
 ) -> None:

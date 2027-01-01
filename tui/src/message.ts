@@ -359,6 +359,16 @@ export function applyEvent(
         lines: pushLines(withResult, marker, "dim", { prefix: glyphs.resultMark }),
       };
     }
+    case "question.request": {
+      const choices =
+        event.choices !== undefined && event.choices.length > 0
+          ? ` (${event.choices.join(" / ")})`
+          : "";
+      return {
+        ...transcript,
+        lines: pushLines(transcript, `? ${event.question}${choices}`, "dim"),
+      };
+    }
     case "approval.request":
       return {
         ...transcript,
