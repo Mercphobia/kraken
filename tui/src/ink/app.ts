@@ -38,6 +38,8 @@ export type InkView = FrameInput & {
   info?: InkInfo;
   // pi's app.tools.expand (Ctrl+O): false folds tool output and thinking.
   expanded?: boolean;
+  // /image paths waiting to ride the next prompt.
+  attachments?: string[];
 };
 
 type TextProps = ComponentProps<typeof Text>;
@@ -558,7 +560,18 @@ export function App({ view }: { view: InkView }): ReactElement {
         h(Text, { key: "ld-bot", color: PI.border }, "\u2500".repeat(width)),
       ]
     : [];
-  const fixedRows = editor.length + footer.length + loaderRows.length;
+  const attachments = view.attachments ?? [];
+  const attachRow: ReactElement | null =
+    attachments.length > 0
+      ? h(
+          Text,
+          { key: "attach", wrap: "truncate-end" },
+          h(Text, { color: PI.accent }, ` [img] ${attachments.length} attached: `),
+          h(Text, { color: PI.dim }, `${attachments.join(", ")} \u00b7 /image clears`),
+        )
+      : null;
+  const fixedRows =
+    editor.length + footer.length + loaderRows.length + (attachRow !== null ? 1 : 0);
   const available = Math.max(1, height - fixedRows);
   const dockWanted = dockLines.length > 0;
   // A bordered dock needs 3 rows (border, content, border) and the transcript
@@ -685,6 +698,7 @@ export function App({ view }: { view: InkView }): ReactElement {
   const children: ReactElement[] = [
     ...body,
     ...loaderRows,
+    ...(attachRow !== null ? [attachRow] : []),
     h(Box, { key: "editor", flexDirection: "column" }, ...editor),
     ...footer,
   ];

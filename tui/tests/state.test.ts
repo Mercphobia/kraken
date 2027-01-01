@@ -525,3 +525,13 @@ test("ui.toggle-expand folds and unfolds tool output and thinking", () => {
   assert.equal(second.state.expanded, false);
 });
 
+test("/image attaches up to four distinct paths and clearing empties them", () => {
+  let state = createUiState();
+  for (const path of ["a.png", "b.png", "a.png", "c.png", "d.png", "e.png"]) {
+    state = reduce(state, { t: "ui.attach", path }).state;
+  }
+  assert.deepEqual(state.attachments, ["a.png", "b.png", "c.png", "d.png"]);
+  const cleared = reduce(state, { t: "ui.attachments-cleared" });
+  assert.deepEqual(cleared.state.attachments, []);
+});
+

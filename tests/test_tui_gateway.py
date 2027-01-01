@@ -8,6 +8,7 @@ the engine. These tests drive it the way a client would.
 from __future__ import annotations
 
 import io
+import base64
 import json
 import queue
 import threading
@@ -260,3 +261,44 @@ def test_gateway_refuses_unknown_methods_and_bad_params(tmp_path: Path) -> None:
     assert errors["1"]["code"] == -32601
     assert errors["2"]["code"] == -32602
     assert errors["3"]["code"] == -32602
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def test_gateway_prompt_with_an_image_reaches_the_image_loader(tmp_path: Path) -> None:
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(PNG_1X1)
+    gateway, out = _gateway(tmp_path)
+    lines = [
+        json.dumps(
+            {
+                "id": "1",
+                "method": "prompt.send",
+                "params": {"text": "what is this", "images": [str(shot)]},
+            }
+        ),
+        json.dumps({"id": "2", "method": "shutdown"}),
+    ]
+    assert gateway.serve(iter(lines)) == 0
+    events = _messages(out)
+    completed = [m for m in events if m.get("event") == "message.complete"]
+    assert completed, events
+    assert str(completed[-1]["payload"].get("answer")).strip() != ""
+
+
+def test_gateway_prompt_with_a_bad_image_reports_it(tmp_path: Path) -> None:
+    gateway, out = _gateway(tmp_path)
+    lines = [
+        json.dumps(
+            {
+                "id": "1",
+                "method": "prompt.send",
+                "params": {"text": "look", "images": ["/nonexistent/nope.png"]},
+            }
+        ),
+        json.dumps({"id": "2", "method": "shutdown"}),
+    ]
+    assert gateway.serve(iter(lines)) == 0
+    errors = [m for m in _messages(out) if m.get("event") == "error"]
+    assert any("nope.png" in str(m["payload"]) for m in errors), errors

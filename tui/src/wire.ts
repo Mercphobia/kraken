@@ -47,7 +47,7 @@ export type WireEvent =
   | { t: "slash.result"; ok: boolean; code: number; stdout: string; stderr: string };
 
 export type WireRequest =
-  | { t: "prompt"; text: string }
+  | { t: "prompt"; text: string; images?: string[] }
   | { t: "slash"; command: string; args: string }
   | { t: "approval"; intent: "approve" | "deny" | "session" | "always"; call_id: string }
   | { t: "question"; id: string; answer: string }

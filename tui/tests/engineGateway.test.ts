@@ -247,3 +247,14 @@ test("a clarify request emits a question event and the answer resolves it", asyn
   assert.deepEqual(await pending, { answer: "prod" });
 });
 
+test("a prompt with images sends them on prompt.send", () => {
+  const fake = fakeGateway();
+  const engine = gatewayEngine(["kraken", "gateway"], fake.make);
+  engine.send({ t: "prompt", text: "what is this", images: ["shot.png"] });
+  assert.deepEqual(fake.calls[0], {
+    method: "prompt.send",
+    params: { text: "what is this", images: ["shot.png"] },
+  });
+  engine.send({ t: "prompt", text: "plain" });
+  assert.deepEqual(fake.calls[1], { method: "prompt.send", params: { text: "plain" } });
+});

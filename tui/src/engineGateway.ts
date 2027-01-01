@@ -286,7 +286,11 @@ export function gatewayEngine(
       if (transport === null) return;
       const active = transport;
       if (request.t === "prompt") {
-        void active.request("prompt.send", { text: request.text }).catch(() => {});
+        const params: GatewayPayload = { text: request.text };
+        if (request.images !== undefined && request.images.length > 0) {
+          params.images = request.images;
+        }
+        void active.request("prompt.send", params).catch(() => {});
         return;
       }
       if (request.t === "slash") {

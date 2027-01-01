@@ -271,6 +271,7 @@ async function runFrameClient(engineArgv: string[], initialCaps: Caps): Promise<
         height: caps.height,
         caps,
         expanded: ui.expanded,
+        attachments: ui.attachments,
         info: {
           cwd: process.cwd(),
           version: ui.version,
@@ -451,6 +452,32 @@ const dispatch = (event: UiEvent | WireEvent) => {
                   render();
                   return;
                 }
+                // /image <path> attaches an image to the next prompt; bare
+                // /image clears the list. Handled here like /theme: the
+                // files live on this machine and only paths ride the wire.
+                if (trimmed === "/image" || trimmed.startsWith("/image ")) {
+                  const path = trimmed.slice("/image".length).trim();
+                  if (path === "") {
+                    dispatch({ t: "ui.attachments-cleared" });
+                    dispatch({
+                      t: "slash.result",
+                      ok: true,
+                      code: 0,
+                      stdout: "images cleared",
+                      stderr: "",
+                    });
+                  } else {
+                    dispatch({ t: "ui.attach", path });
+                    dispatch({
+                      t: "slash.result",
+                      ok: true,
+                      code: 0,
+                      stdout: `image attached: ${path} (sent with the next prompt)`,
+                      stderr: "",
+                    });
+                  }
+                  return;
+                }
                 const request = requestForLine(submitted);
                 if (request !== null) {
                   // A prompt sent while a turn runs waits in the engine's
@@ -460,7 +487,12 @@ const dispatch = (event: UiEvent | WireEvent) => {
                   }
                   // OSC 133: the prompt opens a zone; the turn's end closes it.
                   if (request.t === "prompt") process.stdout.write(zoneStart());
-                  engine.send(request);
+                  if (request.t === "prompt" && ui.attachments.length > 0) {
+                    engine.send({ ...request, images: [...ui.attachments] });
+                    dispatch({ t: "ui.attachments-cleared" });
+                  } else {
+                    engine.send(request);
+                  }
                 }
               }
               if (edited.exitRequested) {

@@ -331,3 +331,17 @@ test("ctrl+o expands the header hints into the full startup list", async (t: Tes
   assert.ok(fullFrame.includes("shift+tab approval mode"), fullFrame);
   full.unmount();
 });
+test("attached images show above the editor until sent", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({ width: 60, height: 12, glyphs: UNICODE_GLYPHS, info: PI_INFO, attachments: ["a.png", "b.jpg"] }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  assert.ok(frame.includes("[img] 2 attached"), frame);
+  assert.ok(frame.includes("a.png, b.jpg"), frame);
+  assert.ok(frame.includes("/image clears"), frame);
+  instance.unmount();
+});

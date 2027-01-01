@@ -75,6 +75,9 @@ export type UiState = {
   // pi's app.tools.expand: tool output and thinking show a short summary
   // until this is true (Ctrl+O).
   expanded: boolean;
+  // Image files attached with /image: sent with the next prompt (up to 4,
+  // the engine's per-prompt cap), then cleared.
+  attachments: string[];
   // An open question from the clarify tool: the dock shows it and the
   // editor's next submit answers it instead of sending a prompt.
   question: { id: string; question: string; choices: string[]; secret: boolean } | null;
@@ -119,6 +122,8 @@ export type UiEvent =
   | { t: "ui.queued"; text: string }
   | { t: "ui.question-answer"; text: string }
   | { t: "ui.toggle-expand" }
+  | { t: "ui.attach"; path: string }
+  | { t: "ui.attachments-cleared" }
   | { t: "ui.scroll"; delta: number }
   | { t: "ui.tick"; now: number };
 
@@ -163,6 +168,7 @@ export function createUiState(glyphs: Glyphs = ASCII_GLYPHS): UiState {
     version: "",
     scroll: 0,
     expanded: false,
+    attachments: [],
     question: null,
     busy: false,
     busySince: null,
@@ -478,6 +484,15 @@ export function reduce(
       }
       return { state, send: [] };
     }
+    case "ui.attach": {
+      const path = (event as Extract<UiEvent, { t: "ui.attach" }>).path;
+      if (state.attachments.length >= 4 || state.attachments.includes(path)) {
+        return { state, send: [] };
+      }
+      return { state: { ...state, attachments: [...state.attachments, path] }, send: [] };
+    }
+    case "ui.attachments-cleared":
+      return { state: { ...state, attachments: [] }, send: [] };
     case "ui.toggle-expand":
       return { state: { ...state, expanded: !state.expanded }, send: [] };
     case "ui.question-answer": {
