@@ -38,6 +38,20 @@ if [ -z "$engine" ] || [ ! -x "$engine" ]; then
   exit 1
 fi
 
+# React + Ink is the default renderer and node_modules is not committed, so a
+# fresh `git pull` has the code but not the packages: install them once here
+# instead of silently falling back to the plain frame painter.
+if [ ! -f "$ROOT/tui/node_modules/ink/package.json" ]; then
+  if command -v npm >/dev/null 2>&1; then
+    note "installing the TUI renderer packages (npm install in tui/)..."
+    if ! (cd "$ROOT/tui" && npm install --no-audit --no-fund --silent); then
+      warn "npm install failed: using the built-in frame painter instead"
+    fi
+  else
+    warn "npm not found: React + Ink unavailable, using the built-in frame painter"
+  fi
+fi
+
 # The caller's directory is the workspace: only the TUI script path is fixed.
 # The client speaks JSON-RPC to the gateway (Hermes shape: client <-> gateway)
 # and renders with React + Ink by default; KRAKEN_TUI_RENDERER=frame keeps the
