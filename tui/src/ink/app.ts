@@ -61,6 +61,8 @@ const PI = {
   toolErrorBg: "#3c2828",
   toolOutput: "#808080",
   mdHeading: "#f0c674",
+  selectedBg: "#3a3a4a",
+  selectedFg: "#ffffff",
   syntaxComment: "#6a9955",
   syntaxKeyword: "#569cd6",
   syntaxFunction: "#dcdcaa",
@@ -120,6 +122,22 @@ function colorProps(role: Role): TextProps {
   return color !== undefined ? { color } : {};
 }
 
+// pi's SelectList highlights the selected row with selectedBg (#3a3a4a) and
+// bright text; the overlay panels reuse that look.
+function selectionProps(role: Role): TextProps {
+  if (role !== "selected") return {};
+  return { color: PI.selectedFg, backgroundColor: PI.selectedBg, bold: true };
+}
+
+// Diff rows inside a tool block take pi's toolDiff colours: added lines
+// green, removed red, hunk headers the markdown heading gold, context muted.
+export function diffRowColor(line: string): string {
+  if (line.startsWith("+")) return PI.success;
+  if (line.startsWith("-")) return PI.error;
+  if (line.startsWith("@@")) return PI.mdHeading;
+  return PI.toolOutput;
+}
+
 const PREFIX_ROLE: Partial<Record<Role, Role>> = {
   userLine: "prompt",
   text: "accent",
@@ -154,15 +172,26 @@ function renderLine(line: Line, key: string, unicode: boolean): ReactElement {
   }
   const prefix = line.prefix ?? "";
   const dim = line.role === "dim" || line.role === "working";
+  const selected = selectionProps(line.role);
+  const rowBg = "backgroundColor" in selected ? { backgroundColor: PI.selectedBg } : {};
   return h(
     Text,
-    { key, wrap: "truncate-end" },
+    { key, wrap: "truncate-end", ...rowBg },
     prefix !== ""
-      ? h(Text, { key: "p", ...colorProps(PREFIX_ROLE[line.role] ?? line.role) }, prefix)
+      ? h(
+          Text,
+          { key: "p", ...colorProps(PREFIX_ROLE[line.role] ?? line.role), ...selected },
+          prefix,
+        )
       : null,
     h(
       Text,
-      { key: "t", ...colorProps(line.role), ...(dim ? { dimColor: true } : {}) },
+      {
+        key: "t",
+        ...colorProps(line.role),
+        ...(dim ? { dimColor: true } : {}),
+        ...selected,
+      },
       displayText(line, unicode),
     ),
   );
@@ -256,7 +285,7 @@ function toolChunk(
       h(
         Box,
         { key: `${keyBase}-o${index}`, width, backgroundColor: bg, paddingX: 1 },
-        h(Text, { wrap: "truncate-end", color: failed ? PI.error : PI.toolOutput }, row),
+        h(Text, { wrap: "truncate-end", color: failed ? PI.error : diffRowColor(row) }, row),
       ),
     );
   });
@@ -474,15 +503,26 @@ export function App({ view }: { view: InkView }): ReactElement {
   const footer = footerRows(view, width);
   const editor = editorRows(view, width);
   const workingWanted = view.working !== undefined && view.working !== "";
-  const workingRow: ReactElement | null = workingWanted
-    ? h(
-        Text,
-        { key: "working", wrap: "truncate-end" },
-        h(Text, { color: PI.borderAccent }, `${view.spinner ?? glyphs.spinner} `),
-        h(Text, { color: PI.muted }, view.working ?? ""),
-      )
-    : null;
-  const fixedRows = editor.length + footer.length + (workingRow !== null ? 1 : 0);
+  // pi's BorderedLoader: a rule above and below the loader, the spinner and
+  // message inside, and a cancel hint.
+  const loaderRows: ReactElement[] = workingWanted
+    ? [
+        h(Text, { key: "ld-top", color: PI.border }, "\u2500".repeat(width)),
+        h(
+          Box,
+          { key: "working", width, paddingX: 1 },
+          h(
+            Text,
+            { wrap: "truncate-end" },
+            h(Text, { color: PI.borderAccent }, `${view.spinner ?? glyphs.spinner} `),
+            h(Text, { color: PI.muted }, view.working ?? ""),
+            h(Text, { color: PI.dim }, " \u00b7 esc to cancel"),
+          ),
+        ),
+        h(Text, { key: "ld-bot", color: PI.border }, "\u2500".repeat(width)),
+      ]
+    : [];
+  const fixedRows = editor.length + footer.length + loaderRows.length;
   const available = Math.max(1, height - fixedRows);
   const dockWanted = dockLines.length > 0;
   // A bordered dock needs 3 rows (border, content, border) and the transcript
@@ -608,7 +648,7 @@ export function App({ view }: { view: InkView }): ReactElement {
 
   const children: ReactElement[] = [
     ...body,
-    ...(workingRow !== null ? [workingRow] : []),
+    ...loaderRows,
     h(Box, { key: "editor", flexDirection: "column" }, ...editor),
     ...footer,
   ];

@@ -52,6 +52,7 @@ test("the ink app renders the transcript, working line, editor and status", asyn
   const instance = ink.render(
     ink.createElement(ink.App, {
       view: view({
+        height: 10,
         lines: [{ text: "hello from the transcript", role: "text" }],
         input: "draft",
         cursor: 5,
@@ -273,3 +274,36 @@ test("a long tool result folds to ten lines with a ctrl+o hint until expanded", 
   expanded.unmount();
 });
 
+
+test("the loader sits between rules with a cancel hint and diff rows tint", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const instance = ink.render(
+    ink.createElement(ink.App, {
+      view: view({
+        width: 60,
+        height: 14,
+        glyphs: UNICODE_GLYPHS,
+        info: PI_INFO,
+        working: "working | 3s",
+        spinner: "*",
+      }),
+    }),
+  );
+  const frame = instance.lastFrame() ?? "";
+  assert.ok(frame.includes("working | 3s"), frame);
+  assert.ok(frame.includes("esc to cancel"), frame);
+  const rules = frame.split("\n").filter((row) => row.includes("\u2500".repeat(20)));
+  assert.ok(rules.length >= 4, "loader rules plus editor rules");
+  instance.unmount();
+});
+
+test("diff rows pick pi toolDiff colours", async (t: TestContext) => {
+  const ink = await inkModules();
+  if (ink === null) return t.skip("ink not installed (cd tui && npm install)");
+  const { diffRowColor } = await import("../src/ink/app.ts");
+  assert.equal(diffRowColor("+ added"), "#b5bd68");
+  assert.equal(diffRowColor("- removed"), "#cc6666");
+  assert.equal(diffRowColor("@@ hunk @@"), "#f0c674");
+  assert.equal(diffRowColor(" context"), "#808080");
+});
